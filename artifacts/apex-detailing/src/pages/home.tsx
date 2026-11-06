@@ -139,26 +139,13 @@ const gallery = [
     { src: imageUrl("interior-before-7.jpg"), label: "Before" },
     { src: imageUrl("interior-after-7.jpg"), label: "After" },
   ], currentImageIndex: 0 },
-  { id: 4, title: "Exterior Detail", beforeAfter: true, color: "from-purple-900 to-black", thumbnail: imageUrl("exterior-detail-thumbnail.jpg"), video: imageUrl("exterior-detail-video.mov"), images: [
-    { src: imageUrl("exterior-before-1.jpg"), label: "Before" },
-    { src: imageUrl("exterior-after-1.jpg"), label: "After" },
-    { src: imageUrl("exterior-before-2.jpg"), label: "Before" },
-    { src: imageUrl("exterior-after-2.jpg"), label: "After" },
-  ], currentImageIndex: 0 },
-  { id: 5, title: "Headlights Restoration", beforeAfter: true, color: "from-cyan-900 to-blue-600", thumbnail: imageUrl("headlights-restoration-thumbnail.jpg"), video: imageUrl("headlights-video.mp4"), images: [
-    { src: imageUrl("headlights-before-1.jpg"), label: "Before" },
-    { src: imageUrl("headlights-after-1.jpg"), label: "After" },
-    { src: imageUrl("headlights-before-2.jpg"), label: "Before" },
-    { src: imageUrl("headlights-after-2.jpg"), label: "After" },
-    { src: imageUrl("headlights-before-3.jpg"), label: "Before" },
-    { src: imageUrl("headlights-after-3.jpg"), label: "After" },
-  ], currentImageIndex: 0 },
   {
-    id: 6,
-    title: "Land Rover Defender Detail",
+    id: 4,
+    title: "Exterior Detail",
     beforeAfter: false,
-    color: "from-emerald-900 to-slate-950",
-    thumbnail: imageUrl("gallery/land-rover-defender/defender-cover.jpg"),
+    color: "from-purple-900 to-black",
+    thumbnail: imageUrl("exterior-detail-thumbnail.jpg"),
+    video: imageUrl("exterior-detail-video.mov"),
     images: [
       imageUrl("gallery/land-rover-defender/defender-cover.jpg"),
       imageUrl("gallery/land-rover-defender/defender-front.jpg"),
@@ -169,6 +156,14 @@ const gallery = [
     ],
     currentImageIndex: 0,
   },
+  { id: 5, title: "Headlights Restoration", beforeAfter: true, color: "from-cyan-900 to-blue-600", thumbnail: imageUrl("headlights-restoration-thumbnail.jpg"), video: imageUrl("headlights-video.mp4"), images: [
+    { src: imageUrl("headlights-before-1.jpg"), label: "Before" },
+    { src: imageUrl("headlights-after-1.jpg"), label: "After" },
+    { src: imageUrl("headlights-before-2.jpg"), label: "Before" },
+    { src: imageUrl("headlights-after-2.jpg"), label: "After" },
+    { src: imageUrl("headlights-before-3.jpg"), label: "Before" },
+    { src: imageUrl("headlights-after-3.jpg"), label: "After" },
+  ], currentImageIndex: 0 },
 ];
 
   const testimonials = [
