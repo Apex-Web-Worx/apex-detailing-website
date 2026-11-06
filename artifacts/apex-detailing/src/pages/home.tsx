@@ -153,6 +153,22 @@ const gallery = [
     { src: imageUrl("headlights-before-3.jpg"), label: "Before" },
     { src: imageUrl("headlights-after-3.jpg"), label: "After" },
   ], currentImageIndex: 0 },
+  {
+    id: 6,
+    title: "Land Rover Defender Detail",
+    beforeAfter: false,
+    color: "from-emerald-900 to-slate-950",
+    thumbnail: imageUrl("gallery/land-rover-defender/defender-cover.jpg"),
+    images: [
+      imageUrl("gallery/land-rover-defender/defender-cover.jpg"),
+      imageUrl("gallery/land-rover-defender/defender-front.jpg"),
+      imageUrl("gallery/land-rover-defender/defender-side.jpg"),
+      imageUrl("gallery/land-rover-defender/defender-body-detail.jpg"),
+      imageUrl("gallery/land-rover-defender/defender-grille-detail.jpg"),
+      imageUrl("gallery/land-rover-defender/defender-interior.jpg"),
+    ],
+    currentImageIndex: 0,
+  },
 ];
 
   const testimonials = [
