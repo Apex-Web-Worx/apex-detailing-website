@@ -1239,7 +1239,7 @@ export default function Home() {
 
 
           <div 
-            className={`relative flex items-center justify-center ${isFullscreen ? 'w-screen h-screen' : 'max-w-4xl max-h-[90vh]'}`} 
+            className={`relative flex items-center justify-center ${isFullscreen ? 'w-screen h-screen' : 'w-[min(90vw,56rem)] h-[min(80vh,48rem)] max-w-4xl max-h-[90vh]'}`} 
             onClick={(e) => e.stopPropagation()}
             onTouchStart={(e) => setTouchStart(e.targetTouches[0].clientX)}
             onTouchEnd={(e) => {
