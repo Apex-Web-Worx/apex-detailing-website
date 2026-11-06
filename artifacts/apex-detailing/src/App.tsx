@@ -14,7 +14,6 @@ const PrivacyPage = lazy(() => import("@/pages/privacy"));
 const TermsPage = lazy(() => import("@/pages/terms"));
 const NotFound = lazy(() => import("@/pages/not-found"));
 const VideoTemplate = lazy(() => import("@/components/video/VideoTemplate"));
-const ApexContentPage = lazy(() => import("@/pages/ApexContentPage"));
 
 function RouteFallback() {
   return <div className="min-h-dvh bg-[#050505]" />;
@@ -60,8 +59,6 @@ function App() {
         <Route path="/privacy" component={PrivacyPage} />
         <Route path="/terms" component={TermsPage} />
         <Route path="/video" component={VideoTemplate} />
-        <Route path="/blog" component={ApexContentPage} />
-        <Route path="/blog/:slug" component={ApexContentPage} />
         <Route component={NotFound} />
       </Switch>
       </Suspense>

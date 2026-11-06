@@ -28,34 +28,4 @@
     <xhtml:link rel="alternate" hreflang="ru" href="https://www.apexdetailing.net/gift-cards?lang=ru" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://www.apexdetailing.net/gift-cards" />
   </url>
-  <url>
-    <loc>https://www.apexdetailing.net/blog</loc>
-    <lastmod>2026-08-12</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://www.apexdetailing.net/blog/ceramic-coating-vs-wax-missouri</loc>
-    <lastmod>2026-08-12</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://www.apexdetailing.net/blog/interior-detailing-nixa</loc>
-    <lastmod>2026-08-12</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://www.apexdetailing.net/blog/paint-correction-springfield-mo</loc>
-    <lastmod>2026-08-12</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://www.apexdetailing.net/blog/ceramic-coating-nixa-mo</loc>
-    <lastmod>2026-08-12</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.7</priority>
-  </url>
 </urlset>

@@ -90,7 +90,7 @@ export function publicPageUrl(pathname: string, lang: Lang): string {
 export function applyDocumentSeo(lang: Lang, pathname: string) {
   if (typeof document === "undefined") return;
   const path = pathname.replace(/\/$/, "") || "/";
-  if (path.startsWith("/admin") || path.startsWith("/blog")) return;
+  if (path.startsWith("/admin")) return;
 
   const page = seoPage(path);
   document.documentElement.lang = path.startsWith("/privacy") || path.startsWith("/terms") ? "en" : lang;

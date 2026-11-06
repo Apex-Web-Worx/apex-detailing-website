@@ -49,7 +49,6 @@ const NAV_ITEMS = [
   { id: "gallery", kind: "section" as const },
   { id: "testimonials", kind: "section" as const },
   { id: "faq", kind: "section" as const },
-  { id: "journal", kind: "path" as const, path: "blog" },
   { id: "gift", kind: "path" as const, path: "gift-cards" },
 ];
 
@@ -651,7 +650,6 @@ export default function Home() {
                     : `#${item.id}`;
                 const secondary =
                   item.id === "faq" ||
-                  item.id === "journal" ||
                   item.id === "gift" ||
                   item.id === "testimonials";
                 const midPriority = item.id === "about" || item.id === "gallery";
