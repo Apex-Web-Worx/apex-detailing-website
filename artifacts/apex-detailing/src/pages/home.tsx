@@ -323,7 +323,7 @@ export default function Home() {
   const [sliderCycleComplete, setSliderCycleComplete] = useState(false);
   const [paintCorrectionPreviewIndex, setPaintCorrectionPreviewIndex] = useState(0);
   const [openFaq, setOpenFaq] = useState<string | null>(null);
-  const [activeFaqCategory, setActiveFaqCategory] = useState<"General" | "Paint Correction">("General");
+  const [activeFaqCategory, setActiveFaqCategory] = useState<"General" | "Paint Correction" | "Ceramic Coating">("General");
   const [legalModal, setLegalModal] = useState<"privacy" | "terms" | null>(null);
   const sliderTouchRef = useRef<{ x: number; y: number; dragging: boolean } | null>(null);
 
@@ -674,9 +674,8 @@ export default function Home() {
 
         // Preload the image after next
         if (nextIndex + 1 < selectedGalleryItem.images.length) {
-          const imageSrc = typeof selectedGalleryItem.images[nextIndex + 1] === 'string'
-            ? selectedGalleryItem.images[nextIndex + 1]
-            : selectedGalleryItem.images[nextIndex + 1].src;
+          const nextImage = selectedGalleryItem.images[nextIndex + 1];
+          const imageSrc = typeof nextImage === 'string' ? nextImage : nextImage.src;
           const img = new Image();
           img.src = imageSrc;
         }
@@ -694,9 +693,8 @@ export default function Home() {
 
         // Preload the image before previous
         if (prevIndex - 1 >= 0 && selectedGalleryItem?.images) {
-          const imageSrc = typeof selectedGalleryItem.images[prevIndex - 1] === 'string'
-            ? selectedGalleryItem.images[prevIndex - 1]
-            : selectedGalleryItem.images[prevIndex - 1].src;
+          const previousImage = selectedGalleryItem.images[prevIndex - 1];
+          const imageSrc = typeof previousImage === 'string' ? previousImage : previousImage.src;
           const img = new Image();
           img.src = imageSrc;
         }
@@ -715,9 +713,9 @@ export default function Home() {
 
   useEffect(() => {
     const sections = ["home", "services", "about", "gallery", "testimonials", "faq"];
-    const observers = {};
+    const observers: Record<string, IntersectionObserver> = {};
 
-    const callback = (entries) => {
+    const callback: IntersectionObserverCallback = (entries) => {
       entries.forEach((entry) => {
         if (entry.isIntersecting) {
           setActiveSection(entry.target.id);
