@@ -8,23 +8,14 @@ import {
   serviceDayRulesTable,
   serviceDaySlotsTable,
 } from "@workspace/db";
-import { and, asc, eq, gte, inArray, lte, ne } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   buildScheduledAt,
-  isClosedShopDate,
-  isPastSlot,
-  isTooSoon,
-  isTooSoonForCeramic,
   parseDateString,
   shopLocalDateString,
   shopLocalTimeString,
   todayInShopLocal,
 } from "../lib/availability";
-import {
-  getRuleForServiceIdDay,
-  isDayWholeDayLocked,
-  hasOtherConfirmedBookingOnDate,
-} from "../lib/availability-rules";
 import pickupRouter, { cancelScheduledReviews } from "./admin-pickup";
 import { OCCUPYING_STATUS_LIST } from "../lib/occupying-statuses";
 import { type BookingEmailData, formatDateLong } from "../lib/email";
@@ -38,8 +29,11 @@ import {
 import { notifyBookingCancelled, notifyBookingRescheduled } from "../lib/notify";
 import { sendSms, smsBlockedDateConfirm } from "../lib/sms";
 import {
-  cancelIdleHoldBooking,
+  deleteClientHoldRow,
   ensureClientHoldBookings,
+  isClientHold,
+  parseHoldIdFromEmail,
+  purgeHoldBookings,
   startHoldBooking,
   syncHoldBookingFromRow,
 } from "../lib/hold-bookings";
@@ -186,6 +180,111 @@ router.delete("/admin/bookings/:id", requireAdmin, async (req, res) => {
   }
 });
 
+/**
+ * Permanently remove a customer by deleting all bookings for their email.
+ * Linked client holds (blocked dates) are removed first so list-bookings
+ * cannot recreate hold-* appointments via ensureClientHoldBookings.
+ * No customer SMS/email is sent. Calendar events and photos are cleaned up.
+ */
+router.delete("/admin/customers", requireAdmin, async (req, res) => {
+  const raw = typeof req.query.email === "string" ? req.query.email : "";
+  const email = raw.trim().toLowerCase();
+  if (!email || !email.includes("@")) {
+    res.status(400).json({ message: "Valid email is required" });
+    return;
+  }
+
+  const rows = await db
+    .select()
+    .from(bookingsTable)
+    .where(sql`lower(trim(${bookingsTable.email})) = ${email}`);
+
+  if (rows.length === 0) {
+    res.status(404).json({ message: "No bookings found for that customer." });
+    return;
+  }
+
+  const holdIds = new Set<number>();
+  const fromEmail = parseHoldIdFromEmail(email);
+  if (fromEmail != null) holdIds.add(fromEmail);
+
+  const phoneDigits = new Set(
+    rows
+      .map((row) => row.phone.replace(/\D/g, ""))
+      .filter((digits) => digits.length >= 7),
+  );
+
+  if (phoneDigits.size > 0 || holdIds.size > 0) {
+    const holds = await db.select().from(blockedDatesTable);
+    for (const hold of holds) {
+      if (holdIds.has(hold.id)) continue;
+      if (!isClientHold(hold)) continue;
+      const holdPhone = (hold.phone ?? "").replace(/\D/g, "");
+      if (holdPhone.length >= 7 && phoneDigits.has(holdPhone)) {
+        holdIds.add(hold.id);
+      }
+    }
+  }
+
+  for (const holdId of holdIds) {
+    try {
+      const removed = await deleteClientHoldRow(holdId);
+      if (removed?.googleEventId) {
+        void deleteBlockedDateEvent(removed.googleEventId);
+      }
+    } catch (err) {
+      console.error("[admin] hold delete on customer delete failed:", holdId, err);
+    }
+  }
+
+  // Include any leftover hold-* booking rows for those hold ids (same client).
+  const bookingIds = new Set(rows.map((row) => row.id));
+  for (const holdId of holdIds) {
+    const holdEmail = `hold-${holdId}@apexdetailing.net`;
+    const extras = await db
+      .select()
+      .from(bookingsTable)
+      .where(sql`lower(trim(${bookingsTable.email})) = ${holdEmail}`);
+    for (const extra of extras) bookingIds.add(extra.id);
+  }
+
+  const toRemove = await db
+    .select()
+    .from(bookingsTable)
+    .where(inArray(bookingsTable.id, [...bookingIds]));
+
+  for (const row of toRemove) {
+    if (row.status !== "cancelled") {
+      await db
+        .update(bookingsTable)
+        .set({ status: "cancelled" })
+        .where(eq(bookingsTable.id, row.id));
+    }
+    try {
+      await cancelScheduledReviews(row.id, "Customer deleted by admin");
+    } catch (err) {
+      console.error("[admin] review cancel on customer delete failed:", err);
+    }
+    try {
+      await syncBookingCalendar(row.id);
+    } catch (err) {
+      console.error("[admin] calendar clear on customer delete failed:", err);
+    }
+    try {
+      await deletePhotosForBooking(row.id);
+    } catch (err) {
+      console.error("[admin] photo delete on customer delete failed:", err);
+    }
+  }
+
+  const deleted = await db
+    .delete(bookingsTable)
+    .where(inArray(bookingsTable.id, [...bookingIds]))
+    .returning({ id: bookingsTable.id });
+
+  res.json({ deleted: deleted.length, holdsRemoved: holdIds.size });
+});
+
 // Walk the cause chain looking for a Postgres error code (e.g. 23505).
 function pgErrorCode(err: unknown): string | undefined {
   let cur: unknown = err;
@@ -323,7 +422,20 @@ router.post("/admin/bookings/:id/reschedule", requireAdmin, async (req, res) => 
     return;
   }
   const newDate = body.date;
-  const newTime = body.time;
+  // Accept HH:MM or HH:MM:SS from native / admin time pickers.
+  const newTimeRaw = body.time.trim();
+  const timeMatch = newTimeRaw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!timeMatch) {
+    res.status(400).json({ message: "Invalid time format. Use HH:MM." });
+    return;
+  }
+  const hour = Number(timeMatch[1]);
+  const minute = Number(timeMatch[2]);
+  if (hour > 23 || minute > 59) {
+    res.status(400).json({ message: "Invalid time format. Use HH:MM." });
+    return;
+  }
+  const newTime = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 
   const [booking] = await db
     .select()
@@ -334,14 +446,10 @@ router.post("/admin/bookings/:id/reschedule", requireAdmin, async (req, res) => 
     return;
   }
 
-  if (booking.status !== "confirmed") {
-    res.status(400).json({ message: "This booking is cancelled and cannot be rescheduled." });
-    return;
-  }
-  if (booking.scheduledAt < new Date()) {
-    res
-      .status(400)
-      .json({ message: "This appointment has already passed and cannot be rescheduled." });
+  if (booking.status === "cancelled" || booking.status === "completed") {
+    res.status(400).json({
+      message: "This booking cannot be rescheduled in its current status.",
+    });
     return;
   }
   if (!parseDateString(newDate)) {
@@ -352,78 +460,10 @@ router.post("/admin/bookings/:id/reschedule", requireAdmin, async (req, res) => 
     res.status(400).json({ message: "Cannot reschedule to a date in the past" });
     return;
   }
-  if (isClosedShopDate(newDate)) {
-    res.status(400).json({ message: "Shop is closed on this day" });
-    return;
-  }
 
-  const [blockedRow] = await db
-    .select({ id: blockedDatesTable.id })
-    .from(blockedDatesTable)
-    .where(eq(blockedDatesTable.date, newDate));
-  if (blockedRow) {
-    res.status(400).json({ message: "Shop is closed on this day" });
-    return;
-  }
-
-  const newDateObj = parseDateString(newDate);
-  if (!newDateObj) {
-    res.status(400).json({ message: "Invalid date format. Use YYYY-MM-DD." });
-    return;
-  }
-  const newRule = await getRuleForServiceIdDay(
-    booking.serviceId,
-    newDateObj.getUTCDay(),
-  );
-  if (!newRule || !newRule.slots.includes(newTime)) {
-    res.status(400).json({
-      message: "That time slot is not available for this service.",
-    });
-    return;
-  }
-  if (isPastSlot(newDate, newTime)) {
-    res
-      .status(400)
-      .json({ message: "That time has already passed. Please pick a later slot." });
-    return;
-  }
-  if (isTooSoon(newDate, newTime)) {
-    res.status(400).json({
-      message: "That appointment is too soon. Please pick a slot at least 10 hours from now.",
-    });
-    return;
-  }
-
-  // Ceramic Coating requires 3-day advance notice.
-  const adminBookingService = await db
-    .select({ slug: servicesTable.slug })
-    .from(servicesTable)
-    .where(eq(servicesTable.id, booking.serviceId))
-    .then((r) => r[0]);
-  if (
-    adminBookingService?.slug === "apex-ceramic-coating" &&
-    isTooSoonForCeramic(newDate)
-  ) {
-    res.status(400).json({
-      message: "Ceramic Coating requires at least 3 days advance notice. Please choose a later date.",
-    });
-    return;
-  }
-
-  // Whole-day-lock semantics (excluding this booking).
-  if (newRule.wholeDayLock) {
-    if (await hasOtherConfirmedBookingOnDate(newDate, booking.id)) {
-      res.status(409).json({
-        message: "That day is fully booked. Please choose another day.",
-      });
-      return;
-    }
-  } else if (await isDayWholeDayLocked(newDate, booking.id)) {
-    res.status(409).json({
-      message: "That day is fully booked. Please choose another day.",
-    });
-    return;
-  }
+  // Admin override: no Sunday / blocked-date / service-rule / lead-time /
+  // whole-day-lock checks. Those limits apply only to public booking and
+  // customer self-manage. Exact-slot uniqueness is still enforced by the DB.
 
   const newScheduledAt = buildScheduledAt(newDate, newTime);
   if (!newScheduledAt) {
@@ -447,7 +487,7 @@ router.post("/admin/bookings/:id/reschedule", requireAdmin, async (req, res) => 
       .where(
         and(
           eq(bookingsTable.id, booking.id),
-          eq(bookingsTable.status, "confirmed"),
+          eq(bookingsTable.status, booking.status),
           eq(bookingsTable.scheduledAt, booking.scheduledAt),
         ),
       )
@@ -476,7 +516,7 @@ router.post("/admin/bookings/:id/reschedule", requireAdmin, async (req, res) => 
   } catch (err) {
     if (pgErrorCode(err) === "23505") {
       res.status(409).json({
-        message: "Sorry — that time slot was just taken. Please pick another.",
+        message: "Sorry — that exact time already has another booking. Pick a different time.",
       });
       return;
     }
@@ -888,9 +928,11 @@ router.delete("/admin/blocked-dates/:date", requireAdmin, async (req, res) => {
     .where(eq(blockedDatesTable.date, date));
   await db.delete(blockedDatesTable).where(eq(blockedDatesTable.date, date));
   if (row?.id) {
-    void cancelIdleHoldBooking(row.id).catch((err) =>
-      console.error("[admin] cancel hold booking failed:", err),
-    );
+    try {
+      await purgeHoldBookings(row.id);
+    } catch (err) {
+      console.error("[admin] purge hold booking failed:", err);
+    }
   }
   if (row?.googleEventId) {
     void deleteBlockedDateEvent(row.googleEventId);
@@ -909,6 +951,28 @@ function isValidTimeStr(t: unknown): t is string {
   const [h, m] = t.split(":").map(Number);
   return h !== undefined && m !== undefined && h >= 0 && h <= 23 && m >= 0 && m <= 59;
 }
+
+/** Insert any seed catalog packages still missing (e.g. Apex Moto) + day rules. */
+router.post("/admin/ensure-catalog", requireAdmin, async (_req, res) => {
+  try {
+    const { ensureMissingCatalogServices } = await import("../seed");
+    await ensureMissingCatalogServices();
+    const rows = await db
+      .select({
+        id: servicesTable.id,
+        slug: servicesTable.slug,
+        name: servicesTable.name,
+        active: servicesTable.active,
+        sortOrder: servicesTable.sortOrder,
+      })
+      .from(servicesTable)
+      .orderBy(asc(servicesTable.sortOrder), asc(servicesTable.id));
+    res.json({ ok: true, services: rows });
+  } catch (err) {
+    console.error("[admin/ensure-catalog]", err);
+    res.status(500).json({ message: "Failed to ensure catalog" });
+  }
+});
 
 router.get("/admin/service-rules", requireAdmin, async (_req, res) => {
   const ruleRows = await db

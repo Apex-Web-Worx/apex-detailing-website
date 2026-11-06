@@ -444,7 +444,6 @@ export default function BlockDateModal() {
             {successNote}
           </div>
         )}
-
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 mt-5">
           <GhostButton type="button" onClick={closeBlockDate} className="min-h-12 w-full sm:w-auto">
             Cancel
