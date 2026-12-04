@@ -1,5 +1,5 @@
 /** Pull / push shared tracker state so phone and desktop stay aligned. */
-import { countDays, mergeAppStates } from "./mergeState";
+import { countDays, mergeAppStates, mergeDeletedEventIds } from "./mergeState";
 import {
   normalizeStatePayload,
   stateForCloud,
@@ -169,12 +169,50 @@ export async function pushCloudState(
 
 /**
  * Combine local phone/desktop state with cloud so neither side loses days.
+ * When cloud is newer than the last known version, events that were already
+ * synced but are missing from cloud are treated as deleted (phone delete →
+ * desktop drop) instead of being union-merged back in.
  */
 export function reconcileCloudPull(
   local: AppState,
   snap: CloudSnapshot,
+  knownVersion = 0,
+  previouslySyncedIds: ReadonlySet<string> = new Set(),
 ): { state: AppState; shouldPush: boolean; version: number } {
-  const merged = mergeAppStates(local, snap.state);
+  let merged = mergeAppStates(local, snap.state);
+
+  if (snap.version > knownVersion && knownVersion > 0) {
+    const cloudIds = new Set((snap.state.events || []).map((e) => e.id));
+    const deleted = mergeDeletedEventIds(
+      local.deletedEventIds,
+      snap.state.deletedEventIds,
+    );
+    const extraDeletes: Record<string, string> = { ...deleted };
+    for (const id of previouslySyncedIds) {
+      if (!cloudIds.has(id) && !extraDeletes[id]) {
+        extraDeletes[id] = new Date().toISOString();
+      }
+    }
+    const events = merged.events.filter((e) => {
+      if (cloudIds.has(e.id)) return true;
+      if (extraDeletes[e.id]) return false;
+      // Keep true offline creates that were never synced.
+      return !previouslySyncedIds.has(e.id);
+    });
+    let activeEventId = merged.activeEventId;
+    if (activeEventId && !events.some((e) => e.id === activeEventId)) {
+      activeEventId = events[0]?.id ?? null;
+    }
+    merged = {
+      ...merged,
+      events,
+      deletedEventIds: mergeDeletedEventIds(merged.deletedEventIds, extraDeletes),
+      activeEventId,
+      activeDayId:
+        activeEventId === merged.activeEventId ? merged.activeDayId : null,
+    };
+  }
+
   const localDays = countDays(local);
   const cloudDays = countDays(snap.state);
   const mergedDays = countDays(merged);

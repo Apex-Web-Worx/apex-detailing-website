@@ -132,6 +132,8 @@ export function useTonyHours() {
   const cloudReadyRef = useRef(false);
   const applyingCloudRef = useRef(false);
   const pushTimerRef = useRef<number | null>(null);
+  /** Event ids present after the last successful cloud pull/push. */
+  const syncedEventIdsRef = useRef<Set<string>>(new Set());
   /** Pause background pull briefly after local deletes so cloud can't resurrect them. */
   const suppressPullUntilRef = useRef(0);
 
@@ -143,6 +145,7 @@ export function useTonyHours() {
     applyingCloudRef.current = true;
     setState(merged);
     cloudVersionRef.current = version;
+    syncedEventIdsRef.current = new Set(merged.events.map((e) => e.id));
     window.setTimeout(() => {
       applyingCloudRef.current = false;
     }, 0);
@@ -169,17 +172,22 @@ export function useTonyHours() {
         return fetched;
       }
       const local = stateRef.current;
+      const knownVersion = cloudVersionRef.current;
       const { state: merged, shouldPush, version } = reconcileCloudPull(
         local,
         snap,
+        knownVersion,
+        syncedEventIdsRef.current,
       );
       applyMergedCloud(merged, version);
-      // First successful connection (or force) always pushes so the other
-      // device gets local edits without tapping Sync.
-      if (shouldPush || force || !wasReady) {
+      // Push when local has offline creates / tombstones to share — or on
+      // first connect. Avoid force-pushing a stale union after every refresh.
+      if (shouldPush || !wasReady) {
         const pushed = await pushCloudState(merged, version);
-        if (pushed.ok) cloudVersionRef.current = pushed.version;
-        else if (force) return pushed;
+        if (pushed.ok) {
+          cloudVersionRef.current = pushed.version;
+          syncedEventIdsRef.current = new Set(merged.events.map((e) => e.id));
+        } else if (force) return pushed;
       }
       return fetched;
     },
@@ -224,7 +232,7 @@ export function useTonyHours() {
       // After Sign in returns, force reconnect so pushes start without Sync.
       connect(!cloudReadyRef.current);
     };
-    const pollId = window.setInterval(onVisible, 6_000);
+    const pollId = window.setInterval(onVisible, 3_000);
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     window.addEventListener("pageshow", onVisible);
@@ -248,7 +256,12 @@ export function useTonyHours() {
           stateRef.current,
           cloudVersionRef.current,
         );
-        if (pushed.ok) cloudVersionRef.current = pushed.version;
+        if (pushed.ok) {
+          cloudVersionRef.current = pushed.version;
+          syncedEventIdsRef.current = new Set(
+            stateRef.current.events.map((e) => e.id),
+          );
+        }
       })();
     }, 600);
     return () => {
@@ -1404,6 +1417,7 @@ export function useTonyHours() {
         const pushed = await pushCloudState(next, cloudVersionRef.current);
         if (pushed.ok) {
           cloudVersionRef.current = pushed.version;
+          syncedEventIdsRef.current = new Set(next.events.map((e) => e.id));
           suppressPullUntilRef.current = Date.now() + 5_000;
           setMessage("Event deleted — gone on phone and desktop");
         } else {

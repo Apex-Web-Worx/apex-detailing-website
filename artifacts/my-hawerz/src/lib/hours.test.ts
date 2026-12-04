@@ -596,4 +596,65 @@ describe("mergeStateNonDestructive server guard parity", () => {
     assert(merged.events.some((e) => e.id === "ev_keep"));
     assert.equal(merged.deletedEventIds.ev_gone, "2026-04-01T12:00:00.000Z");
   });
+
+  it("newer cloud drop removes previously synced local event", async () => {
+    const { reconcileCloudPull } = await import("./cloudSync");
+    const { makeDays } = await import("./hours");
+
+    const mk = (id: string, name: string) => ({
+      id,
+      name,
+      workplaceName: "Workplace",
+      workplaceAddress: null,
+      workplaceLat: null,
+      workplaceLng: null,
+      workplaceTimeZone: null,
+      workplaceRadiusMeters: null,
+      days: makeDays(1),
+      rangeStart: null,
+      rangeEnd: null,
+      activeDayId: null,
+      placeholderSyncedAt: null,
+    });
+
+    const baseSettings = {
+      workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "",
+      cloudSyncKey: "",
+    };
+
+    const local = {
+      settings: baseSettings,
+      events: [mk("ev_phone_deleted", "gone"), mk("ev_offline", "offline")],
+      activeEventId: "ev_phone_deleted",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloudState = {
+      settings: baseSettings,
+      events: [],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+
+    const { state } = reconcileCloudPull(
+      local as any,
+      { state: cloudState as any, version: 8, updatedAt: new Date().toISOString() },
+      7,
+      new Set(["ev_phone_deleted"]),
+    );
+    assert(!state.events.some((e) => e.id === "ev_phone_deleted"));
+    assert(state.events.some((e) => e.id === "ev_offline"));
+    assert(state.deletedEventIds.ev_phone_deleted);
+  });
 });
