@@ -436,12 +436,15 @@ export function useTonyHours() {
     [],
   );
 
-  const selectDay = useCallback((eventId: string, dayId: string) => {
+  const selectDay = useCallback((eventId: string, dayId: string | null) => {
     setState((prev) => ({
       ...prev,
       events: prev.events.map((e) =>
         e.id === eventId ? { ...e, activeDayId: dayId } : e,
       ),
+      // Keep global active day in sync when collapsing/expanding this event.
+      activeDayId:
+        prev.activeEventId === eventId ? dayId : prev.activeDayId,
     }));
   }, []);
 

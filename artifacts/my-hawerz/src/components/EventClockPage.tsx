@@ -90,10 +90,11 @@ export function EventClockPage({
     [event, tracker.settings.workplace],
   );
   const workTz = effectiveTimeZone(place.timeZone);
+  // Strict match only — do not force-open Day 1, or the chevron can't minimize.
   const activeDayId =
     event.activeDayId && event.days.some((d) => d.id === event.activeDayId)
       ? event.activeDayId
-      : event.days[0]?.id ?? null;
+      : null;
   const eventHours = useMemo(
     () => eventSplit(event, now, workTz),
     [event, now, workTz],
@@ -223,8 +224,13 @@ export function EventClockPage({
       <section className="glass mb-4 rounded-2xl p-3">
         <button
           type="button"
-          onClick={() => setShowCal((v) => !v)}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setShowCal((v) => !v);
+          }}
           className="tap flex w-full items-center justify-between gap-2 py-1 text-left"
+          aria-expanded={showCal}
         >
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
@@ -288,7 +294,7 @@ export function EventClockPage({
               timeZone={workTz}
               tracker={tracker}
               onToggle={() => {
-                if (!open) tracker.selectDay(event.id, day.id);
+                tracker.selectDay(event.id, open ? null : day.id);
               }}
               pendingCalendar={
                 tracker.pendingCalendarEvent?.day.id === day.id
