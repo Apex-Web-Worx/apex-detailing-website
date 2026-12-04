@@ -188,8 +188,9 @@ export function SettingsPanel({
             iPhone app (Safari)
           </p>
           <p className="text-xs leading-snug text-[var(--muted)]">
-            Open https://hawerz.apps.grok.bot in Safari → Share → Add to Home
-            Screen → Add. It opens like an app (full screen, hawerz icon).
+            Use Safari (not Chrome). Open https://hawerz.apps.grok.bot → Share →
+            Add to Home Screen → Add. If the page is blank: Settings → Safari →
+            Clear History and Website Data for hawerz, then reopen the link.
           </p>
         </div>
 
