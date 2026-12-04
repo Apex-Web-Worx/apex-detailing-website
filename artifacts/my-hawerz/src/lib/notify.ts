@@ -57,11 +57,11 @@ export function showBrowserNotification(
   }
 }
 
-/** Live app origin used for Telegram Yes/No deep links. */
+/** Always deep-link Telegram buttons to the live hawerz site. */
+export const LIVE_HAWERZ_URL = "https://hawerz.apps.grok.bot";
+
 export function appBaseUrl(): string {
-  if (typeof window === "undefined") return "https://hawerz.apps.grok.bot";
-  const path = window.location.pathname.replace(/\/$/, "");
-  return `${window.location.origin}${path}` || window.location.origin;
+  return LIVE_HAWERZ_URL;
 }
 
 export function telegramDecisionUrl(
@@ -75,7 +75,7 @@ export function telegramDecisionUrl(
     d: dayId,
     h: String(hours),
   });
-  return `${appBaseUrl()}/#/telegram/${action}?${q.toString()}`;
+  return `${LIVE_HAWERZ_URL}/#/telegram/${action}?${q.toString()}`;
 }
 
 export type TelegramAction = {
@@ -104,47 +104,82 @@ export function readTelegramActionFromHash(
   };
 }
 
+function buildSendMessageUrl(
+  token: string,
+  fields: Record<string, string>,
+): string {
+  const q = new URLSearchParams(fields);
+  return `https://api.telegram.org/bot${token}/sendMessage?${q.toString()}`;
+}
+
 /**
- * POST sendMessage via a hidden form so the token stays in the request path
- * (Telegram’s required shape) and is not mirrored into an Image beacon URL.
+ * Fire sendMessage several ways — browsers block CORS reads, but the request
+ * can still reach Telegram (GET worked for earlier hawerz tests).
  */
-function postTelegramSendMessage(
-  botToken: string,
+function fireTelegramSend(
+  token: string,
   fields: Record<string, string>,
 ): boolean {
-  if (typeof document === "undefined") return false;
+  const url = buildSendMessageUrl(token, fields);
+  let fired = false;
+
   try {
-    const iframeName = "hawerz-tg-frame";
-    let iframe = document.getElementById(iframeName) as HTMLIFrameElement | null;
-    if (!iframe) {
-      iframe = document.createElement("iframe");
-      iframe.id = iframeName;
-      iframe.name = iframeName;
-      iframe.title = "Telegram";
-      iframe.setAttribute("aria-hidden", "true");
-      iframe.style.display = "none";
-      document.body.appendChild(iframe);
+    void fetch(url, { mode: "no-cors", keepalive: true, method: "GET" }).catch(
+      () => {
+        /* opaque */
+      },
+    );
+    fired = true;
+  } catch {
+    /* ignore */
+  }
+
+  if (typeof document !== "undefined") {
+    try {
+      const iframeName = "hawerz-tg-frame";
+      let iframe = document.getElementById(
+        iframeName,
+      ) as HTMLIFrameElement | null;
+      if (!iframe) {
+        iframe = document.createElement("iframe");
+        iframe.id = iframeName;
+        iframe.name = iframeName;
+        iframe.title = "Telegram";
+        iframe.setAttribute("aria-hidden", "true");
+        iframe.style.display = "none";
+        document.body.appendChild(iframe);
+      }
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = `https://api.telegram.org/bot${token}/sendMessage`;
+      form.target = iframeName;
+      form.style.display = "none";
+      for (const [key, value] of Object.entries(fields)) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = key;
+        input.value = value;
+        form.appendChild(input);
+      }
+      document.body.appendChild(form);
+      form.submit();
+      window.setTimeout(() => form.remove(), 2_000);
+      fired = true;
+    } catch {
+      /* ignore */
     }
 
-    const form = document.createElement("form");
-    form.method = "POST";
-    form.action = `https://api.telegram.org/bot${botToken}/sendMessage`;
-    form.target = iframeName;
-    form.style.display = "none";
-    for (const [key, value] of Object.entries(fields)) {
-      const input = document.createElement("input");
-      input.type = "hidden";
-      input.name = key;
-      input.value = value;
-      form.appendChild(input);
+    try {
+      const img = new Image();
+      img.referrerPolicy = "no-referrer";
+      img.src = url;
+      fired = true;
+    } catch {
+      /* ignore */
     }
-    document.body.appendChild(form);
-    form.submit();
-    window.setTimeout(() => form.remove(), 2_000);
-    return true;
-  } catch {
-    return false;
   }
+
+  return fired;
 }
 
 export function sendTelegramMessage(
@@ -173,7 +208,7 @@ export function sendTelegramMessage(
     });
   }
 
-  return postTelegramSendMessage(token, fields);
+  return fireTelegramSend(token, fields);
 }
 
 export function milestoneMessage(
@@ -188,7 +223,7 @@ export function milestoneMessage(
     title,
     body,
     telegram:
-      `My hawerz — ${eventName} / ${dayName} hit ${label} hours.\n\n` +
+      `hawerz — ${eventName} / ${dayName} hit ${label} hours.\n\n` +
       `Yes = keep the clock running.\n` +
       `No = clock out now.`,
   };

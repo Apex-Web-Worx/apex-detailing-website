@@ -112,7 +112,7 @@ export function SettingsPanel({
             onClick={onHourAlertTest}
             className="tap min-h-11 w-full rounded-xl border border-[var(--live)]/40 text-sm font-semibold text-[var(--live)]"
           >
-            Test Yes / No now
+            Test Yes / No → Telegram + screen
           </button>
         ) : null}
         <Toggle
@@ -176,9 +176,9 @@ export function SettingsPanel({
               <button
                 type="button"
                 onClick={onTelegramTest}
-                className="tap min-h-11 w-full rounded-xl border border-[var(--live)]/40 text-sm font-semibold text-[var(--live)]"
+                className="tap min-h-11 w-full rounded-xl bg-[var(--live)] text-sm font-bold text-[#062416]"
               >
-                Send Telegram test
+                Send Yes / No to my Telegram
               </button>
             ) : null}
           </div>

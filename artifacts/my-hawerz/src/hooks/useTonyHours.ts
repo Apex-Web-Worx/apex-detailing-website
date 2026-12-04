@@ -1046,17 +1046,17 @@ export function useTonyHours() {
     });
   }, []);
 
+  /** In-app Yes/No + Telegram message (when token/chat are set). */
   const sendTelegramTest = useCallback(() => {
     const s = stateRef.current.settings;
-    if (!s.telegramBotToken.trim() || !s.telegramChatId.trim()) {
-      setMessage("Add a Telegram bot token and chat id in Settings first");
-      return;
-    }
+    const hasTg = Boolean(
+      s.telegramBotToken.trim() && s.telegramChatId.trim(),
+    );
 
     let keepUrl: string | undefined;
     let stopUrl: string | undefined;
     let text =
-      "My hawerz — test alert.\n\nAt 10h / 14h you’ll get Yes (keep going) / No (clock out) buttons.";
+      "hawerz — test alert.\n\nAt 10h / 14h you’ll get Yes (keep going) / No (clock out) buttons here.";
 
     let prompt: {
       eventId: string;
@@ -1072,7 +1072,7 @@ export function useTonyHours() {
         keepUrl = telegramDecisionUrl("keep", event.id, day.id, 10);
         stopUrl = telegramDecisionUrl("stop", event.id, day.id, 10);
         text =
-          `My hawerz — test for “${event.name} / ${day.name}”.\n\n` +
+          `hawerz — test for “${event.name} / ${day.name}”.\n\n` +
           `Yes = keep the clock running.\n` +
           `No = clock out now.`;
         prompt = {
@@ -1088,6 +1088,23 @@ export function useTonyHours() {
 
     if (prompt) setPendingHourAlert(prompt);
 
+    if (!hasTg) {
+      setMessage(
+        prompt
+          ? "On-screen Yes/No ready — add bot token + chat id to also ping Telegram"
+          : "Add Telegram bot token + chat id in Settings (and clock in a day for Yes/No)",
+      );
+      return;
+    }
+
+    // Ensure alerts stay on once they test Telegram.
+    if (!s.telegramAlertsEnabled) {
+      setState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, telegramAlertsEnabled: true },
+      }));
+    }
+
     const ok = sendTelegramMessage(
       s.telegramBotToken,
       s.telegramChatId,
@@ -1097,32 +1114,16 @@ export function useTonyHours() {
     setMessage(
       ok
         ? prompt
-          ? "Choose Yes or No on screen (and in Telegram)"
-          : "Telegram test sent — start a live day, then test again for Yes/No"
-        : prompt
-          ? "Choose Yes or No on screen"
-          : "Could not reach Telegram — check token / chat id",
+          ? "Sent to Telegram — check your bot chat for Yes/No (also on screen)"
+          : "Sent to Telegram — clock in a day, then test again for Yes/No buttons"
+        : "Telegram send failed — check token / chat id, and that you pressed Start on the bot",
     );
   }, []);
 
-  /** Show the Yes/No sheet for the current live day (manual test). */
+  /** Same as Telegram test: show Yes/No and message the chat. */
   const showHourAlertTest = useCallback(() => {
-    for (const event of stateRef.current.events) {
-      for (const day of event.days) {
-        if (dayPhase(day) !== "running") continue;
-        setPendingHourAlert({
-          eventId: event.id,
-          dayId: day.id,
-          eventName: event.name,
-          dayName: day.name,
-          hours: 10,
-        });
-        setMessage("Test — pick Yes (keep going) or No (clock out)");
-        return;
-      }
-    }
-    setMessage("Clock in a day first, then try the Yes/No test");
-  }, []);
+    sendTelegramTest();
+  }, [sendTelegramTest]);
 
   /** Apply Yes/No from the in-app prompt or a Telegram deep link. */
   const handleTelegramDecision = useCallback(
