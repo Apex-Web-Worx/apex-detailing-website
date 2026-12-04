@@ -40,6 +40,7 @@ import {
 } from "@/lib/notify";
 import { fetchCloudState, pushCloudState } from "@/lib/cloudSync";
 import {
+  effectiveSyncKey,
   loadLastEventId,
   loadState,
   saveLastEventId,
@@ -133,17 +134,22 @@ export function useTonyHours() {
   }, [state]);
 
   // Shared cloud state so phone + desktop show the same Destiny / live clock.
+  // Requires cloud sync key matching HAWERZ_SYNC_KEY.
   useEffect(() => {
     let cancelled = false;
+    cloudReadyRef.current = false;
 
-    const applyCloud = (snap: NonNullable<Awaited<ReturnType<typeof fetchCloudState>>>) => {
-      const token = stateRef.current.settings.telegramBotToken;
+    const applyCloud = (
+      snap: NonNullable<Awaited<ReturnType<typeof fetchCloudState>>>,
+    ) => {
+      const localSettings = stateRef.current.settings;
       applyingCloudRef.current = true;
       setState({
         ...snap.state,
         settings: {
           ...snap.state.settings,
-          telegramBotToken: token,
+          telegramBotToken: localSettings.telegramBotToken,
+          cloudSyncKey: localSettings.cloudSyncKey,
         },
       });
       cloudVersionRef.current = snap.version;
@@ -156,12 +162,16 @@ export function useTonyHours() {
     };
 
     const pull = async () => {
-      const snap = await fetchCloudState();
+      const snap = await fetchCloudState(stateRef.current.settings);
       if (cancelled || !snap) return null;
       return snap;
     };
 
     void (async () => {
+      if (!effectiveSyncKey(stateRef.current.settings)) {
+        cloudReadyRef.current = true;
+        return;
+      }
       const snap = await pull();
       if (cancelled) return;
       if (!snap) {
@@ -176,7 +186,6 @@ export function useTonyHours() {
         snap.state.events[0]?.id === "ev_destiny";
 
       if (isFreshSeed && local.events.length > 0) {
-        // Keep this browser’s existing hours; upload them over the seed.
         cloudVersionRef.current = snap.version;
         cloudReadyRef.current = true;
         const pushed = await pushCloudState(local, snap.version);
@@ -208,7 +217,7 @@ export function useTonyHours() {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, []);
+  }, [state.settings.cloudSyncKey]);
 
   // Push local edits to the shared store (debounced).
   useEffect(() => {
@@ -1038,9 +1047,10 @@ export function useTonyHours() {
 
     const token = prev.settings.telegramBotToken.trim();
     const chatId = prev.settings.telegramChatId.trim();
-    // Chat id required; token optional when the published app has TELEGRAM_BOT_TOKEN set.
+    const syncKey = effectiveSyncKey(prev.settings);
+    // Chat id + sync key required; token optional when TELEGRAM_BOT_TOKEN is set.
     const canTelegram = Boolean(
-      prev.settings.telegramAlertsEnabled && chatId,
+      prev.settings.telegramAlertsEnabled && chatId && syncKey,
     );
     const nonce = newAlertNonce();
 
@@ -1055,6 +1065,7 @@ export function useTonyHours() {
     }
     if (canTelegram) {
       void sendTelegramMessage(token, chatId, msg.telegram, {
+        syncKey,
         keepUrl: telegramDecisionUrl("keep", event.id, day.id, hours, nonce),
         stopUrl: telegramDecisionUrl("stop", event.id, day.id, hours, nonce),
       });
@@ -1194,18 +1205,24 @@ export function useTonyHours() {
       return;
     }
 
-    void sendTelegramMessage(
-      token,
-      chatId,
-      text,
-      keepUrl && stopUrl ? { keepUrl, stopUrl } : undefined,
-    ).then((ok) => {
+    const syncKey = effectiveSyncKey(s);
+    if (!syncKey) {
+      setMessage(
+        "Add your cloud sync key in Settings (same as HAWERZ_SYNC_KEY) to send Telegram",
+      );
+      return;
+    }
+
+    void sendTelegramMessage(token, chatId, text, {
+      syncKey,
+      ...(keepUrl && stopUrl ? { keepUrl, stopUrl } : {}),
+    }).then((ok) => {
       setMessage(
         ok
           ? prompt
             ? "Sent to Telegram — check your bot chat for Yes/No (also on screen)"
             : "Sent to Telegram — clock in a day, then test again for Yes/No buttons"
-          : "Telegram send failed — check token / chat id (or app secret), and that you pressed Start on the bot",
+          : "Telegram send failed — check sync key, token / chat id, and that you pressed Start on the bot",
       );
     });
   }, []);
@@ -1232,8 +1249,9 @@ export function useTonyHours() {
       const chatId = prev.settings.telegramChatId.trim();
 
       const replyTg = (text: string) => {
-        if (chatId && prev.settings.telegramAlertsEnabled) {
-          void sendTelegramMessage(token, chatId, text);
+        const syncKey = effectiveSyncKey(prev.settings);
+        if (chatId && prev.settings.telegramAlertsEnabled && syncKey) {
+          void sendTelegramMessage(token, chatId, text, { syncKey });
         }
       };
 

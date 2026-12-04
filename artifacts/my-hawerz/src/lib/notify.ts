@@ -127,22 +127,27 @@ export function newAlertNonce(): string {
 /**
  * Send Telegram via same-origin POST /api/telegram so the bot token is never
  * placed in a browser navigation URL, query string, or image beacon.
+ * Requires cloud sync key (matches HAWERZ_SYNC_KEY) for authorization.
  */
 export async function sendTelegramMessage(
   botToken: string,
   chatId: string,
   text: string,
-  opts?: { keepUrl?: string; stopUrl?: string },
+  opts?: { keepUrl?: string; stopUrl?: string; syncKey?: string },
 ): Promise<boolean> {
   const token = botToken.trim();
   const chat = chatId.trim();
+  const syncKey = String(opts?.syncKey || "").trim();
   // Token may be empty when the published host has TELEGRAM_BOT_TOKEN set.
-  if (!chat || !text.trim()) return false;
+  if (!chat || !text.trim() || !syncKey) return false;
 
   try {
     const res = await fetch("/api/telegram", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-hawerz-sync-key": syncKey,
+      },
       body: JSON.stringify({
         ...(token ? { botToken: token } : {}),
         chatId: chat,

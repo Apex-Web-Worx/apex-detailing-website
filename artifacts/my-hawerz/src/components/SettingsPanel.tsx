@@ -84,6 +84,30 @@ export function SettingsPanel({
 
       <div className="space-y-3 border-t border-[var(--line)] pt-4">
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Cloud sync (phone + desktop)
+        </p>
+        <label className="block space-y-1">
+          <span className="text-sm">Sync key</span>
+          <input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+            value={settings.cloudSyncKey}
+            onChange={(e) => onChange({ cloudSyncKey: e.target.value.trim() })}
+            placeholder="Same value as HAWERZ_SYNC_KEY"
+          />
+          <p className="text-[11px] leading-snug text-[var(--muted)]">
+            Required to load/save shared hours and to send Telegram from the
+            server. Use the same secret on every device. Set{" "}
+            <span className="font-mono text-[10px]">HAWERZ_SYNC_KEY</span> in
+            Cursor app secrets to match.
+          </p>
+        </label>
+      </div>
+
+      <div className="space-y-3 border-t border-[var(--line)] pt-4">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
           Hour alerts
         </p>
         <label className="block space-y-1">

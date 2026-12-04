@@ -83,11 +83,12 @@ export function buildDestinySeed(now = new Date()): SeedPayload {
   };
 }
 
-/** Never persist bot tokens into the shared database. */
+/** Never persist bot tokens (or sync keys) into the shared database. */
 export function scrubSecrets(payload: Record<string, unknown>): Record<string, unknown> {
   const settings = {
     ...((payload.settings as Record<string, unknown> | undefined) || {}),
     telegramBotToken: "",
+    cloudSyncKey: "",
   };
   return { ...payload, settings };
 }

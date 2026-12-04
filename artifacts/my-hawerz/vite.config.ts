@@ -1,11 +1,13 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { createHash, timingSafeEqual } from "node:crypto";
 import path from "path";
 import { buildDestinySeed, scrubSecrets } from "./api/seedState";
 
 const port = Number(process.env.PORT || 4177);
 const basePath = process.env.BASE_PATH || "/";
+const SYNC_HEADER = "x-hawerz-sync-key";
 
 type MemRow = {
   payload: Record<string, unknown>;
@@ -13,18 +15,69 @@ type MemRow = {
   updatedAt: string;
 };
 
-let memState: MemRow | null = null;
+const memByRow = new Map<string, MemRow>();
 
-function ensureMem(): MemRow {
-  if (memState) return memState;
-  memState = {
+function expectedKey(): string {
+  return String(process.env.HAWERZ_SYNC_KEY || "").trim() || "hawerz-local-dev";
+}
+
+function keyOk(req: import("http").IncomingMessage): boolean {
+  const provided = String(
+    req.headers[SYNC_HEADER] ||
+      String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""),
+  ).trim();
+  const expected = expectedKey();
+  if (!provided || provided.length !== expected.length) return false;
+  try {
+    return timingSafeEqual(
+      Buffer.from(provided, "utf8"),
+      Buffer.from(expected, "utf8"),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function originOk(req: import("http").IncomingMessage): boolean {
+  const origin = String(req.headers.origin || "");
+  const referer = String(req.headers.referer || "");
+  if (!origin && !referer) return false;
+  const host = req.headers.host || "";
+  const check = (raw: string) => {
+    try {
+      const h = new URL(raw).host;
+      return (
+        h === host ||
+        h === "localhost" ||
+        h.startsWith("127.0.0.1") ||
+        h.endsWith(".apps.grok.bot")
+      );
+    } catch {
+      return false;
+    }
+  };
+  return (origin && check(origin)) || (referer && check(referer)) || false;
+}
+
+function rowIdForKey(key: string): string {
+  return createHash("sha256")
+    .update(`hawerz-state-v1:${key}`)
+    .digest("hex")
+    .slice(0, 40);
+}
+
+function ensureMem(rowId: string): MemRow {
+  const existing = memByRow.get(rowId);
+  if (existing) return existing;
+  const row: MemRow = {
     payload: scrubSecrets(
       buildDestinySeed() as unknown as Record<string, unknown>,
     ),
     version: 1,
     updatedAt: new Date().toISOString(),
   };
-  return memState;
+  memByRow.set(rowId, row);
+  return row;
 }
 
 async function readJson(
@@ -51,6 +104,21 @@ function sendJson(
   res.end(JSON.stringify(body));
 }
 
+function gate(
+  req: import("http").IncomingMessage,
+  res: import("http").ServerResponse,
+): boolean {
+  if (!originOk(req)) {
+    sendJson(res, 403, { ok: false, error: "forbidden_origin" });
+    return false;
+  }
+  if (!keyOk(req)) {
+    sendJson(res, 401, { ok: false, error: "unauthorized" });
+    return false;
+  }
+  return true;
+}
+
 /** Local stand-in for Cursor Apps `api/*.ts` during vite dev / preview. */
 function hawerzApiPlugin(): Plugin {
   const telegram = async (
@@ -59,6 +127,11 @@ function hawerzApiPlugin(): Plugin {
   ) => {
     if (req.method === "OPTIONS") {
       res.statusCode = 204;
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        `Content-Type, ${SYNC_HEADER}, Authorization`,
+      );
+      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
       res.end();
       return;
     }
@@ -66,6 +139,8 @@ function hawerzApiPlugin(): Plugin {
       sendJson(res, 405, { ok: false, error: "method" });
       return;
     }
+    if (!gate(req, res)) return;
+
     let body: Record<string, unknown> = {};
     try {
       body = await readJson(req);
@@ -126,13 +201,21 @@ function hawerzApiPlugin(): Plugin {
   ) => {
     if (req.method === "OPTIONS") {
       res.statusCode = 204;
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        `Content-Type, ${SYNC_HEADER}, Authorization`,
+      );
       res.setHeader("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
       res.end();
       return;
     }
+    if (!gate(req, res)) return;
+
+    const provided = String(req.headers[SYNC_HEADER] || "").trim();
+    const rowId = rowIdForKey(provided || expectedKey());
+
     if (req.method === "GET") {
-      const row = ensureMem();
+      const row = ensureMem(rowId);
       sendJson(res, 200, {
         ok: true,
         version: row.version,
@@ -153,19 +236,20 @@ function hawerzApiPlugin(): Plugin {
         sendJson(res, 400, { ok: false, error: "missing_state" });
         return;
       }
-      const current = ensureMem();
+      const current = ensureMem(rowId);
       const clientVersion =
         typeof body.version === "number" ? body.version : 0;
       const nextVersion = Math.max(current.version, clientVersion) + 1;
-      memState = {
+      const next: MemRow = {
         payload: scrubSecrets(body.state as Record<string, unknown>),
         version: nextVersion,
         updatedAt: new Date().toISOString(),
       };
+      memByRow.set(rowId, next);
       sendJson(res, 200, {
         ok: true,
         version: nextVersion,
-        updatedAt: memState.updatedAt,
+        updatedAt: next.updatedAt,
       });
       return;
     }

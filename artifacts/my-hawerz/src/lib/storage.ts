@@ -19,6 +19,11 @@ export type AppSettings = {
   /** In-memory / session only — never persisted to localStorage. */
   telegramBotToken: string;
   telegramChatId: string;
+  /**
+   * Shared cloud sync key — must match HAWERZ_SYNC_KEY app secret.
+   * Kept on-device so phone + desktop can authenticate to /api/*.
+   */
+  cloudSyncKey: string;
 };
 
 export type AppState = {
@@ -90,6 +95,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   telegramAlertsEnabled: true,
   telegramBotToken: "",
   telegramChatId: "",
+  cloudSyncKey: "",
 };
 
 function blankState(): AppState {
@@ -226,6 +232,10 @@ export function normalizeStatePayload(parsed: {
           typeof rawSettings.telegramChatId === "string"
             ? rawSettings.telegramChatId
             : "",
+        cloudSyncKey:
+          typeof rawSettings.cloudSyncKey === "string"
+            ? rawSettings.cloudSyncKey
+            : "",
         workplace: {
           ...DEFAULT_SETTINGS.workplace,
           ...rawSettings.workplace,
@@ -267,15 +277,34 @@ function migrateRaw(raw: string): AppState | null {
   }
 }
 
-/** JSON-safe state for cloud sync (never includes bot token). */
+/** JSON-safe state for cloud sync (never includes bot token or sync key). */
 export function stateForCloud(state: AppState): AppState {
   return {
     ...state,
     settings: {
       ...state.settings,
       telegramBotToken: "",
+      cloudSyncKey: "",
     },
   };
+}
+
+/** Sync key for API auth — localhost falls back to local-dev key. */
+export function effectiveSyncKey(settings?: AppSettings | null): string {
+  const fromSettings = settings?.cloudSyncKey?.trim() || "";
+  if (fromSettings) return fromSettings;
+  try {
+    if (
+      typeof window !== "undefined" &&
+      (window.location.hostname === "localhost" ||
+        window.location.hostname === "127.0.0.1")
+    ) {
+      return "hawerz-local-dev";
+    }
+  } catch {
+    /* ignore */
+  }
+  return "";
 }
 
 function attachSessionToken(state: AppState): AppState {

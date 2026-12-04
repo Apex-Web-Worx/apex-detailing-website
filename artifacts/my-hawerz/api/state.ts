@@ -1,11 +1,16 @@
 /**
- * Shared hawerz tracker state — one row so phone + desktop stay in sync.
- * GET seeds “date with Destiny” (running clock) when the store is empty.
+ * Per-sync-key tracker state (Postgres).
+ * Requires HAWERZ_SYNC_KEY match + browser Origin/Referer + rate limit.
  */
+import {
+  corsHeaders,
+  expectedSyncKey,
+  gateApi,
+  readSyncKey,
+  stateRowIdForKey,
+} from "./auth";
 import { sql } from "./db";
 import { buildDestinySeed, scrubSecrets } from "./seedState";
-
-const ROW_ID = "main";
 
 type Row = {
   payload: Record<string, unknown>;
@@ -17,42 +22,10 @@ function toVersion(v: string | number | bigint): number {
   return Number(v);
 }
 
-function corsHeaders(request: Request): HeadersInit {
-  const origin = request.headers.get("origin");
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "Cache-Control": "no-store",
-  };
-  if (origin && isAllowedOrigin(origin, request)) {
-    headers["Access-Control-Allow-Origin"] = origin;
-    headers["Vary"] = "Origin";
-  }
-  return headers;
-}
-
-function isAllowedOrigin(origin: string, request: Request): boolean {
-  try {
-    const host = new URL(origin).host;
-    const reqHost = new URL(request.url).host;
-    if (host === reqHost) return true;
-    if (host === "localhost" || host === "127.0.0.1") return true;
-    if (host.endsWith(".apps.grok.bot") || host === "apps.grok.bot") return true;
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-function originOk(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return true;
-  return isAllowedOrigin(origin, request);
-}
-
-async function readRow(): Promise<Row | null> {
+async function readRow(rowId: string): Promise<Row | null> {
   const rows = await sql<Row>(
     "select payload, version, updated_at from app_state where id = $1",
-    [ROW_ID],
+    [rowId],
   );
   return rows[0] ?? null;
 }
@@ -62,50 +35,60 @@ function payloadHasEvents(payload: Record<string, unknown>): boolean {
   return Array.isArray(events) && events.length > 0;
 }
 
-async function ensureSeeded(): Promise<Row> {
-  const existing = await readRow();
+async function ensureSeeded(rowId: string): Promise<Row> {
+  const existing = await readRow(rowId);
   if (existing && payloadHasEvents(existing.payload)) {
     return existing;
   }
 
-  const seed = scrubSecrets(buildDestinySeed() as unknown as Record<string, unknown>);
+  const seed = scrubSecrets(
+    buildDestinySeed() as unknown as Record<string, unknown>,
+  );
 
   if (!existing) {
     await sql(
       `insert into app_state (id, payload, version, updated_at)
        values ($1, $2::jsonb, 1, now())
        on conflict (id) do nothing`,
-      [ROW_ID, JSON.stringify(seed)],
+      [rowId, JSON.stringify(seed)],
     );
   } else {
-    // Row exists but has no events yet — plant Destiny with a live clock.
     await sql(
       `update app_state
        set payload = $2::jsonb, version = version + 1, updated_at = now()
        where id = $1`,
-      [ROW_ID, JSON.stringify(seed)],
+      [rowId, JSON.stringify(seed)],
     );
   }
 
-  const again = await readRow();
+  const again = await readRow(rowId);
   if (!again) throw new Error("seed_failed");
   return again;
+}
+
+function rowIdFromRequest(request: Request): string {
+  return stateRowIdForKey(readSyncKey(request) || expectedSyncKey());
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
   return new Response(null, {
     status: 204,
-    headers: {
-      ...corsHeaders(request),
-      "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-    },
+    headers: corsHeaders(request),
   });
 }
 
 export async function GET(request: Request): Promise<Response> {
+  const denied = gateApi(request, { bucket: "state-get", limit: 60 });
+  if (denied) {
+    return new Response(denied.body, {
+      status: denied.status,
+      headers: { ...corsHeaders(request), ...Object.fromEntries(denied.headers) },
+    });
+  }
+
   try {
-    const row = await ensureSeeded();
+    const rowId = rowIdFromRequest(request);
+    const row = await ensureSeeded(rowId);
     return Response.json(
       {
         ok: true,
@@ -127,11 +110,12 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function PUT(request: Request): Promise<Response> {
-  if (!originOk(request)) {
-    return Response.json(
-      { ok: false, error: "forbidden_origin" },
-      { status: 403, headers: corsHeaders(request) },
-    );
+  const denied = gateApi(request, { bucket: "state-put", limit: 60 });
+  if (denied) {
+    return new Response(denied.body, {
+      status: denied.status,
+      headers: { ...corsHeaders(request), ...Object.fromEntries(denied.headers) },
+    });
   }
 
   let body: { state?: Record<string, unknown>; version?: number };
@@ -158,8 +142,9 @@ export async function PUT(request: Request): Promise<Response> {
       : 0;
 
   try {
-    await ensureSeeded();
-    const current = await readRow();
+    const rowId = rowIdFromRequest(request);
+    await ensureSeeded(rowId);
+    const current = await readRow(rowId);
     if (!current) {
       return Response.json(
         { ok: false, error: "missing_row" },
@@ -168,14 +153,12 @@ export async function PUT(request: Request): Promise<Response> {
     }
 
     const serverVersion = toVersion(current.version);
-    // Last-write-wins when client is stale — phones need to push clock changes.
-    // Still bump version monotonically.
     const nextVersion = Math.max(serverVersion, clientVersion) + 1;
     await sql(
       `update app_state
        set payload = $2::jsonb, version = $3, updated_at = now()
        where id = $1`,
-      [ROW_ID, JSON.stringify(scrubbed), nextVersion],
+      [rowId, JSON.stringify(scrubbed), nextVersion],
     );
 
     return Response.json(
