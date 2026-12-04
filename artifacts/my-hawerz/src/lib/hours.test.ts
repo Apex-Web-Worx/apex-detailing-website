@@ -239,7 +239,7 @@ describe("dueHourAlerts", () => {
     assert.deepEqual(dueHourAlerts(day, [8, 10, 14], now), [10]);
   });
 
-  it("fires 5 minutes before the hour mark", () => {
+  it("fires 1 minute before the hour mark", () => {
     const day: EventDay = {
       id: "d1",
       name: "Day 1",
@@ -248,11 +248,11 @@ describe("dueHourAlerts", () => {
       source: "manual",
       alertedHours: [],
     };
-    // 9h55m after start → due for 10h early warning
-    const early = Date.parse("2026-12-04T19:55:00.000Z");
+    // 9h59m after start → due for 10h early warning
+    const early = Date.parse("2026-12-04T19:59:00.000Z");
     assert.deepEqual(dueHourAlerts(day, [10, 14], early), [10]);
-    // 9h54m → still too early
-    const tooSoon = Date.parse("2026-12-04T19:54:00.000Z");
+    // 9h58m → still too early
+    const tooSoon = Date.parse("2026-12-04T19:58:00.000Z");
     assert.deepEqual(dueHourAlerts(day, [10, 14], tooSoon), []);
   });
 

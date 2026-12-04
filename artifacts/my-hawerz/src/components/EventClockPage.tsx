@@ -668,7 +668,7 @@ function DayCard({
                   Started{" "}
                   {formatZonedDateTime(new Date(day.startedAt), tz)}
                   {(tracker.settings.hourAlertThresholds ?? []).length
-                    ? ` · alerts 5 min before ${tracker.settings.hourAlertThresholds.join(", ")}h`
+                    ? ` · alerts 1 min before ${tracker.settings.hourAlertThresholds.join(", ")}h`
                     : ""}
                 </p>
               ) : null}

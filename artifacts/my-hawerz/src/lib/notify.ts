@@ -241,10 +241,10 @@ export function milestoneMessage(
   hours: number,
 ): { title: string; body: string; telegram: string } {
   const label = Number.isInteger(hours) ? `${hours}` : hours.toFixed(1);
-  const title = `${label}h in 5 min`;
+  const title = `${label}h in 1 min`;
   const body = `${eventName} · ${dayName} — almost at ${label}h`;
   const telegram =
-    `⏱️ ${label}h in 5 minutes — ${eventName} / ${dayName}\n` +
+    `⏱️ ${label}h in 1 minute — ${eventName} / ${dayName}\n` +
     `Keep going or clock out before you hit ${label}h?`;
   return { title, body, telegram };
 }

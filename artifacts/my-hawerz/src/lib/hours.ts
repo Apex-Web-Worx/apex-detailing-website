@@ -137,13 +137,13 @@ export function autoStopDeadlineMs(
   return candidates[0]!;
 }
 
-/** Fire milestone alerts this many ms before the hour mark (10h → 9h55m). */
-export const HOUR_ALERT_LEAD_MS = 5 * 60 * 1000;
+/** Fire milestone alerts this many ms before the hour mark (10h → 9h59m). */
+export const HOUR_ALERT_LEAD_MS = 1 * 60 * 1000;
 
 /**
  * Hour thresholds that are due for alert and not yet alerted.
- * Fires HOUR_ALERT_LEAD_MS early so 10h/14h ping ~5 minutes before.
- * Example: thresholds [10, 14] after 9h55m → [10].
+ * Fires HOUR_ALERT_LEAD_MS early so 10h/14h ping ~1 minute before.
+ * Example: thresholds [10, 14] after 9h59m → [10].
  */
 export function dueHourAlerts(
   day: EventDay,
