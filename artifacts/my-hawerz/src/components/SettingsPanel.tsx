@@ -35,7 +35,37 @@ export function SettingsPanel({
           checked={settings.autoDownloadIcs}
           onChange={(autoDownloadIcs) => onChange({ autoDownloadIcs })}
         />
+        <Toggle
+          label="Auto clock-out at end of that calendar day (midnight)"
+          checked={settings.autoStopAtEndOfDay}
+          onChange={(autoStopAtEndOfDay) => onChange({ autoStopAtEndOfDay })}
+        />
       </div>
+
+      <label className="block space-y-1">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Max shift before auto clock-out (hours)
+        </span>
+        <input
+          type="number"
+          min={0}
+          max={24}
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+          value={settings.autoStopMaxHours}
+          onChange={(e) =>
+            onChange({
+              autoStopMaxHours: Math.max(
+                0,
+                Math.min(24, Number(e.target.value) || 0),
+              ),
+            })
+          }
+        />
+        <p className="text-[11px] text-[var(--muted)]">
+          Safety net if you forget to stop (0 = off). Uses the earliest of:
+          armed end, max hours, or end of day.
+        </p>
+      </label>
 
       {onPurgeCalendar ? (
         <div className="space-y-2 rounded-xl border border-dashed border-[var(--line)] bg-[var(--bg-0)]/50 px-3 py-3">

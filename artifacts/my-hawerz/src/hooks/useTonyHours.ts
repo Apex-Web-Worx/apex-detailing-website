@@ -15,6 +15,7 @@ import {
   type GeoFix,
 } from "@/lib/geo";
 import {
+  autoStopDeadlineMs,
   dayPhase,
   eventPhase,
   makeDays,
@@ -779,44 +780,54 @@ export function useTonyHours() {
               break outer;
             }
 
-            if (
-              phase === "running" &&
-              day.scheduledEndAt &&
-              new Date(day.scheduledEndAt).getTime() <= nowMs
-            ) {
-              const finished: EventDay = {
-                ...day,
-                endedAt: day.scheduledEndAt,
-                scheduledStartAt: null,
-                scheduledEndAt: null,
-                source: "picked",
-              };
-              const { day: synced, opened } = applyCalendarSync(
-                event,
-                finished,
-                prev.settings,
-                { allowPopup: opts.allowPopup },
-              );
-              step = {
-                ...prev,
-                events: prev.events.map((e) =>
-                  e.id === event.id ? patchDay(e, day.id, synced) : e,
-                ),
-                activeEventId:
-                  prev.activeEventId === event.id ? null : prev.activeEventId,
-                activeDayId:
-                  prev.activeEventId === event.id &&
-                  prev.activeDayId === day.id
-                    ? null
-                    : prev.activeDayId,
-              };
-              if (!opened && prev.settings.autoAddToCalendar) {
-                setPendingCalendar({ eventId: event.id, dayId: day.id });
+            if (phase === "running" && day.startedAt) {
+              const due = autoStopDeadlineMs(day, event, {
+                maxHours: prev.settings.autoStopMaxHours ?? 0,
+                endOfDay: Boolean(prev.settings.autoStopAtEndOfDay),
+              });
+              if (due && due.at <= nowMs) {
+                const finished: EventDay = {
+                  ...day,
+                  endedAt: new Date(due.at).toISOString(),
+                  scheduledStartAt: null,
+                  scheduledEndAt: null,
+                  source: "picked",
+                };
+                const { day: synced, opened } = applyCalendarSync(
+                  event,
+                  finished,
+                  prev.settings,
+                  { allowPopup: opts.allowPopup },
+                );
+                step = {
+                  ...prev,
+                  events: prev.events.map((e) =>
+                    e.id === event.id ? patchDay(e, day.id, synced) : e,
+                  ),
+                  activeEventId:
+                    prev.activeEventId === event.id
+                      ? null
+                      : prev.activeEventId,
+                  activeDayId:
+                    prev.activeEventId === event.id &&
+                    prev.activeDayId === day.id
+                      ? null
+                      : prev.activeDayId,
+                };
+                if (!opened && prev.settings.autoAddToCalendar) {
+                  setPendingCalendar({ eventId: event.id, dayId: day.id });
+                }
+                const why =
+                  due.reason === "max"
+                    ? `max ${prev.settings.autoStopMaxHours}h`
+                    : due.reason === "endOfDay"
+                      ? "end of day"
+                      : "scheduled end";
+                notes.push(
+                  `Auto-closed “${event.name} / ${day.name}” (${why})`,
+                );
+                break outer;
               }
-              notes.push(
-                `Auto-closed “${event.name} / ${day.name}” (schedule while away)`,
-              );
-              break outer;
             }
           }
         }

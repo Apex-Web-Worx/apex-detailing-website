@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  autoStopDeadlineMs,
   formatDuration,
   isNightHour,
   isWeekend,
   nextSplitBoundary,
   splitHours,
+  type EventDay,
+  type HourEvent,
 } from "./hours.ts";
 
 describe("isNightHour", () => {
@@ -105,5 +108,59 @@ describe("formatDuration", () => {
     assert.equal(formatDuration(45 * 60_000), "45m");
     assert.equal(formatDuration(45_000), "45s");
     assert.equal(formatDuration(65_000), "1m 5s");
+  });
+});
+
+describe("autoStopDeadlineMs", () => {
+  const event: HourEvent = {
+    id: "e1",
+    name: "Test",
+    workplaceName: "Place",
+    workplaceTimeZone: "America/New_York",
+    days: [],
+  };
+
+  it("picks max hours when that is earliest", () => {
+    const day: EventDay = {
+      id: "d1",
+      name: "Day 1",
+      calendarDate: "2026-12-04",
+      flyIn: false,
+      flyOut: false,
+      startedAt: "2026-12-04T14:00:00.000Z", // 9am EST
+      endedAt: null,
+      scheduledStartAt: null,
+      scheduledEndAt: null,
+      source: "manual",
+    };
+    const due = autoStopDeadlineMs(day, event, {
+      maxHours: 4,
+      endOfDay: true,
+    });
+    assert.ok(due);
+    assert.equal(due!.reason, "max");
+    assert.equal(due!.at, Date.parse("2026-12-04T18:00:00.000Z"));
+  });
+
+  it("prefers armed scheduled end when earlier than max", () => {
+    const day: EventDay = {
+      id: "d1",
+      name: "Day 1",
+      calendarDate: "2026-12-04",
+      flyIn: false,
+      flyOut: false,
+      startedAt: "2026-12-04T14:00:00.000Z",
+      endedAt: null,
+      scheduledStartAt: null,
+      scheduledEndAt: "2026-12-04T16:00:00.000Z",
+      source: "picked",
+    };
+    const due = autoStopDeadlineMs(day, event, {
+      maxHours: 12,
+      endOfDay: false,
+    });
+    assert.ok(due);
+    assert.equal(due!.reason, "scheduled");
+    assert.equal(due!.at, Date.parse("2026-12-04T16:00:00.000Z"));
   });
 });

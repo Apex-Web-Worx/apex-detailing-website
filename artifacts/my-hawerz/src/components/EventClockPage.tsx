@@ -6,6 +6,7 @@ import { useNow } from "@/hooks/useNow";
 import type { useTonyHours } from "@/hooks/useTonyHours";
 import { distanceMeters } from "@/lib/geo";
 import {
+  autoStopDeadlineMs,
   dayPhase,
   daySplit,
   eventSplit,
@@ -606,6 +607,25 @@ function DayCard({
                 <Square className="h-4 w-4 fill-current" />
                 Clock out · {formatDuration(hours.totalMs)}
               </button>
+              {(() => {
+                const due = autoStopDeadlineMs(day, event, {
+                  maxHours: tracker.settings.autoStopMaxHours ?? 0,
+                  endOfDay: Boolean(tracker.settings.autoStopAtEndOfDay),
+                });
+                if (!due) return null;
+                const label =
+                  due.reason === "max"
+                    ? `max ${tracker.settings.autoStopMaxHours}h`
+                    : due.reason === "endOfDay"
+                      ? "end of day"
+                      : "scheduled end";
+                return (
+                  <p className="text-[11px] text-[var(--muted)]">
+                    Auto clock-out {formatZonedDateTime(new Date(due.at), tz)}{" "}
+                    ({label}) if you forget.
+                  </p>
+                );
+              })()}
               <details className="rounded-xl border border-[var(--line)] px-3 py-2">
                 <summary className="tap cursor-pointer py-1 text-sm font-semibold text-[var(--muted)]">
                   Set end time…

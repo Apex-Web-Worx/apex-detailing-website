@@ -6,6 +6,10 @@ export type AppSettings = {
   geoTrackingEnabled: boolean;
   autoAddToCalendar: boolean;
   autoDownloadIcs: boolean;
+  /** Auto clock-out after this many hours if you forget (0 = off). */
+  autoStopMaxHours: number;
+  /** Auto clock-out at midnight (event timezone) for that calendar day. */
+  autoStopAtEndOfDay: boolean;
 };
 
 export type AppState = {
@@ -50,6 +54,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   geoTrackingEnabled: true,
   autoAddToCalendar: true,
   autoDownloadIcs: false,
+  autoStopMaxHours: 12,
+  autoStopAtEndOfDay: true,
 };
 
 function blankState(): AppState {

@@ -1,8 +1,7 @@
 import type { Workplace } from "./geo";
+import { effectiveTimeZone, zonedParts, zonedWallTimeToUtc } from "./tz";
 
 /** Night window: 10:00 PM → 6:00 AM (workplace timezone when set). Weekend = Sat–Sun. */
-
-import { zonedParts, zonedWallTimeToUtc } from "./tz";
 
 export const NIGHT_START_HOUR = 22;
 export const NIGHT_END_HOUR = 6;
@@ -66,6 +65,62 @@ export function dayPhase(day: EventDay): "ready" | "running" | "finished" {
   if (!day.startedAt) return "ready";
   if (!day.endedAt) return "running";
   return "finished";
+}
+
+/**
+ * Earliest auto clock-out for a running day: armed end, max shift length,
+ * and/or end of that calendar day in the event timezone.
+ */
+export function autoStopDeadlineMs(
+  day: EventDay,
+  event: HourEvent,
+  opts: { maxHours: number; endOfDay: boolean },
+): { at: number; reason: "scheduled" | "max" | "endOfDay" } | null {
+  if (!day.startedAt || day.endedAt) return null;
+  const startMs = new Date(day.startedAt).getTime();
+  if (Number.isNaN(startMs)) return null;
+
+  const candidates: Array<{ at: number; reason: "scheduled" | "max" | "endOfDay" }> =
+    [];
+
+  if (day.scheduledEndAt) {
+    const at = new Date(day.scheduledEndAt).getTime();
+    if (!Number.isNaN(at) && at > startMs) {
+      candidates.push({ at, reason: "scheduled" });
+    }
+  }
+
+  if (opts.maxHours > 0) {
+    candidates.push({
+      at: startMs + opts.maxHours * 3_600_000,
+      reason: "max",
+    });
+  }
+
+  if (opts.endOfDay) {
+    const tz = effectiveTimeZone(event.workplaceTimeZone);
+    let y: number;
+    let m: number;
+    let d: number;
+    if (day.calendarDate) {
+      const [yy, mm, dd] = day.calendarDate.split("-").map(Number);
+      y = yy!;
+      m = mm! - 1;
+      d = dd!;
+    } else {
+      const p = zonedParts(new Date(day.startedAt), tz);
+      y = p.y;
+      m = p.m;
+      d = p.day;
+    }
+    // Midnight at the start of the next local day.
+    const at = zonedWallTimeToUtc(y, m, d + 1, 0, 0, 0, tz).getTime();
+    if (at > startMs) candidates.push({ at, reason: "endOfDay" });
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.at - b.at);
+  return candidates[0]!;
 }
 
 export function eventPhase(
