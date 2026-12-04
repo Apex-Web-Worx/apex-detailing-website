@@ -39,16 +39,15 @@ export function RangeCalendar({
   startIso: string;
   endIso: string;
   onChange: (start: string, end: string) => void;
-  onApply: () => void;
+  /** Build days for the given inclusive range (always pass the ISO dates). */
+  onApply: (start: string, end: string) => void;
 }) {
   const start = parseLocalDate(startIso);
   const end = parseLocalDate(endIso);
   const [view, setView] = useState(() =>
     startOfMonth(start ?? end ?? new Date()),
   );
-  const [picking, setPicking] = useState<"start" | "end">(
-    start && end ? "start" : "start",
-  );
+  const [picking, setPicking] = useState<"start" | "end">("start");
 
   const cells = useMemo(() => {
     const first = startOfMonth(view);
@@ -80,13 +79,16 @@ export function RangeCalendar({
       setPicking("end");
       return;
     }
+    let nextStart = formatLocalDate(start);
+    let nextEnd = iso;
     if (day.getTime() < start.getTime()) {
-      onChange(iso, formatLocalDate(start));
-      setPicking("start");
-      return;
+      nextStart = iso;
+      nextEnd = formatLocalDate(start);
     }
-    onChange(formatLocalDate(start), iso);
+    onChange(nextStart, nextEnd);
     setPicking("start");
+    // Second tap completes the range — build days immediately.
+    onApply(nextStart, nextEnd);
   }
 
   return (
@@ -177,7 +179,10 @@ export function RangeCalendar({
         </span>
         <button
           type="button"
-          onClick={onApply}
+          onClick={() => {
+            if (!startIso || !endIso) return;
+            onApply(startIso, endIso);
+          }}
           disabled={!start || !end}
           className="tap rounded-xl bg-[var(--day)] px-4 py-2.5 text-sm font-bold text-[#041018] disabled:opacity-40"
         >
@@ -186,8 +191,8 @@ export function RangeCalendar({
       </div>
       <p className="text-center text-[11px] text-[var(--muted)]">
         {picking === "end"
-          ? "Now tap the last day of the range"
-          : "Tap a day to set the start"}
+          ? "Now tap the last day — days build automatically"
+          : "Tap a day to set the start, or Build days to rebuild"}
       </p>
     </div>
   );

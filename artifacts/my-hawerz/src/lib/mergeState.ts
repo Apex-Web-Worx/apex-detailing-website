@@ -46,6 +46,9 @@ function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
     workplaceTimeZone: cloud.workplaceTimeZone || local.workplaceTimeZone,
     workplaceRadiusMeters:
       cloud.workplaceRadiusMeters ?? local.workplaceRadiusMeters,
+    // Keep a date range if either side has one (null must not wipe the other).
+    rangeStart: cloud.rangeStart || local.rangeStart || null,
+    rangeEnd: cloud.rangeEnd || local.rangeEnd || null,
     days: mergeDays(local.days || [], cloud.days || []),
   };
 }

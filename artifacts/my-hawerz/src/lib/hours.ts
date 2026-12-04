@@ -293,7 +293,8 @@ export function formatDayLabel(d: Date, index: number): string {
 
 /**
  * Build one EventDay per calendar date from start→end inclusive.
- * Keeps existing day data when the same calendarDate already exists.
+ * Keeps existing day data when the same calendarDate already exists;
+ * otherwise reuses leftover days (no date yet) in order so logged hours stick.
  */
 export function makeDaysFromRange(
   startIso: string,
@@ -309,19 +310,21 @@ export function makeDaysFromRange(
       .filter((d) => d.calendarDate)
       .map((d) => [d.calendarDate!, d] as const),
   );
+  const undated = existing.filter((d) => !d.calendarDate);
+  let undatedIdx = 0;
 
   const days: EventDay[] = [];
   const cursor = new Date(start.getTime());
   let i = 0;
   while (cursor.getTime() <= end.getTime() && i < 90) {
     const key = formatLocalDate(cursor);
-    const prev = byDate.get(key);
+    const prev = byDate.get(key) || undated[undatedIdx++];
     if (prev) {
       days.push(
         emptyDay({
           ...prev,
           calendarDate: key,
-          name: prev.name || formatDayLabel(cursor, i),
+          name: formatDayLabel(cursor, i),
         }),
       );
     } else {

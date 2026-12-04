@@ -14,6 +14,42 @@ import {
 } from "./hours.ts";
 import { formatHourAlerts, parseHourAlerts } from "./notify.ts";
 
+describe("makeDaysFromRange", () => {
+  it("builds one day per date inclusive", async () => {
+    const { makeDaysFromRange } = await import("./hours.ts");
+    const days = makeDaysFromRange("2026-12-04", "2026-12-14", []);
+    assert.equal(days.length, 11);
+    assert.equal(days[0]?.calendarDate, "2026-12-04");
+    assert.equal(days[10]?.calendarDate, "2026-12-14");
+  });
+
+  it("keeps logged hours from an undated day onto the first date", async () => {
+    const { makeDaysFromRange } = await import("./hours.ts");
+    const existing = [
+      {
+        id: "day_keep",
+        name: "Day 1",
+        calendarDate: null,
+        flyIn: false,
+        flyOut: false,
+        startedAt: "2026-12-04T14:00:00.000Z",
+        endedAt: "2026-12-05T01:00:00.000Z",
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        source: "manual" as const,
+        calendarSyncedAt: null,
+        alertedHours: [],
+        alertNonce: null,
+      },
+    ];
+    const days = makeDaysFromRange("2026-12-04", "2026-12-06", existing);
+    assert.equal(days.length, 3);
+    assert.equal(days[0]?.id, "day_keep");
+    assert.equal(days[0]?.calendarDate, "2026-12-04");
+    assert.equal(days[0]?.startedAt, "2026-12-04T14:00:00.000Z");
+  });
+});
+
 describe("isNightHour", () => {
   it("marks 10pm–5:59am as night", () => {
     assert.equal(isNightHour(new Date(2026, 2, 4, 22, 0, 0)), true);

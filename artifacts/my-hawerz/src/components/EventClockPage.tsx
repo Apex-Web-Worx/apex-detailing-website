@@ -135,6 +135,26 @@ export function EventClockPage({
     place.address?.split(",")[0]?.trim() ||
     (place.name !== "Workplace" ? place.name : null);
 
+  const draftDayCount =
+    rangeStart && rangeEnd
+      ? Math.round(
+          (new Date(`${rangeEnd}T12:00:00`).getTime() -
+            new Date(`${rangeStart}T12:00:00`).getTime()) /
+            86400000,
+        ) + 1
+      : 0;
+  const headerHasRange = Boolean(event.rangeStart && event.rangeEnd);
+  const headerDayCount = headerHasRange
+    ? event.days.length
+    : showCal && draftDayCount > 0
+      ? draftDayCount
+      : event.days.length;
+  const headerRangeLabel = headerHasRange
+    ? `${event.rangeStart} → ${event.rangeEnd}`
+    : showCal && rangeStart && rangeEnd && draftDayCount > 1
+      ? `${rangeStart} → ${rangeEnd}`
+      : "Pick dates";
+
   return (
     <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-8 pt-3">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -211,13 +231,10 @@ export function EventClockPage({
               Calendar
             </p>
             <p className="mt-0.5 text-sm font-semibold">
-              {event.rangeStart && event.rangeEnd
-                ? `${event.rangeStart} → ${event.rangeEnd}`
-                : "Pick dates"}
+              {headerRangeLabel}
               <span className="font-normal text-[var(--muted)]">
                 {" "}
-                · {event.days.length} day
-                {event.days.length === 1 ? "" : "s"}
+                · {headerDayCount} day{headerDayCount === 1 ? "" : "s"}
               </span>
             </p>
           </div>
@@ -247,8 +264,10 @@ export function EventClockPage({
                 setRangeStart(s);
                 setRangeEnd(e);
               }}
-              onApply={() => {
-                tracker.setEventDateRange(event.id, rangeStart, rangeEnd);
+              onApply={(s, e) => {
+                setRangeStart(s);
+                setRangeEnd(e);
+                tracker.setEventDateRange(event.id, s, e);
                 setShowCal(false);
               }}
             />
