@@ -44,7 +44,6 @@ import {
   reconcileCloudPull,
 } from "@/lib/cloudSync";
 import {
-  effectiveSyncKey,
   loadLastEventId,
   loadState,
   saveLastEventId,
@@ -172,18 +171,11 @@ export function useTonyHours() {
   );
 
   const syncNow = useCallback(async () => {
-    const key = effectiveSyncKey(stateRef.current.settings);
-    if (!key || key.length < 16) {
-      setMessage(
-        "Add a cloud passphrase in Settings (16+ mixed chars) on phone and desktop",
-      );
-      return;
-    }
     setMessage("Syncing hours with the cloud…");
     const snap = await pullAndReconcile(true);
     if (!snap) {
       setMessage(
-        "Sync failed — use the same cloud passphrase on both devices, then try again",
+        "Sync failed — publish hawerz as Private and open it signed in to Cursor",
       );
       return;
     }
@@ -202,11 +194,6 @@ export function useTonyHours() {
     cloudReadyRef.current = false;
 
     void (async () => {
-      const key = effectiveSyncKey(stateRef.current.settings);
-      if (!key || key.length < 16) {
-        cloudReadyRef.current = true;
-        return;
-      }
       await pullAndReconcile(true);
       if (!cancelled) cloudReadyRef.current = true;
     })();
@@ -225,7 +212,7 @@ export function useTonyHours() {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [state.settings.cloudSyncKey, pullAndReconcile]);
+  }, [pullAndReconcile]);
 
   // Push local edits to the shared store (debounced).
   useEffect(() => {
@@ -1057,10 +1044,8 @@ export function useTonyHours() {
 
     const token = prev.settings.telegramBotToken.trim();
     const chatId = prev.settings.telegramChatId.trim();
-    const syncKey = effectiveSyncKey(prev.settings);
-    // Chat id + sync key required; token optional when TELEGRAM_BOT_TOKEN is set.
     const canTelegram = Boolean(
-      prev.settings.telegramAlertsEnabled && chatId && syncKey,
+      prev.settings.telegramAlertsEnabled && chatId,
     );
     const nonce = newAlertNonce();
 
@@ -1075,7 +1060,6 @@ export function useTonyHours() {
     }
     if (canTelegram) {
       void sendTelegramMessage(token, chatId, msg.telegram, {
-        syncKey,
         keepUrl: telegramDecisionUrl("keep", event.id, day.id, hours, nonce),
         stopUrl: telegramDecisionUrl("stop", event.id, day.id, hours, nonce),
       });
@@ -1217,17 +1201,8 @@ export function useTonyHours() {
       return;
     }
 
-    const syncKey = effectiveSyncKey(s);
-    if (!syncKey) {
-      setMessage(
-        "Add your cloud passphrase in Settings, Sync hours, then try Telegram",
-      );
-      return;
-    }
-
     setMessage("Sending Telegram test…");
     return sendTelegramMessage(token, chatId, text, {
-      syncKey,
       ...(keepUrl && stopUrl ? { keepUrl, stopUrl } : {}),
     }).then((result) => {
       setMessage(
@@ -1236,7 +1211,7 @@ export function useTonyHours() {
             ? "Sent to Telegram — check your bot chat for Yes/No (also on screen)"
             : "Sent to Telegram — clock in a day, then test again for Yes/No buttons"
           : result.error ||
-              "Telegram send failed — check passphrase, chat id, and bot Start",
+              "Telegram send failed — sync hours while signed in, check chat id",
       );
     });
   }, []);
@@ -1263,9 +1238,8 @@ export function useTonyHours() {
       const chatId = prev.settings.telegramChatId.trim();
 
       const replyTg = (text: string) => {
-        const syncKey = effectiveSyncKey(prev.settings);
-        if (chatId && prev.settings.telegramAlertsEnabled && syncKey) {
-          void sendTelegramMessage(token, chatId, text, { syncKey });
+        if (chatId && prev.settings.telegramAlertsEnabled) {
+          void sendTelegramMessage(token, chatId, text);
         }
       };
 

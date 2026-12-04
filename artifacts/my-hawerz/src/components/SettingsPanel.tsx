@@ -92,26 +92,15 @@ export function SettingsPanel({
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
           Cloud sync (phone + desktop)
         </p>
-        <label className="block space-y-1">
-          <span className="text-sm">Cloud passphrase</span>
-          <input
-            type="password"
-            autoComplete="new-password"
-            spellCheck={false}
-            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-            value={settings.cloudSyncKey}
-            onChange={(e) => onChange({ cloudSyncKey: e.target.value.trim() })}
-            placeholder="Your own 16+ char passphrase"
-          />
-          <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Pick any strong passphrase and use the same one on phone and
-            desktop — not a Cursor secret. Session-only on this device.
-          </p>
-        </label>
+        <p className="text-[11px] leading-snug text-[var(--muted)]">
+          Uses your Cursor sign-in. Publish hawerz as{" "}
+          <span className="font-semibold">Private</span>, open it while signed
+          in on phone and desktop, then tap Sync.
+        </p>
         {onSyncNow ? (
           <button
             type="button"
-            disabled={syncing || settings.cloudSyncKey.trim().length < 16}
+            disabled={syncing}
             onClick={() => {
               setSyncing(true);
               try {

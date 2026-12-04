@@ -19,10 +19,7 @@ export type AppSettings = {
   /** In-memory / session only — never persisted to localStorage. */
   telegramBotToken: string;
   telegramChatId: string;
-  /**
-   * User-chosen cloud passphrase (same on phone + desktop).
-   * Not the deployment HAWERZ_SYNC_KEY. Session-only.
-   */
+  /** Legacy unused field (scrubbed; cloud auth is Cursor identity). */
   cloudSyncKey: string;
 };
 
@@ -306,7 +303,7 @@ export function stateForCloud(state: AppState): AppState {
   };
 }
 
-/** User cloud passphrase for API auth (never the deployment secret). */
+/** @deprecated Unused — cloud auth is Cursor identity only. */
 export function effectiveSyncKey(settings?: AppSettings | null): string {
   return settings?.cloudSyncKey?.trim() || "";
 }

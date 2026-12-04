@@ -1,16 +1,11 @@
 /** Pull / push shared tracker state so phone and desktop stay aligned. */
 import { countDays, mergeAppStates } from "./mergeState";
 import {
-  effectiveSyncKey,
   normalizeStatePayload,
   stateForCloud,
   type AppState,
   type AppSettings,
 } from "./storage";
-
-/** User cloud passphrase — never the deployment HAWERZ_SYNC_KEY. */
-export const VAULT_HEADER = "x-hawerz-vault-pass";
-export const MIN_VAULT_PASS_LEN = 16;
 
 export type CloudSnapshot = {
   state: AppState;
@@ -18,25 +13,21 @@ export type CloudSnapshot = {
   updatedAt: string;
 };
 
-function authHeaders(settings?: AppSettings | null): HeadersInit {
-  const pass = effectiveSyncKey(settings);
-  const headers: Record<string, string> = {
+function authHeaders(): HeadersInit {
+  return {
     Accept: "application/json",
   };
-  if (pass) headers[VAULT_HEADER] = pass;
-  return headers;
 }
 
 export async function fetchCloudState(
   settings?: AppSettings | null,
 ): Promise<CloudSnapshot | null> {
-  const pass = effectiveSyncKey(settings);
-  if (!pass || pass.length < MIN_VAULT_PASS_LEN) return null;
   try {
     const res = await fetch("/api/state", {
       method: "GET",
-      headers: authHeaders(settings),
+      headers: authHeaders(),
       cache: "no-store",
+      credentials: "same-origin",
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -56,7 +47,7 @@ export async function fetchCloudState(
         settings: {
           ...normalized.settings,
           telegramBotToken: settings?.telegramBotToken || "",
-          cloudSyncKey: settings?.cloudSyncKey || pass,
+          cloudSyncKey: settings?.cloudSyncKey || "",
         },
       },
       version: typeof data.version === "number" ? data.version : 1,
@@ -71,15 +62,14 @@ export async function pushCloudState(
   state: AppState,
   version: number,
 ): Promise<{ version: number } | null> {
-  const pass = effectiveSyncKey(state.settings);
-  if (!pass || pass.length < MIN_VAULT_PASS_LEN) return null;
   try {
     const res = await fetch("/api/state", {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        ...authHeaders(state.settings),
+        ...authHeaders(),
       },
+      credentials: "same-origin",
       body: JSON.stringify({
         state: stateForCloud(state),
         version,
@@ -96,7 +86,6 @@ export async function pushCloudState(
 
 /**
  * Combine local phone/desktop state with cloud so neither side loses days.
- * Returns the merged state and whether we should push it back up.
  */
 export function reconcileCloudPull(
   local: AppState,

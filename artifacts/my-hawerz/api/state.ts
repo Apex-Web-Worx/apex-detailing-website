@@ -1,13 +1,11 @@
 /**
- * Cloud hours vault — zero static imports (host crashes on ../cursor|../server).
- * Deployment HAWERZ_SYNC_KEY stays server-only (pepper). Browser sends a user
- * vault passphrase in x-hawerz-vault-pass — never the deployment secret.
+ * Cloud hours vault. Auth = Cursor identity (requireIdentity) only.
+ * HAWERZ_SYNC_KEY is a server-only pepper for vault ids — never accepted from clients.
+ * Zero static imports from ../cursor|../server (static parent imports crash the host).
  */
 
 export const runtime = "nodejs";
 
-const VAULT_HEADER = "x-hawerz-vault-pass";
-const MIN_PASS_LEN = 16;
 const MAX_STATE_BYTES = 200_000;
 
 type SqlFn = {
@@ -17,13 +15,15 @@ type SqlFn = {
   ) => Promise<Record<string, unknown>[]>;
 };
 
+type Viewer = { sub: string; stage?: string };
+
 let sqlFn: SqlFn | undefined;
 let sqlFailed = false;
 const mem = new Map<
   string,
   { payload: Record<string, unknown>; version: number; updatedAt: string }
 >();
-const memPassHash = new Map<string, string>();
+const memOwners = new Map<string, string>();
 const memRate = new Map<string, number[]>();
 
 function env(name: string): string {
@@ -35,13 +35,6 @@ function env(name: string): string {
   } catch {
     return "";
   }
-}
-
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
 }
 
 function sha256Hex(message: string): string {
@@ -124,67 +117,16 @@ function sha256Hex(message: string): string {
   return hex;
 }
 
-function pepper(): string {
-  return env("HAWERZ_SYNC_KEY");
-}
-
-function pepperOk(): boolean {
-  const p = pepper();
-  if (p.length < 16) return false;
-  if (/^(.)\1+$/.test(p)) return false;
-  return true;
-}
-
-/** One vault per deployment — id from server pepper only (never from the browser). */
-function vaultId(): string {
-  return sha256Hex(`hawerz-vault-v2:${pepper()}`).slice(0, 40);
-}
-
-function readVaultPass(request: Request): string {
-  return request.headers.get(VAULT_HEADER)?.trim() || "";
-}
-
-function passStrong(pass: string): boolean {
-  if (pass.length < MIN_PASS_LEN) return false;
-  if (/^(.)\1+$/.test(pass)) return false;
-  const classes =
-    (/[a-z]/.test(pass) ? 1 : 0) +
-    (/[A-Z]/.test(pass) ? 1 : 0) +
-    (/\d/.test(pass) ? 1 : 0) +
-    (/[^A-Za-z0-9]/.test(pass) ? 1 : 0);
-  return classes >= 2;
-}
-
-/** Hash user passphrase with server pepper — pepper never leaves the server. */
-function passHash(pass: string): string {
-  return sha256Hex(`hawerz-pass-v1:${pepper()}:${pass}`);
+/** Per signed-in viewer vault; pepper is server-only. */
+function vaultIdFor(sub: string): string {
+  const pepper = env("HAWERZ_SYNC_KEY") || "hawerz-unpeppered";
+  return sha256Hex(`hawerz-vault-v3:${pepper}:${sub}`).slice(0, 40);
 }
 
 function clientIp(request: Request): string {
   const fwd = request.headers.get("x-forwarded-for");
   if (fwd) return fwd.split(",")[0]!.trim().slice(0, 64);
   return "unknown";
-}
-
-function originOk(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  const referer = request.headers.get("referer");
-  if (!origin && !referer) return false;
-  const reqHost = new URL(request.url).host;
-  const check = (raw: string) => {
-    try {
-      const host = new URL(raw).host;
-      if (host === reqHost) return true;
-      if (host === "localhost" || host === "127.0.0.1") return true;
-      if (host.endsWith(".apps.grok.bot") || host === "apps.grok.bot") return true;
-      return false;
-    } catch {
-      return false;
-    }
-  };
-  if (origin && check(origin)) return true;
-  if (referer && check(referer)) return true;
-  return false;
 }
 
 function rateMem(key: string, limit: number, windowMs = 60_000): boolean {
@@ -291,18 +233,13 @@ async function rateLimitGlobal(
 }
 
 function cors(request: Request): Record<string, string> {
-  const headers: Record<string, string> = {
+  return {
     "Content-Type": "application/json",
     "Cache-Control": "private, no-store",
-    "Access-Control-Allow-Headers": `Content-Type, ${VAULT_HEADER}`,
+    "Access-Control-Allow-Headers": "Content-Type",
     "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
+    Vary: "Origin",
   };
-  const origin = request.headers.get("origin");
-  if (origin && originOk(request)) {
-    headers["Access-Control-Allow-Origin"] = origin;
-    headers["Vary"] = "Origin";
-  }
-  return headers;
 }
 
 function json(
@@ -313,33 +250,54 @@ function json(
   return Response.json(body, { status, headers: cors(request) });
 }
 
-/**
- * Unlock the single deployment vault with a user passphrase.
- * owner_sub stores the passphrase hash (peppered). Never stores the
- * deployment HAWERZ_SYNC_KEY or accepts it from the client.
- */
-async function unlockVault(
+/** Dynamic import so a missing identity module fails per-request, not at cold start. */
+async function requireViewer(
   request: Request,
-): Promise<Response | null> {
-  const pass = readVaultPass(request);
-  if (!passStrong(pass)) {
-    return json(request, 401, {
+): Promise<Viewer | Response> {
+  try {
+    const mod = await import("../cursor/identity.js");
+    const result = await mod.requireIdentity(request);
+    if (result instanceof Response) {
+      return json(request, 401, {
+        ok: false,
+        error: "identity_required",
+        hint: "publish_private_or_team",
+      });
+    }
+    if (!result?.sub || typeof result.sub !== "string") {
+      return json(request, 401, { ok: false, error: "identity_required" });
+    }
+    if (result.stage === "preview") {
+      return json(request, 403, { ok: false, error: "preview_blocked" });
+    }
+    return { sub: result.sub, stage: result.stage };
+  } catch {
+    return json(request, 503, {
       ok: false,
-      error: "unauthorized",
-      hint: "set_cloud_passphrase_16plus",
+      error: "identity_unavailable",
+      hint: "publish_private_or_team",
     });
   }
-  const id = vaultId();
-  const hash = passHash(pass);
+}
+
+/**
+ * Bind vault to Cursor identity.sub. Never claim from a passphrase.
+ * No legacy overwrite of existing owners.
+ */
+async function assertOwner(sub: string): Promise<Response | null> {
+  const id = vaultIdFor(sub);
   const ready = await ensureSchema();
   if (!ready) {
-    const existing = memPassHash.get(id);
+    const existing = memOwners.get(id);
     if (!existing) {
-      memPassHash.set(id, hash);
+      memOwners.set(id, sub);
       return null;
     }
-    if (!safeEqual(existing, hash)) {
-      return json(request, 401, { ok: false, error: "unauthorized" });
+    if (existing !== sub) {
+      return Response.json(
+        { ok: false, error: "wrong_owner" },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
     }
     return null;
   }
@@ -347,39 +305,35 @@ async function unlockVault(
     "select owner_sub from vault_owner where vault_id = $1",
     [id],
   );
-  const stored = rows?.[0]?.owner_sub ? String(rows[0].owner_sub) : "";
-  if (!stored) {
+  const owner = rows?.[0]?.owner_sub ? String(rows[0].owner_sub) : "";
+  if (!owner) {
     await sql(
       `insert into vault_owner (vault_id, owner_sub, updated_at)
        values ($1, $2, now())
        on conflict (vault_id) do nothing`,
-      [id, hash],
+      [id, sub],
     );
     const again = await sql(
       "select owner_sub from vault_owner where vault_id = $1",
       [id],
     );
     const claimed = again?.[0]?.owner_sub ? String(again[0].owner_sub) : "";
-    if (claimed && !safeEqual(claimed, hash)) {
-      return json(request, 401, { ok: false, error: "unauthorized" });
+    if (claimed && claimed !== sub) {
+      return Response.json(
+        { ok: false, error: "wrong_owner" },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
     }
-    memPassHash.set(id, hash);
+    memOwners.set(id, sub);
     return null;
   }
-  // Migrate legacy non-hash owners (old identity / sync-key-owner) by reclaiming
-  // only when hash length matches sha256 hex (64 chars).
-  if (stored.length !== 64) {
-    await sql(
-      `update vault_owner set owner_sub = $2, updated_at = now() where vault_id = $1`,
-      [id, hash],
+  if (owner !== sub) {
+    return Response.json(
+      { ok: false, error: "wrong_owner" },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
     );
-    memPassHash.set(id, hash);
-    return null;
   }
-  if (!safeEqual(stored, hash)) {
-    return json(request, 401, { ok: false, error: "unauthorized" });
-  }
-  memPassHash.set(id, hash);
+  memOwners.set(id, sub);
   return null;
 }
 
@@ -387,38 +341,31 @@ async function gate(
   request: Request,
   bucket: string,
   limit: number,
-): Promise<Response | null> {
+): Promise<Response | Viewer> {
   const ip = clientIp(request);
   if (!(await rateLimitGlobal(`pre:${bucket}:${ip}`, Math.max(limit * 4, 40)))) {
     return json(request, 429, { ok: false, error: "rate_limited" });
   }
-  if (!originOk(request)) {
-    return json(request, 403, { ok: false, error: "forbidden_origin" });
-  }
-  if (!pepperOk()) {
-    return json(request, 503, {
-      ok: false,
-      error: "server_pepper_unset",
-      hint: "set_HAWERZ_SYNC_KEY_server_only",
-    });
-  }
-  // Reject legacy clients that still send the deployment secret header.
-  if (request.headers.get("x-hawerz-sync-key")) {
+  // Reject any client-supplied deployment or vault secrets — identity only.
+  if (
+    request.headers.get("x-hawerz-sync-key") ||
+    request.headers.get("x-hawerz-vault-pass")
+  ) {
     return json(request, 400, {
       ok: false,
-      error: "legacy_sync_key_rejected",
-      hint: "use_cloud_passphrase_not_deployment_secret",
+      error: "client_secrets_rejected",
+      hint: "use_cursor_sign_in",
     });
   }
-  const unlocked = await unlockVault(request);
-  if (unlocked) return unlocked;
+  const viewer = await requireViewer(request);
+  if (viewer instanceof Response) return viewer;
   if (!(await rateLimitGlobal(`${bucket}:${ip}`, limit))) {
     return json(request, 429, { ok: false, error: "rate_limited" });
   }
-  if (!(await rateLimitGlobal(`${bucket}:vault`, limit))) {
+  if (!(await rateLimitGlobal(`${bucket}:sub:${viewer.sub}`, limit))) {
     return json(request, 429, { ok: false, error: "rate_limited" });
   }
-  return null;
+  return viewer;
 }
 
 function scrub(state: Record<string, unknown>): Record<string, unknown> {
@@ -531,14 +478,10 @@ async function writeRow(
   const scrubbed = scrub(payload);
   const ready = await ensureSchema();
   if (!ready) {
-    mem.clear();
     mem.set(id, { payload: scrubbed, version, updatedAt });
     return updatedAt;
   }
-  const countRows = await sql("select count(*)::text as n from app_state");
-  const count = Number(countRows?.[0]?.n || 0);
   const existing = await readRow(id);
-  if (!existing && count >= 1) throw new Error("vault_cap");
   if (!existing) {
     await sql(
       `insert into app_state (id, payload, version, updated_at)
@@ -578,28 +521,28 @@ export async function OPTIONS(request: Request): Promise<Response> {
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    const denied = await gate(request, "state-get", 60);
-    if (denied) return denied;
-    const row = await ensureSeeded(vaultId());
+    const gated = await gate(request, "state-get", 60);
+    if (gated instanceof Response) return gated;
+    const ownerDenied = await assertOwner(gated.sub);
+    if (ownerDenied) return ownerDenied;
+    const row = await ensureSeeded(vaultIdFor(gated.sub));
     return json(request, 200, {
       ok: true,
       version: row.version,
       updatedAt: row.updatedAt,
       state: scrub(row.payload),
     });
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : "";
-    if (msg === "vault_cap") {
-      return json(request, 403, { ok: false, error: "vault_cap" });
-    }
+  } catch {
     return json(request, 500, { ok: false, error: "read_failed" });
   }
 }
 
 export async function PUT(request: Request): Promise<Response> {
   try {
-    const denied = await gate(request, "state-put", 40);
-    if (denied) return denied;
+    const gated = await gate(request, "state-put", 40);
+    if (gated instanceof Response) return gated;
+    const ownerDenied = await assertOwner(gated.sub);
+    if (ownerDenied) return ownerDenied;
 
     const contentLength = Number(request.headers.get("content-length") || 0);
     if (contentLength > MAX_STATE_BYTES) {
@@ -619,7 +562,7 @@ export async function PUT(request: Request): Promise<Response> {
       return json(request, 400, { ok: false, error: "missing_state" });
     }
 
-    const id = vaultId();
+    const id = vaultIdFor(gated.sub);
     const current = await ensureSeeded(id);
     const clientVersion =
       typeof body.version === "number" && Number.isFinite(body.version)
@@ -632,11 +575,7 @@ export async function PUT(request: Request): Promise<Response> {
       version: nextVersion,
       updatedAt,
     });
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : "";
-    if (msg === "vault_cap") {
-      return json(request, 403, { ok: false, error: "vault_cap" });
-    }
+  } catch {
     return json(request, 500, { ok: false, error: "write_failed" });
   }
 }

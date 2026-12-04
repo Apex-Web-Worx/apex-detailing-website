@@ -1,4 +1,4 @@
-/** Browser alerts + Telegram via server proxy (token never in browser URLs). */
+/** Browser alerts + Telegram via server proxy (token never in browser). */
 
 export function parseHourAlerts(raw: string | number[] | null | undefined): number[] {
   if (Array.isArray(raw)) {
@@ -126,7 +126,7 @@ export function newAlertNonce(): string {
 
 /**
  * Send Telegram via same-origin POST /api/telegram.
- * Auth = user cloud passphrase; bot token is server-only.
+ * Auth = Cursor sign-in; bot token is server-only.
  */
 export type TelegramSendResult = {
   ok: boolean;
@@ -134,20 +134,17 @@ export type TelegramSendResult = {
 };
 
 function telegramErrorHint(status: number, error?: string): string {
-  if (status === 401 || error === "unauthorized") {
-    return "Cloud passphrase doesn’t match — check Settings on both devices";
+  if (status === 401 || error === "identity_required" || error === "identity_unavailable") {
+    return "Publish hawerz as Private and open it signed in to Cursor";
   }
-  if (status === 503 || error === "server_pepper_unset" || error === "bot_token_unset") {
-    return "Server secrets aren’t set — check Cursor app secrets";
+  if (status === 503 || error === "bot_token_unset") {
+    return "Server TELEGRAM_BOT_TOKEN isn’t set in Cursor secrets";
   }
   if (error === "vault_unclaimed") {
     return "Sync hours once before sending Telegram";
   }
   if (error === "chat_locked") {
     return "This vault is locked to another Telegram chat id";
-  }
-  if (error === "vault_cap") {
-    return "Cloud vault is full — contact support if this persists";
   }
   if (error === "missing_fields") {
     return "Need Telegram chat id in Settings";
@@ -161,10 +158,7 @@ function telegramErrorHint(status: number, error?: string): string {
   if (status === 429 || error === "rate_limited") {
     return "Too many Telegram tries — wait a minute and try again";
   }
-  if (error === "forbidden_origin") {
-    return "Open hawerz from https://hawerz.apps.grok.bot (not a bookmark copy)";
-  }
-  return "Telegram send failed — check cloud passphrase, chat id, and bot Start";
+  return "Telegram send failed — sync hours, check chat id, then try again";
 }
 
 export async function sendTelegramMessage(
@@ -174,25 +168,14 @@ export async function sendTelegramMessage(
   opts?: { keepUrl?: string; stopUrl?: string; syncKey?: string },
 ): Promise<TelegramSendResult> {
   const chat = chatId.trim();
-  const vaultPass = String(opts?.syncKey || "").trim();
   if (!chat) return { ok: false, error: "Add Telegram chat id in Settings" };
   if (!text.trim()) return { ok: false, error: "Nothing to send" };
-  if (!vaultPass || vaultPass.length < 16) {
-    return {
-      ok: false,
-      error: "Add your cloud passphrase in Settings (16+ chars), then Sync hours",
-    };
-  }
 
   try {
-    // No keepalive — Safari iOS has dropped keepalive POSTs with bodies.
-    // Bot token is server-only (TELEGRAM_BOT_TOKEN); never send it from the browser.
     const res = await fetch("/api/telegram", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-hawerz-vault-pass": vaultPass,
-      },
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
       body: JSON.stringify({
         chatId: chat,
         text,
@@ -234,15 +217,7 @@ export function milestoneMessage(
 ): { title: string; body: string; telegram: string } {
   const label = Number.isInteger(hours) ? `${hours}` : hours.toFixed(1);
   const title = `${label}h on the clock`;
-  const body = `${eventName} · ${dayName} has reached ${label} hours. Still working?`;
-  return {
-    title,
-    body,
-    telegram:
-      `⏱️ hawerz · hour check\n` +
-      `📍 ${eventName} / ${dayName}\n` +
-      `🔥 Hit ${label} hours on the clock\n\n` +
-      `✅ Yes — keep the clock running\n` +
-      `🛑 No — clock out now`,
-  };
+  const body = `${eventName} · ${dayName}`;
+  const telegram = `⏱️ ${label}h — ${eventName} / ${dayName}\nKeep going or clock out?`;
+  return { title, body, telegram };
 }

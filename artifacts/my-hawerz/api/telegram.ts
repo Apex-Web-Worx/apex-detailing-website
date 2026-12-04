@@ -1,7 +1,6 @@
 /**
- * Telegram proxy — zero static imports.
- * Auth = user vault passphrase (x-hawerz-vault-pass) + server pepper.
- * TELEGRAM_BOT_TOKEN must be the server env secret — never accept body tokens.
+ * Telegram proxy. Auth = Cursor identity + vault_owner (same as /api/state).
+ * TELEGRAM_BOT_TOKEN is server-only. Zero static parent imports.
  */
 
 export const runtime = "nodejs";
@@ -13,11 +12,9 @@ type Body = {
   stopUrl?: string;
 };
 
-const VAULT_HEADER = "x-hawerz-vault-pass";
-const MIN_PASS_LEN = 16;
 const memRate = new Map<string, number[]>();
 const memChatBind = new Map<string, string>();
-const memPassHash = new Map<string, string>();
+const memOwners = new Map<string, string>();
 
 type SqlFn = {
   query: (
@@ -25,6 +22,8 @@ type SqlFn = {
     params?: unknown[],
   ) => Promise<Record<string, unknown>[]>;
 };
+
+type Viewer = { sub: string };
 
 let sqlFn: SqlFn | undefined;
 let sqlFailed = false;
@@ -38,13 +37,6 @@ function env(name: string): string {
   } catch {
     return "";
   }
-}
-
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
 }
 
 function sha256Hex(message: string): string {
@@ -127,62 +119,15 @@ function sha256Hex(message: string): string {
   return hex;
 }
 
-function pepper(): string {
-  return env("HAWERZ_SYNC_KEY");
-}
-
-function pepperOk(): boolean {
-  return pepper().length >= 16 && !/^(.)\1+$/.test(pepper());
-}
-
-function vaultId(): string {
-  return sha256Hex(`hawerz-vault-v2:${pepper()}`).slice(0, 40);
-}
-
-function readVaultPass(request: Request): string {
-  return request.headers.get(VAULT_HEADER)?.trim() || "";
-}
-
-function passStrong(pass: string): boolean {
-  if (pass.length < MIN_PASS_LEN) return false;
-  if (/^(.)\1+$/.test(pass)) return false;
-  const classes =
-    (/[a-z]/.test(pass) ? 1 : 0) +
-    (/[A-Z]/.test(pass) ? 1 : 0) +
-    (/\d/.test(pass) ? 1 : 0) +
-    (/[^A-Za-z0-9]/.test(pass) ? 1 : 0);
-  return classes >= 2;
-}
-
-function passHash(pass: string): string {
-  return sha256Hex(`hawerz-pass-v1:${pepper()}:${pass}`);
+function vaultIdFor(sub: string): string {
+  const pepper = env("HAWERZ_SYNC_KEY") || "hawerz-unpeppered";
+  return sha256Hex(`hawerz-vault-v3:${pepper}:${sub}`).slice(0, 40);
 }
 
 function clientIp(request: Request): string {
   const fwd = request.headers.get("x-forwarded-for");
   if (fwd) return fwd.split(",")[0]!.trim().slice(0, 64);
   return "unknown";
-}
-
-function originOk(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  const referer = request.headers.get("referer");
-  if (!origin && !referer) return false;
-  const reqHost = new URL(request.url).host;
-  const check = (raw: string) => {
-    try {
-      const host = new URL(raw).host;
-      if (host === reqHost) return true;
-      if (host === "localhost" || host === "127.0.0.1") return true;
-      if (host.endsWith(".apps.grok.bot") || host === "apps.grok.bot") return true;
-      return false;
-    } catch {
-      return false;
-    }
-  };
-  if (origin && check(origin)) return true;
-  if (referer && check(referer)) return true;
-  return false;
 }
 
 function urlOk(url: string, request: Request): boolean {
@@ -315,46 +260,57 @@ function json(
   status: number,
   body: Record<string, unknown>,
 ): Response {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "Cache-Control": "private, no-store",
-    "Access-Control-Allow-Headers": `Content-Type, ${VAULT_HEADER}`,
-    "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
-  };
-  const origin = request.headers.get("origin");
-  if (origin && originOk(request)) {
-    headers["Access-Control-Allow-Origin"] = origin;
-    headers["Vary"] = "Origin";
-  }
-  return Response.json(body, { status, headers });
+  return Response.json(body, {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "private, no-store",
+      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
+    },
+  });
 }
 
-/** Must match vault_owner set by /api/state — Telegram never first-claims. */
-async function assertVaultUnlocked(
+async function requireViewer(
   request: Request,
-): Promise<Response | null> {
-  const pass = readVaultPass(request);
-  if (!passStrong(pass)) {
-    return json(request, 401, {
-      ok: false,
-      error: "unauthorized",
-      hint: "set_cloud_passphrase_16plus",
-    });
-  }
-  const id = vaultId();
-  const hash = passHash(pass);
-  const ready = await ensureSchema();
-  if (!ready) {
-    const existing = memPassHash.get(id);
-    if (!existing) {
-      return json(request, 403, {
+): Promise<Viewer | Response> {
+  try {
+    const mod = await import("../cursor/identity.js");
+    const result = await mod.requireIdentity(request);
+    if (result instanceof Response) {
+      return json(request, 401, {
         ok: false,
-        error: "vault_unclaimed",
-        hint: "sync_hours_first",
+        error: "identity_required",
+        hint: "publish_private_or_team",
       });
     }
-    if (!safeEqual(existing, hash)) {
-      return json(request, 401, { ok: false, error: "unauthorized" });
+    if (!result?.sub || typeof result.sub !== "string") {
+      return json(request, 401, { ok: false, error: "identity_required" });
+    }
+    if (result.stage === "preview") {
+      return json(request, 403, { ok: false, error: "preview_blocked" });
+    }
+    return { sub: result.sub };
+  } catch {
+    return json(request, 503, {
+      ok: false,
+      error: "identity_unavailable",
+      hint: "publish_private_or_team",
+    });
+  }
+}
+
+/** Telegram never first-claims — owner must already exist from /api/state. */
+async function assertExistingOwner(sub: string): Promise<Response | null> {
+  const id = vaultIdFor(sub);
+  const ready = await ensureSchema();
+  if (!ready) {
+    const existing = memOwners.get(id);
+    if (!existing || existing !== sub) {
+      return Response.json(
+        { ok: false, error: "vault_unclaimed", hint: "sync_hours_first" },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
     }
     return null;
   }
@@ -362,18 +318,14 @@ async function assertVaultUnlocked(
     "select owner_sub from vault_owner where vault_id = $1",
     [id],
   );
-  const stored = rows?.[0]?.owner_sub ? String(rows[0].owner_sub) : "";
-  if (!stored || stored.length !== 64) {
-    return json(request, 403, {
-      ok: false,
-      error: "vault_unclaimed",
-      hint: "sync_hours_first",
-    });
+  const owner = rows?.[0]?.owner_sub ? String(rows[0].owner_sub) : "";
+  if (!owner || owner !== sub) {
+    return Response.json(
+      { ok: false, error: "vault_unclaimed", hint: "sync_hours_first" },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
-  if (!safeEqual(stored, hash)) {
-    return json(request, 401, { ok: false, error: "unauthorized" });
-  }
-  memPassHash.set(id, hash);
+  memOwners.set(id, sub);
   return null;
 }
 
@@ -401,11 +353,11 @@ async function bindChat(vault: string, chatId: string): Promise<void> {
   );
 }
 
-export async function OPTIONS(request: Request): Promise<Response> {
+export async function OPTIONS(): Promise<Response> {
   return new Response(null, {
     status: 204,
     headers: {
-      "Access-Control-Allow-Headers": `Content-Type, ${VAULT_HEADER}`,
+      "Access-Control-Allow-Headers": "Content-Type",
       "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
       "Cache-Control": "private, no-store",
     },
@@ -418,32 +370,28 @@ export async function POST(request: Request): Promise<Response> {
     if (!(await rateLimitGlobal(`tg-pre:${ip}`, 40))) {
       return json(request, 429, { ok: false, error: "rate_limited" });
     }
-    if (!originOk(request)) {
-      return json(request, 403, { ok: false, error: "forbidden_origin" });
-    }
-    if (!pepperOk()) {
-      return json(request, 503, {
-        ok: false,
-        error: "server_pepper_unset",
-        hint: "set_HAWERZ_SYNC_KEY_server_only",
-      });
-    }
-    if (request.headers.get("x-hawerz-sync-key")) {
+    if (
+      request.headers.get("x-hawerz-sync-key") ||
+      request.headers.get("x-hawerz-vault-pass")
+    ) {
       return json(request, 400, {
         ok: false,
-        error: "legacy_sync_key_rejected",
-        hint: "use_cloud_passphrase_not_deployment_secret",
+        error: "client_secrets_rejected",
+        hint: "use_cursor_sign_in",
       });
     }
+
+    const viewer = await requireViewer(request);
+    if (viewer instanceof Response) return viewer;
     if (!(await rateLimitGlobal(`tg:${ip}`, 10))) {
       return json(request, 429, { ok: false, error: "rate_limited" });
     }
-    if (!(await rateLimitGlobal(`tg:vault`, 10))) {
+    if (!(await rateLimitGlobal(`tg:sub:${viewer.sub}`, 10))) {
       return json(request, 429, { ok: false, error: "rate_limited" });
     }
 
-    const unlocked = await assertVaultUnlocked(request);
-    if (unlocked) return unlocked;
+    const ownerDenied = await assertExistingOwner(viewer.sub);
+    if (ownerDenied) return ownerDenied;
 
     let body: Body;
     try {
@@ -452,7 +400,6 @@ export async function POST(request: Request): Promise<Response> {
       return json(request, 400, { ok: false, error: "invalid_json" });
     }
 
-    // Bot token is server-only — never accept client-supplied tokens.
     const botToken = env("TELEGRAM_BOT_TOKEN");
     if (!botToken) {
       return json(request, 503, {
@@ -474,7 +421,7 @@ export async function POST(request: Request): Promise<Response> {
       return json(request, 400, { ok: false, error: "bad_payload" });
     }
 
-    const vault = vaultId();
+    const vault = vaultIdFor(viewer.sub);
     const bound = await boundChat(vault);
     if (bound && bound !== chatId) {
       return json(request, 403, { ok: false, error: "chat_locked" });
