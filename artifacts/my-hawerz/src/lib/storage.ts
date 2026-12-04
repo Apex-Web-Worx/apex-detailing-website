@@ -6,8 +6,6 @@ export type AppSettings = {
   geoTrackingEnabled: boolean;
   autoAddToCalendar: boolean;
   autoDownloadIcs: boolean;
-  exitGraceMinutes: number;
-  enterGraceMinutes: number;
 };
 
 export type AppState = {
@@ -33,8 +31,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   geoTrackingEnabled: true,
   autoAddToCalendar: true,
   autoDownloadIcs: false,
-  exitGraceMinutes: 3,
-  enterGraceMinutes: 1,
 };
 
 function blankState(): AppState {
@@ -132,20 +128,25 @@ function migrateRaw(raw: string): AppState | null {
     };
     const list = parsed.events ?? parsed.sessions ?? [];
     const events = list.map(normalizeEvent);
+    const rawSettings = { ...(parsed.settings || {}) } as Partial<AppSettings> &
+      Record<string, unknown>;
+    // Drop removed settings keys from older builds.
+    delete rawSettings.enterGraceMinutes;
+    delete rawSettings.exitGraceMinutes;
     return {
       settings: {
         ...DEFAULT_SETTINGS,
-        ...parsed.settings,
+        ...rawSettings,
         workplace: {
           ...DEFAULT_SETTINGS.workplace,
-          ...parsed.settings?.workplace,
+          ...rawSettings.workplace,
           address:
-            (parsed.settings?.workplace as { address?: string } | undefined)
+            (rawSettings.workplace as { address?: string } | undefined)
               ?.address ??
             DEFAULT_SETTINGS.workplace.address ??
             "",
           timeZone: normalizeWorkplaceTimeZone(
-            parsed.settings?.workplace as
+            rawSettings.workplace as
               | { timeZone?: string; address?: string; lat?: number; lng?: number }
               | undefined,
           ),

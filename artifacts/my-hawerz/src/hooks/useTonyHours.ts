@@ -39,6 +39,10 @@ export type TrackerStatus =
   | "denied"
   | "error";
 
+/** Fixed geofence dwell times (no longer exposed in settings). */
+const ENTER_GRACE_MS = 60_000;
+const EXIT_GRACE_MS = 180_000;
+
 function applyCalendarSync(
   event: HourEvent,
   day: EventDay,
@@ -931,8 +935,8 @@ export function useTonyHours() {
         if (!focus || !day || !dayId) return;
 
         const now = Date.now();
-        const enterMs = stateRef.current.settings.enterGraceMinutes * 60_000;
-        const exitMs = stateRef.current.settings.exitGraceMinutes * 60_000;
+        const enterMs = ENTER_GRACE_MS;
+        const exitMs = EXIT_GRACE_MS;
         const phase = dayPhase(day);
 
         if (inside) {

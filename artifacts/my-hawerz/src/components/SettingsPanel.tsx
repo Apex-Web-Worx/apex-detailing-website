@@ -317,43 +317,6 @@ export function SettingsPanel({
           </button>
         </div>
       ) : null}
-
-      <div className="grid grid-cols-2 gap-3">
-        <label className="block space-y-1">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-            Enter grace (min)
-          </span>
-          <input
-            type="number"
-            min={0}
-            max={30}
-            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-            value={settings.enterGraceMinutes}
-            onChange={(e) =>
-              onChange({
-                enterGraceMinutes: Math.max(0, Number(e.target.value) || 0),
-              })
-            }
-          />
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-            Exit grace (min)
-          </span>
-          <input
-            type="number"
-            min={0}
-            max={60}
-            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-            value={settings.exitGraceMinutes}
-            onChange={(e) =>
-              onChange({
-                exitGraceMinutes: Math.max(0, Number(e.target.value) || 0),
-              })
-            }
-          />
-        </label>
-      </div>
     </div>
   );
 }
