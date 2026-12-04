@@ -149,9 +149,9 @@ export function SettingsPanel({
             }}
           />
           <p className="text-[11px] text-[var(--muted)]">
-            Example: 10, 14 — Telegram pings only the day you’re clocked into
-            (not every calendar day). No stops that day’s timer. Keep hawerz
-            open (or reopen) so pings can send.
+            Example: 10, 14 — pings ~5 minutes before each mark on the day
+            you’re clocked into. No stops that day’s timer. Keep hawerz open
+            (or reopen) so Telegram can send.
           </p>
         </label>
         {onHourAlertTest ? (
@@ -233,7 +233,7 @@ export function SettingsPanel({
               </p>
             ) : (
               <p className="text-[11px] leading-snug text-[var(--muted)]">
-                Needs sync key + chat id. After you tap Send, a status line
+                Sign in + chat id. Tap Send to verify Telegram; a status line
                 appears here (and above Settings).
               </p>
             )}

@@ -137,9 +137,13 @@ export function autoStopDeadlineMs(
   return candidates[0]!;
 }
 
+/** Fire milestone alerts this many ms before the hour mark (10h → 9h55m). */
+export const HOUR_ALERT_LEAD_MS = 5 * 60 * 1000;
+
 /**
- * Hour thresholds that have been crossed since clock-in and not yet alerted.
- * Example: thresholds [10, 14] after 10.5h → [10].
+ * Hour thresholds that are due for alert and not yet alerted.
+ * Fires HOUR_ALERT_LEAD_MS early so 10h/14h ping ~5 minutes before.
+ * Example: thresholds [10, 14] after 9h55m → [10].
  */
 export function dueHourAlerts(
   day: EventDay,
@@ -150,9 +154,10 @@ export function dueHourAlerts(
   const startMs = new Date(day.startedAt).getTime();
   if (Number.isNaN(startMs) || nowMs < startMs) return [];
   const elapsedH = (nowMs - startMs) / 3_600_000;
+  const leadH = HOUR_ALERT_LEAD_MS / 3_600_000;
   const already = new Set(day.alertedHours ?? []);
   return thresholds
-    .filter((h) => h > 0 && elapsedH >= h && !already.has(h))
+    .filter((h) => h > 0 && elapsedH >= h - leadH && !already.has(h))
     .sort((a, b) => a - b);
 }
 

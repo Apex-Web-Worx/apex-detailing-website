@@ -1128,8 +1128,8 @@ export function useTonyHours() {
     });
     setMessage(
       canTelegram
-        ? `${hours}h on “${day.name}” — Yes/No in Telegram (No stops this day)`
-        : `${hours}h on “${day.name}” — choose Yes (keep) or No (clock out)`,
+        ? `${hours}h in 5 min on “${day.name}” — Yes/No in Telegram (No stops this day)`
+        : `${hours}h in 5 min on “${day.name}” — choose Yes (keep) or No (clock out)`,
     );
   }, []);
 
@@ -1187,7 +1187,7 @@ export function useTonyHours() {
     let stopUrl: string | undefined;
     let text =
       "🧪 hawerz · test alert\n\n" +
-      "At 10h / 14h you’ll get ✅ Yes (keep going) / 🛑 No (clock out) buttons here.";
+      "You’ll get ✅ Yes / 🛑 No about 5 minutes before 10h and 14h.";
 
     let prompt: {
       eventId: string;
