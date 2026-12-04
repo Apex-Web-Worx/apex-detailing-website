@@ -21,19 +21,33 @@ Started **Friday 9:00 AM**, stopped **Saturday 1:00 AM**:
 | Weekday | 15h |
 | Weekend | 1h (Sat 12am–1am) |
 
-## Run locally
+## Run locally (free, no Cursor needed)
 
 ```bash
-pnpm install
-cd artifacts/tony-hours
-PORT=4177 BASE_PATH=/ pnpm dev
+cd artifacts/my-hawerz
+npm install
+npm run dev
 ```
 
-Open `http://localhost:4177`.
+Open the local URL Vite prints (default `http://localhost:4178` if `PORT=4178`).
+
+## Free hosting (no Cursor subscription)
+
+This app is a static site + `localStorage`. You own the code on GitHub.
+
+After the **Deploy hawerz** workflow is on `main`:
+
+1. GitHub → repo **Settings → Pages → Source: GitHub Actions**
+2. Live at: `https://apex-web-worx.github.io/apex-detailing-website/`
+
+Other free options (same folder `artifacts/my-hawerz`):
+
+- **Cloudflare Pages** or **Netlify** — connect the repo, root dir `artifacts/my-hawerz`, build `npm run build`, output `dist`, `BASE_PATH=/`
+- Cursor’s `hawerz.apps.grok.bot` link is optional and tied to Cursor Apps; you can unpublish it anytime in Publish Settings
 
 ## First-time setup
 
-1. Create an event with a name + from/till times, **or** clock in at Tony
-2. When the event ends, review day / night / weekend totals
-3. Confirm Google Calendar to save the counted hours
-4. Optionally pin Tony’s location for auto tracking
+1. Create an event, pick calendar dates, clock or enter past hours per day
+2. Mark FLY IN / FLY OUT as needed
+3. On stop / count: day · night · weekend totals + calendar
+4. Optionally search an address for the workplace pin
