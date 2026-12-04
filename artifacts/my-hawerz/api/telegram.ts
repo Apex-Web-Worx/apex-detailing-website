@@ -319,15 +319,22 @@ async function requireViewer(
   }
 }
 
-/** Telegram never first-claims — owner must already exist from /api/state. */
-async function assertExistingOwner(sub: string): Promise<Response | null> {
+/**
+ * Same ownership rules as /api/state: signed-in viewer may first-claim their
+ * vault, then Telegram can send. Wrong owner is still blocked.
+ */
+async function assertOwner(sub: string): Promise<Response | null> {
   const id = vaultIdFor(sub);
   const ready = await ensureSchema();
   if (!ready) {
     const existing = memOwners.get(id);
-    if (!existing || existing !== sub) {
+    if (!existing) {
+      memOwners.set(id, sub);
+      return null;
+    }
+    if (existing !== sub) {
       return Response.json(
-        { ok: false, error: "vault_unclaimed", hint: "sync_hours_first" },
+        { ok: false, error: "wrong_owner" },
         { status: 403, headers: { "Cache-Control": "private, no-store" } },
       );
     }
@@ -337,26 +344,42 @@ async function assertExistingOwner(sub: string): Promise<Response | null> {
     "select owner_sub from vault_owner where vault_id = $1",
     [id],
   );
-  const owner = rows?.[0]?.owner_sub ? String(rows[0].owner_sub) : "";
-  if (!owner || owner !== sub) {
+  if (!rows) {
     return Response.json(
-      { ok: false, error: "vault_unclaimed", hint: "sync_hours_first" },
+      { ok: false, error: "storage_unavailable" },
+      { status: 503, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
+  const owner = rows?.[0]?.owner_sub ? String(rows[0].owner_sub) : "";
+  if (!owner) {
+    await sql(
+      `insert into vault_owner (vault_id, owner_sub, updated_at)
+       values ($1, $2, now())
+       on conflict (vault_id) do nothing`,
+      [id, sub],
+    );
+    const again = await sql(
+      "select owner_sub from vault_owner where vault_id = $1",
+      [id],
+    );
+    const claimed = again?.[0]?.owner_sub ? String(again[0].owner_sub) : "";
+    if (claimed && claimed !== sub) {
+      return Response.json(
+        { ok: false, error: "wrong_owner" },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    memOwners.set(id, sub);
+    return null;
+  }
+  if (owner !== sub) {
+    return Response.json(
+      { ok: false, error: "wrong_owner" },
       { status: 403, headers: { "Cache-Control": "private, no-store" } },
     );
   }
   memOwners.set(id, sub);
   return null;
-}
-
-async function boundChat(vault: string): Promise<string | null> {
-  const ready = await ensureSchema();
-  if (!ready) return memChatBind.get(vault) || null;
-  const rows = await sql(
-    "select chat_id from telegram_chat_bind where vault_id = $1",
-    [vault],
-  );
-  if (!rows) return memChatBind.get(vault) || null;
-  return rows[0] ? String(rows[0].chat_id) : null;
 }
 
 async function bindChat(vault: string, chatId: string): Promise<void> {
@@ -416,7 +439,7 @@ export async function POST(request: Request): Promise<Response> {
       return json(request, 429, { ok: false, error: "rate_limited" });
     }
 
-    const ownerDenied = await assertExistingOwner(viewer.sub);
+    const ownerDenied = await assertOwner(viewer.sub);
     if (ownerDenied) return ownerDenied;
 
     let body: Body;
@@ -448,13 +471,14 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const vault = vaultIdFor(viewer.sub);
-    const bound = await boundChat(vault);
-    if (bound && bound !== chatId) {
-      return json(request, 403, { ok: false, error: "chat_locked" });
-    }
-    if (!bound) await bindChat(vault, chatId);
+    // Owner may update chat id (wrong id / new phone should not stay locked).
+    await bindChat(vault, chatId);
 
-    const payload: Record<string, unknown> = { chat_id: chatId, text };
+    const payload: Record<string, unknown> = {
+      chat_id: chatId,
+      text,
+      disable_web_page_preview: true,
+    };
     const keepUrl = String(body.keepUrl || "").trim();
     const stopUrl = String(body.stopUrl || "").trim();
     if (keepUrl && stopUrl) {
@@ -480,7 +504,30 @@ export async function POST(request: Request): Promise<Response> {
       },
     );
     if (!tg.ok) {
-      return json(request, 502, { ok: false, error: "telegram_failed" });
+      let detail = "";
+      try {
+        const errBody = (await tg.json()) as {
+          description?: string;
+          error_code?: number;
+        };
+        detail = String(errBody.description || errBody.error_code || "");
+      } catch {
+        /* ignore */
+      }
+      const lower = detail.toLowerCase();
+      let error = "telegram_failed";
+      if (lower.includes("chat not found") || lower.includes("chat_id")) {
+        error = "chat_not_found";
+      } else if (lower.includes("blocked") || lower.includes("deactivated")) {
+        error = "bot_blocked";
+      } else if (lower.includes("unauthorized") || lower.includes("token")) {
+        error = "bad_server_token";
+      }
+      return json(request, 502, {
+        ok: false,
+        error,
+        detail: detail.slice(0, 200),
+      });
     }
     return json(request, 200, { ok: true, usedEnvToken: true });
   } catch {

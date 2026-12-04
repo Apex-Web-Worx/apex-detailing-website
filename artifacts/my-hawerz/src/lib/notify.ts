@@ -140,8 +140,8 @@ function telegramErrorHint(status: number, error?: string): string {
   if (status === 503 || error === "bot_token_unset") {
     return "Server TELEGRAM_BOT_TOKEN isn’t set in Cursor secrets";
   }
-  if (error === "vault_unclaimed") {
-    return "Sign in so hours can sync, then try Telegram again";
+  if (error === "vault_unclaimed" || error === "wrong_owner") {
+    return "Sign in with the same Cursor account that owns hawerz, then try again";
   }
   if (error === "chat_locked") {
     return "This vault is locked to another Telegram chat id";
@@ -149,11 +149,20 @@ function telegramErrorHint(status: number, error?: string): string {
   if (error === "missing_fields") {
     return "Need Telegram chat id in Settings";
   }
+  if (error === "chat_not_found") {
+    return "Telegram chat id not found — open your bot, tap Start, paste the numeric chat id";
+  }
+  if (error === "bot_blocked") {
+    return "Bot can’t message you — open the bot in Telegram and tap Start";
+  }
   if (error === "bad_server_token") {
     return "TELEGRAM_BOT_TOKEN on the server looks wrong";
   }
   if (error === "telegram_failed") {
     return "Telegram rejected the send — open your bot, tap Start, check chat id";
+  }
+  if (error === "preview_blocked") {
+    return "Open the live Private app signed in (preview can’t send Telegram)";
   }
   if (status === 429 || error === "rate_limited") {
     return "Too many Telegram tries — wait a minute and try again";
@@ -174,8 +183,12 @@ export async function sendTelegramMessage(
   try {
     const res = await fetch("/api/telegram", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      credentials: "include",
+      cache: "no-store",
       body: JSON.stringify({
         chatId: chat,
         text,
@@ -184,9 +197,19 @@ export async function sendTelegramMessage(
       }),
     });
     const raw = await res.text();
-    let data: { ok?: boolean; error?: string } | null = null;
+    if (/^\s*<!doctype|^\s*<html/i.test(raw)) {
+      return {
+        ok: false,
+        error: "Not signed in — open hawerz signed in to Cursor, then retry",
+      };
+    }
+    let data: { ok?: boolean; error?: string; detail?: string } | null = null;
     try {
-      data = JSON.parse(raw) as { ok?: boolean; error?: string };
+      data = JSON.parse(raw) as {
+        ok?: boolean;
+        error?: string;
+        detail?: string;
+      };
     } catch {
       if (/FUNCTION_INVOCATION_FAILED|Internal Server Error/i.test(raw)) {
         return {
@@ -196,9 +219,11 @@ export async function sendTelegramMessage(
       }
     }
     if (!res.ok || !data?.ok) {
+      const hint = telegramErrorHint(res.status, data?.error);
+      const detail = data?.detail?.trim();
       return {
         ok: false,
-        error: telegramErrorHint(res.status, data?.error),
+        error: detail ? `${hint} (${detail})` : hint,
       };
     }
     return { ok: true };

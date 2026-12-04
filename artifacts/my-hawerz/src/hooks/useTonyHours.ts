@@ -1177,11 +1177,19 @@ export function useTonyHours() {
   }, []);
 
   /** In-app Yes/No + Telegram message (when chat id is set). */
-  const sendTelegramTest = useCallback(() => {
+  const sendTelegramTest = useCallback(async () => {
     const s = stateRef.current.settings;
     const chatId = s.telegramChatId.trim();
     const token = s.telegramBotToken.trim();
     const hasTg = Boolean(chatId);
+
+    // Ensure Cursor session + vault claim before Telegram (same as hours sync).
+    setMessage("Connecting…");
+    const synced = await pullAndReconcile(true);
+    if (!synced.ok) {
+      setMessage(syncErrorMessage(synced.error));
+      return;
+    }
 
     let keepUrl: string | undefined;
     let stopUrl: string | undefined;
@@ -1231,6 +1239,11 @@ export function useTonyHours() {
           telegramAlertsEnabled: true,
         },
       }));
+    } else {
+      setState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, telegramAlertsEnabled: true },
+      }));
     }
 
     if (prompt) setPendingHourAlert(prompt);
@@ -1238,26 +1251,25 @@ export function useTonyHours() {
     if (!hasTg) {
       setMessage(
         prompt
-          ? "On-screen Yes/No ready — add chat id (and bot token if no app secret) to also ping Telegram"
-          : "Add Telegram chat id in Settings (and clock in a day for Yes/No)",
+          ? "On-screen Yes/No ready — add your numeric Telegram chat id in Settings"
+          : "Add your numeric Telegram chat id in Settings, open the bot and tap Start",
       );
       return;
     }
 
     setMessage("Sending Telegram test…");
-    return sendTelegramMessage(token, chatId, text, {
+    const result = await sendTelegramMessage(token, chatId, text, {
       ...(keepUrl && stopUrl ? { keepUrl, stopUrl } : {}),
-    }).then((result) => {
-      setMessage(
-        result.ok
-          ? prompt
-            ? "Sent to Telegram — check your bot chat for Yes/No (also on screen)"
-            : "Sent to Telegram — clock in a day, then test again for Yes/No buttons"
-          : result.error ||
-              "Telegram send failed — sync hours while signed in, check chat id",
-      );
     });
-  }, []);
+    setMessage(
+      result.ok
+        ? prompt
+          ? "Sent to Telegram — check your bot chat for Yes/No (also on screen)"
+          : "Sent to Telegram — open your bot chat to confirm"
+        : result.error ||
+            "Telegram send failed — stay signed in, open the bot, tap Start, check chat id",
+    );
+  }, [pullAndReconcile]);
 
   /** Same as Telegram test: show Yes/No and message the chat. */
   const showHourAlertTest = useCallback(() => {

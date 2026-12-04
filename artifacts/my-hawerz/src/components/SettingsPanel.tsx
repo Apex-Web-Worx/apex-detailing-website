@@ -183,10 +183,10 @@ export function SettingsPanel({
         {settings.telegramAlertsEnabled ? (
           <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
             <p className="text-xs leading-snug text-[var(--muted)]">
-              Alerts use the Cursor secret{" "}
+              Bot token is the Cursor secret{" "}
               <span className="font-mono text-[10px]">TELEGRAM_BOT_TOKEN</span>{" "}
-              on the server only — never typed here. Chat id stays on this
-              device. Stay signed in so hours auto-sync before testing Telegram.
+              (server only). Open your bot in Telegram → Start → paste your
+              numeric chat id here → Send. Stay signed in on the Private app.
             </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
