@@ -47,6 +47,9 @@ function legacyDayFromFlat(raw: Partial<HourEvent> & Record<string, unknown>): E
   return {
     id: typeof raw.id === "string" ? `day_from_${raw.id}` : newDayId(),
     name: "Day 1",
+    calendarDate: null,
+    flyIn: false,
+    flyOut: false,
     startedAt: (raw.startedAt as string | null) ?? null,
     endedAt: (raw.endedAt as string | null) ?? null,
     scheduledStartAt: (raw.scheduledStartAt as string | null) ?? null,
@@ -61,6 +64,9 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
     ? (raw.days as EventDay[]).map((d, i) => ({
         id: d.id || newDayId(),
         name: d.name || `Day ${i + 1}`,
+        calendarDate: d.calendarDate ?? null,
+        flyIn: Boolean(d.flyIn),
+        flyOut: Boolean(d.flyOut),
         startedAt: d.startedAt ?? null,
         endedAt: d.endedAt ?? null,
         scheduledStartAt: d.scheduledStartAt ?? null,
@@ -83,6 +89,8 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
     name: (raw.name as string) || (raw.workplaceName as string) || "Event",
     workplaceName: (raw.workplaceName as string) || "Tony",
     days,
+    rangeStart: (raw.rangeStart as string | null) ?? null,
+    rangeEnd: (raw.rangeEnd as string | null) ?? null,
     activeDayId: (raw.activeDayId as string | null) ?? days[0]?.id ?? null,
   };
 }

@@ -1,6 +1,7 @@
 import type { EventDay, HourEvent } from "./hours";
 import {
   daySplit,
+  flyTags,
   formatDuration,
   formatHoursDecimal,
   summarizeSplit,
@@ -29,18 +30,23 @@ export function toGoogleDates(start: Date, end: Date): string {
 
 export function dayTitle(event: HourEvent, day: EventDay): string {
   const split = daySplit(day);
+  const tags = flyTags(day);
+  const tagPart = tags.length ? ` [${tags.join(" · ")}]` : "";
   const weekend =
     split.weekendMs > 0
       ? ` · weekend ${formatDuration(split.weekendMs)}`
       : "";
-  return `${event.name} — ${day.name} — ${formatDuration(split.totalMs)} (night ${formatDuration(split.nightMs)}${weekend})`;
+  return `${event.name} — ${day.name}${tagPart} — ${formatDuration(split.totalMs)} (night ${formatDuration(split.nightMs)}${weekend})`;
 }
 
 export function dayDescription(event: HourEvent, day: EventDay): string {
   const split = daySplit(day);
+  const tags = flyTags(day);
   return [
     `Event: ${event.name}`,
     `Day: ${day.name}`,
+    day.calendarDate ? `Date: ${day.calendarDate}` : null,
+    tags.length ? `Travel: ${tags.join(", ")}` : null,
     `Workplace: ${event.workplaceName}`,
     "",
     "Hours counted:",
@@ -55,7 +61,9 @@ export function dayDescription(event: HourEvent, day: EventDay): string {
     `Source: ${day.source}`,
     "",
     summarizeSplit(split),
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export function buildGoogleCalendarUrl(

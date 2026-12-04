@@ -21,8 +21,12 @@ export type HourSplit = {
 
 export type EventDay = {
   id: string;
-  /** e.g. "Day 1" */
+  /** e.g. "Day 1" or "Dec 1" */
   name: string;
+  /** Calendar date YYYY-MM-DD when created from a range */
+  calendarDate?: string | null;
+  flyIn?: boolean;
+  flyOut?: boolean;
   startedAt: string | null;
   endedAt: string | null;
   scheduledStartAt?: string | null;
@@ -37,6 +41,9 @@ export type HourEvent = {
   name: string;
   workplaceName: string;
   days: EventDay[];
+  /** Inclusive range used to build days */
+  rangeStart?: string | null;
+  rangeEnd?: string | null;
   /** Which day is selected / being clocked */
   activeDayId?: string | null;
 };
@@ -62,30 +69,109 @@ export function newDayId(): string {
   return `day_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
+  return {
+    id: partial.id || newDayId(),
+    name: partial.name,
+    calendarDate: partial.calendarDate ?? null,
+    flyIn: partial.flyIn ?? false,
+    flyOut: partial.flyOut ?? false,
+    startedAt: partial.startedAt ?? null,
+    endedAt: partial.endedAt ?? null,
+    scheduledStartAt: partial.scheduledStartAt ?? null,
+    scheduledEndAt: partial.scheduledEndAt ?? null,
+    source: partial.source ?? "manual",
+    calendarSyncedAt: partial.calendarSyncedAt ?? null,
+  };
+}
+
 export function makeDays(count: number, existing: EventDay[] = []): EventDay[] {
   const n = Math.max(1, Math.min(60, Math.floor(count)));
   const days: EventDay[] = [];
   for (let i = 0; i < n; i++) {
     const prev = existing[i];
     if (prev) {
-      days.push({
-        ...prev,
-        name: prev.name || `Day ${i + 1}`,
-      });
+      days.push(emptyDay({ ...prev, name: prev.name || `Day ${i + 1}` }));
     } else {
-      days.push({
-        id: newDayId(),
-        name: `Day ${i + 1}`,
-        startedAt: null,
-        endedAt: null,
-        scheduledStartAt: null,
-        scheduledEndAt: null,
-        source: "manual",
-        calendarSyncedAt: null,
-      });
+      days.push(emptyDay({ name: `Day ${i + 1}` }));
     }
   }
   return days;
+}
+
+/** Parse YYYY-MM-DD as local midnight. */
+export function parseLocalDate(isoDate: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function formatLocalDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function formatDayLabel(d: Date, index: number): string {
+  const short = d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+  return `Day ${index + 1} · ${short}`;
+}
+
+/**
+ * Build one EventDay per calendar date from start→end inclusive.
+ * Keeps existing day data when the same calendarDate already exists.
+ */
+export function makeDaysFromRange(
+  startIso: string,
+  endIso: string,
+  existing: EventDay[] = [],
+): EventDay[] {
+  const start = parseLocalDate(startIso);
+  const end = parseLocalDate(endIso);
+  if (!start || !end || end < start) return existing.length ? existing : makeDays(1);
+
+  const byDate = new Map(
+    existing
+      .filter((d) => d.calendarDate)
+      .map((d) => [d.calendarDate!, d] as const),
+  );
+
+  const days: EventDay[] = [];
+  const cursor = new Date(start.getTime());
+  let i = 0;
+  while (cursor.getTime() <= end.getTime() && i < 90) {
+    const key = formatLocalDate(cursor);
+    const prev = byDate.get(key);
+    if (prev) {
+      days.push(
+        emptyDay({
+          ...prev,
+          calendarDate: key,
+          name: prev.name || formatDayLabel(cursor, i),
+        }),
+      );
+    } else {
+      days.push(
+        emptyDay({
+          name: formatDayLabel(cursor, i),
+          calendarDate: key,
+        }),
+      );
+    }
+    cursor.setDate(cursor.getDate() + 1);
+    i += 1;
+  }
+  return days;
+}
+
+export function flyTags(day: EventDay): string[] {
+  const tags: string[] = [];
+  if (day.flyIn) tags.push("FLY IN");
+  if (day.flyOut) tags.push("FLY OUT");
+  return tags;
 }
 
 /** @deprecated use HourEvent */

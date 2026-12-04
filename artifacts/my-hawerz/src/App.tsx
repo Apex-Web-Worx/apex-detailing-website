@@ -92,8 +92,8 @@ export default function App() {
           My hawerz
         </h1>
         <p className="mt-3 max-w-xl text-base text-[var(--muted)] sm:text-lg">
-          Create an event, set Day 1 / Day 2…, then clock each day. Stop when
-          you’re done — even overnight — and hours go on your calendar.
+          Create an event, pick calendar dates (e.g. Dec 1–11), rename days,
+          mark FLY IN / FLY OUT, then clock each day — overnight is fine.
         </p>
       </header>
 

@@ -3,6 +3,7 @@ import {
   dayPhase,
   eventPhase,
   eventSplit,
+  flyTags,
   formatDuration,
   type HourEvent,
 } from "@/lib/hours";
@@ -23,7 +24,7 @@ export function EventList({
   if (events.length === 0) {
     return (
       <p className="text-sm text-[var(--muted)]">
-        No events yet. Create one, set Day 1 / Day 2…, then clock each day.
+        No events yet. Create one, pick calendar dates, then clock each day.
       </p>
     );
   }
@@ -34,6 +35,7 @@ export function EventList({
         const phase = eventPhase(event);
         const split = eventSplit(event, now);
         const finishedDays = event.days.filter((d) => dayPhase(d) === "finished");
+        const travelBits = event.days.flatMap((d) => flyTags(d));
 
         return (
           <li
@@ -51,6 +53,21 @@ export function EventList({
                   <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
                     {event.days.length} day{event.days.length === 1 ? "" : "s"}
                   </span>
+                  {event.rangeStart && event.rangeEnd ? (
+                    <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-[var(--muted)]">
+                      {event.rangeStart} → {event.rangeEnd}
+                    </span>
+                  ) : null}
+                  {travelBits.includes("FLY IN") ? (
+                    <span className="rounded-md bg-[var(--day)]/15 px-2 py-0.5 text-[11px] font-bold tracking-wide text-[var(--day)]">
+                      FLY IN
+                    </span>
+                  ) : null}
+                  {travelBits.includes("FLY OUT") ? (
+                    <span className="rounded-md bg-[var(--night)]/20 px-2 py-0.5 text-[11px] font-bold tracking-wide text-[var(--night)]">
+                      FLY OUT
+                    </span>
+                  ) : null}
                   {phase === "running" ? (
                     <span className="rounded-md bg-[var(--live)]/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--live)]">
                       Clocking

@@ -9,6 +9,7 @@ import {
   dayPhase,
   eventPhase,
   makeDays,
+  makeDaysFromRange,
   newEventId,
   sumSplits,
   type EventDay,
@@ -143,6 +144,44 @@ export function useTonyHours() {
     });
   }, []);
 
+  const setEventDateRange = useCallback(
+    (eventId: string, startIso: string, endIso: string) => {
+      setState((prev) => {
+        const event = prev.events.find((e) => e.id === eventId);
+        if (!event) return prev;
+        const days = makeDaysFromRange(startIso, endIso, event.days);
+        const activeDayId =
+          days.find((d) => d.id === event.activeDayId)?.id ??
+          days[0]?.id ??
+          null;
+        setMessage(
+          `Built ${days.length} day${days.length === 1 ? "" : "s"} from ${startIso} → ${endIso}`,
+        );
+        return {
+          ...prev,
+          events: prev.events.map((e) =>
+            e.id === eventId
+              ? {
+                  ...e,
+                  days,
+                  rangeStart: startIso,
+                  rangeEnd: endIso,
+                  activeDayId,
+                }
+              : e,
+          ),
+          activeDayId:
+            prev.activeEventId === eventId &&
+            prev.activeDayId &&
+            !days.some((d) => d.id === prev.activeDayId)
+              ? null
+              : prev.activeDayId,
+        };
+      });
+    },
+    [],
+  );
+
   const renameDay = useCallback(
     (eventId: string, dayId: string, name: string) => {
       setState((prev) => ({
@@ -151,6 +190,22 @@ export function useTonyHours() {
           e.id === eventId
             ? patchDay(e, dayId, { name: name.trim() || "Day" })
             : e,
+        ),
+      }));
+    },
+    [],
+  );
+
+  const setDayTravel = useCallback(
+    (
+      eventId: string,
+      dayId: string,
+      flags: { flyIn?: boolean; flyOut?: boolean },
+    ) => {
+      setState((prev) => ({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId ? patchDay(e, dayId, flags) : e,
         ),
       }));
     },
@@ -575,7 +630,9 @@ export function useTonyHours() {
     pendingCalendarEvent,
     createEvent,
     setEventDayCount,
+    setEventDateRange,
     renameDay,
+    setDayTravel,
     selectDay,
     startClock,
     stopClock,

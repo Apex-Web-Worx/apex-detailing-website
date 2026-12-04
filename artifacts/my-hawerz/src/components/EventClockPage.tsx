@@ -8,7 +8,9 @@ import {
   dayPhase,
   daySplit,
   eventSplit,
+  flyTags,
   formatDuration,
+  formatLocalDate,
   type EventDay,
   type HourEvent,
 } from "@/lib/hours";
@@ -22,6 +24,16 @@ function defaultCloseLocal(): string {
   const d = new Date();
   d.setHours(d.getHours() + 8);
   return toLocalInputValue(d);
+}
+
+function defaultRangeStart(): string {
+  return formatLocalDate(new Date());
+}
+
+function defaultRangeEnd(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 10);
+  return formatLocalDate(d);
 }
 
 export function EventClockPage({
@@ -43,7 +55,12 @@ export function EventClockPage({
   );
   const eventHours = useMemo(() => eventSplit(event, now), [event, now]);
 
-  const [dayCount, setDayCount] = useState(event.days.length);
+  const [rangeStart, setRangeStart] = useState(
+    () => event.rangeStart || defaultRangeStart(),
+  );
+  const [rangeEnd, setRangeEnd] = useState(
+    () => event.rangeEnd || defaultRangeEnd(),
+  );
   const [pickedStart, setPickedStart] = useState(() =>
     toLocalInputValue(new Date()),
   );
@@ -56,8 +73,9 @@ export function EventClockPage({
   }, [event.id, setGeoFocus]);
 
   useEffect(() => {
-    setDayCount(event.days.length);
-  }, [event.days.length]);
+    if (event.rangeStart) setRangeStart(event.rangeStart);
+    if (event.rangeEnd) setRangeEnd(event.rangeEnd);
+  }, [event.rangeStart, event.rangeEnd]);
 
   const distanceLabel = useMemo(() => {
     if (!tracker.fix) return null;
@@ -96,8 +114,8 @@ export function EventClockPage({
           {event.name}
         </h1>
         <p className="mt-3 text-sm text-[var(--muted)]">
-          Set how many days this event runs, name them (Day 1, Day 2…), then
-          clock each day. Overnight is fine.
+          Pick dates on the calendar (e.g. Dec 1–11), auto-build those days,
+          rename them, mark FLY IN / FLY OUT, then clock each day.
         </p>
       </header>
 
@@ -136,67 +154,129 @@ export function EventClockPage({
       ) : null}
 
       <section className="glass mb-6 space-y-4 rounded-2xl p-5">
-        <h2 className="font-display text-xl">Event days</h2>
+        <h2 className="font-display text-xl">Calendar dates</h2>
         <p className="text-sm text-[var(--muted)]">
-          How many days is this event? Rename each day below.
+          Choose from → till (example Dec 1–11). Days are created automatically
+          for every date in that range.
         </p>
-        <div className="flex flex-wrap items-end gap-3">
+        <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
           <label className="space-y-1.5">
             <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-              Number of days
+              From
             </span>
             <input
-              type="number"
-              min={1}
-              max={60}
-              className="w-28 rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
-              value={dayCount}
-              onChange={(e) => setDayCount(Number(e.target.value) || 1)}
+              type="date"
+              className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+              value={rangeStart}
+              onChange={(e) => setRangeStart(e.target.value)}
             />
           </label>
-          <button
-            type="button"
-            onClick={() => tracker.setEventDayCount(event.id, dayCount)}
-            className="rounded-xl bg-[var(--bg-2)] px-4 py-2.5 text-sm font-semibold transition hover:bg-white/10"
-          >
-            Apply days
-          </button>
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+              Till
+            </span>
+            <input
+              type="date"
+              className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+              value={rangeEnd}
+              onChange={(e) => setRangeEnd(e.target.value)}
+            />
+          </label>
+          <div className="flex items-end">
+            <button
+              type="button"
+              onClick={() =>
+                tracker.setEventDateRange(event.id, rangeStart, rangeEnd)
+              }
+              className="w-full rounded-xl bg-[var(--day)] px-4 py-2.5 text-sm font-bold text-[#041018] transition hover:brightness-110"
+            >
+              Build days
+            </button>
+          </div>
         </div>
+        <p className="text-sm text-[var(--muted)]">
+          {event.days.length} day{event.days.length === 1 ? "" : "s"}
+          {event.rangeStart && event.rangeEnd
+            ? ` · ${event.rangeStart} → ${event.rangeEnd}`
+            : ""}
+        </p>
 
-        <ul className="space-y-2">
+        <ul className="space-y-3">
           {event.days.map((day) => {
             const p = dayPhase(day);
             const selected = day.id === selectedDay.id;
+            const tags = flyTags(day);
             return (
               <li
                 key={day.id}
-                className={`flex flex-col gap-2 rounded-xl border px-3 py-3 sm:flex-row sm:items-center ${
+                className={`space-y-3 rounded-xl border px-3 py-3 ${
                   selected
                     ? "border-[var(--day)]/50 bg-[var(--day)]/10"
                     : "border-[var(--line)] bg-[var(--bg-0)]/40"
                 }`}
               >
-                <button
-                  type="button"
-                  onClick={() => tracker.selectDay(event.id, day.id)}
-                  className="shrink-0 rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-semibold"
-                >
-                  {selected ? "Selected" : "Select"}
-                </button>
-                <input
-                  className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--day)]"
-                  value={day.name}
-                  onChange={(e) =>
-                    tracker.renameDay(event.id, day.id, e.target.value)
-                  }
-                />
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                  {p === "ready"
-                    ? "Ready"
-                    : p === "running"
-                      ? "Clocking"
-                      : "Done"}
-                </span>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <button
+                    type="button"
+                    onClick={() => tracker.selectDay(event.id, day.id)}
+                    className="shrink-0 rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-semibold"
+                  >
+                    {selected ? "Selected" : "Select"}
+                  </button>
+                  <input
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--day)]"
+                    value={day.name}
+                    onChange={(e) =>
+                      tracker.renameDay(event.id, day.id, e.target.value)
+                    }
+                    aria-label="Day name"
+                  />
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                    {day.calendarDate || "—"} ·{" "}
+                    {p === "ready"
+                      ? "Ready"
+                      : p === "running"
+                        ? "Clocking"
+                        : "Done"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      tracker.setDayTravel(event.id, day.id, {
+                        flyIn: !day.flyIn,
+                      })
+                    }
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold tracking-wide transition ${
+                      day.flyIn
+                        ? "bg-[var(--day)] text-[#041018]"
+                        : "border border-[var(--line)] text-[var(--muted)] hover:bg-white/5"
+                    }`}
+                  >
+                    FLY IN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      tracker.setDayTravel(event.id, day.id, {
+                        flyOut: !day.flyOut,
+                      })
+                    }
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold tracking-wide transition ${
+                      day.flyOut
+                        ? "bg-[var(--night)] text-[#1a1200]"
+                        : "border border-[var(--line)] text-[var(--muted)] hover:bg-white/5"
+                    }`}
+                  >
+                    FLY OUT
+                  </button>
+                  {tags.length ? (
+                    <span className="text-xs text-[var(--muted)]">
+                      {tags.join(" · ")}
+                    </span>
+                  ) : null}
+                </div>
               </li>
             );
           })}
