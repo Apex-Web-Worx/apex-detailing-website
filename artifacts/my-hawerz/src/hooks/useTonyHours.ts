@@ -38,7 +38,11 @@ import {
   showBrowserNotification,
   telegramDecisionUrl,
 } from "@/lib/notify";
-import { fetchCloudState, pushCloudState } from "@/lib/cloudSync";
+import {
+  fetchCloudState,
+  pushCloudState,
+  reconcileCloudPull,
+} from "@/lib/cloudSync";
 import {
   effectiveSyncKey,
   loadLastEventId,
@@ -133,81 +137,58 @@ export function useTonyHours() {
     saveState(state);
   }, [state]);
 
-  // Shared cloud state so phone + desktop show the same Destiny / live clock.
-  // Requires cloud sync key matching HAWERZ_SYNC_KEY.
+  // Shared cloud vault so phone + desktop show the same events, days, and hours.
+  // Same sync passphrase on every device — each passphrase is its own private vault.
   useEffect(() => {
     let cancelled = false;
     cloudReadyRef.current = false;
 
-    const applyCloud = (
-      snap: NonNullable<Awaited<ReturnType<typeof fetchCloudState>>>,
-    ) => {
-      const localSettings = stateRef.current.settings;
+    const applyMerged = (merged: AppState, version: number) => {
       applyingCloudRef.current = true;
-      setState({
-        ...snap.state,
-        settings: {
-          ...snap.state.settings,
-          telegramBotToken: localSettings.telegramBotToken,
-          cloudSyncKey: localSettings.cloudSyncKey,
-        },
-      });
-      cloudVersionRef.current = snap.version;
+      setState(merged);
+      cloudVersionRef.current = version;
       window.setTimeout(() => {
         applyingCloudRef.current = false;
       }, 0);
-      if (snap.state.activeEventId) {
-        saveLastEventId(snap.state.activeEventId);
+      if (merged.activeEventId) {
+        saveLastEventId(merged.activeEventId);
       }
     };
 
-    const pull = async () => {
+    const pullAndReconcile = async (force = false) => {
       const snap = await fetchCloudState(stateRef.current.settings);
       if (cancelled || !snap) return null;
+      if (!force && snap.version <= cloudVersionRef.current) {
+        return snap;
+      }
+      const local = stateRef.current;
+      const { state: merged, shouldPush, version } = reconcileCloudPull(
+        local,
+        snap,
+      );
+      applyMerged(merged, version);
+      if (shouldPush) {
+        const pushed = await pushCloudState(merged, version);
+        if (!cancelled && pushed) cloudVersionRef.current = pushed.version;
+      }
       return snap;
     };
 
     void (async () => {
-      if (!effectiveSyncKey(stateRef.current.settings)) {
+      const key = effectiveSyncKey(stateRef.current.settings);
+      if (!key || key.length < 12) {
         cloudReadyRef.current = true;
         return;
       }
-      const snap = await pull();
-      if (cancelled) return;
-      if (!snap) {
-        cloudReadyRef.current = true;
-        return;
-      }
-
-      const local = stateRef.current;
-      const isFreshSeed =
-        snap.version <= 1 &&
-        snap.state.events.length === 1 &&
-        snap.state.events[0]?.id === "ev_destiny";
-
-      if (isFreshSeed && local.events.length > 0) {
-        cloudVersionRef.current = snap.version;
-        cloudReadyRef.current = true;
-        const pushed = await pushCloudState(local, snap.version);
-        if (!cancelled && pushed) cloudVersionRef.current = pushed.version;
-        return;
-      }
-
-      applyCloud(snap);
-      cloudReadyRef.current = true;
+      await pullAndReconcile(true);
+      if (!cancelled) cloudReadyRef.current = true;
     })();
 
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      void (async () => {
-        const snap = await pull();
-        if (cancelled || !snap) return;
-        if (snap.version > cloudVersionRef.current) {
-          applyCloud(snap);
-        }
-      })();
+      void pullAndReconcile(false);
     };
-    const pollId = window.setInterval(onVisible, 8_000);
+    const pollId = window.setInterval(onVisible, 6_000);
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
 

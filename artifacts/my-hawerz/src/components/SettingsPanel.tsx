@@ -98,13 +98,12 @@ export function SettingsPanel({
             className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
             value={settings.cloudSyncKey}
             onChange={(e) => onChange({ cloudSyncKey: e.target.value.trim() })}
-            placeholder="Same value as HAWERZ_SYNC_KEY"
+            placeholder="e.g. my-hawerz-phone-desk"
           />
           <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Required to load/save shared hours and to send Telegram from the
-            server. Use the same secret on every device. Set{" "}
-            <span className="font-mono text-[10px]">HAWERZ_SYNC_KEY</span> in
-            Cursor app secrets to match.
+            Same passphrase on phone and desktop (12+ characters) so both show
+            the same events, days, and clocked hours. Also required for
+            Telegram sends.
           </p>
         </label>
       </div>

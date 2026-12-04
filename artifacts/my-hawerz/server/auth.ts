@@ -1,14 +1,15 @@
 /**
  * Shared guards for hawerz server routes.
- * Production fails closed: HAWERZ_SYNC_KEY must be set (no shipped default).
- * Pure Web APIs only (no node:crypto / Buffer) so Edge-safe handlers can import this.
+ * Each client passphrase is its own private vault (row). There is no single
+ * deployment-wide accepted secret — that blocked public publish.
+ * Optional HAWERZ_SYNC_KEY is only a server-side pepper in the row id.
  */
 
 export const SYNC_HEADER = "x-hawerz-sync-key";
+export const MIN_SYNC_KEY_LEN = 12;
 
 const rateBuckets = new Map<string, number[]>();
 
-/** Constant-time string compare (avoids Node Buffer/timingSafeEqual). */
 function safeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -18,8 +19,8 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** Portable SHA-256 implementation (no Node deps — Edge-safe). */
-function sha256HexPortable(message: string): string {
+/** Portable SHA-256 (no Node deps). */
+export function sha256HexPortable(message: string): string {
   const K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
     0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
@@ -35,7 +36,7 @@ function sha256HexPortable(message: string): string {
   ]);
   const bytes = new TextEncoder().encode(message);
   const bitLen = bytes.length * 8;
-  const withPad = new Uint8Array(((bytes.length + 9 + 63) & ~63));
+  const withPad = new Uint8Array((bytes.length + 9 + 63) & ~63);
   withPad.set(bytes);
   withPad[bytes.length] = 0x80;
   const view = new DataView(withPad.buffer);
@@ -102,7 +103,7 @@ function sha256HexPortable(message: string): string {
   return hex;
 }
 
-export function envSyncKey(): string {
+export function envPepper(): string {
   try {
     return String(
       (typeof process !== "undefined" && process.env?.HAWERZ_SYNC_KEY) || "",
@@ -110,15 +111,6 @@ export function envSyncKey(): string {
   } catch {
     return "";
   }
-}
-
-/** Host-injected secret only — never a hardcoded fallback. */
-export function expectedSyncKey(): string {
-  return envSyncKey();
-}
-
-export function syncKeyConfigured(): boolean {
-  return Boolean(envSyncKey());
 }
 
 export function readSyncKey(request: Request): string {
@@ -129,16 +121,27 @@ export function readSyncKey(request: Request): string {
   );
 }
 
-export function syncKeyOk(request: Request): boolean {
-  const provided = readSyncKey(request);
-  const expected = expectedSyncKey();
-  // Fail closed when the host secret is unset.
-  if (!provided || !expected) return false;
-  return safeEqual(provided, expected);
+/** Personal vault passphrase — long enough to resist casual guessing. */
+export function syncKeyStrong(key: string): boolean {
+  return key.length >= MIN_SYNC_KEY_LEN && key.length <= 200;
 }
 
-/** Stable private row id derived from the sync key (isolates stores per key). */
+/**
+ * Stable private row id for this passphrase.
+ * Keeps legacy `hawerz-state-v1:` ids when no pepper is set so existing
+ * phone/desktop vaults stay reachable. With a pepper, vaults are
+ * pepper-scoped (server secret alone never unlocks a row).
+ */
 export function stateRowIdForKey(key: string): string {
+  const pepper = envPepper();
+  if (pepper) {
+    // Prefer legacy id when the client key IS the old shared secret so
+    // existing Destiny / hours data still loads after this auth change.
+    if (safeEqual(key, pepper)) {
+      return sha256HexPortable(`hawerz-state-v1:${key}`).slice(0, 40);
+    }
+    return sha256HexPortable(`hawerz-vault-v2:${pepper}:${key}`).slice(0, 40);
+  }
   return sha256HexPortable(`hawerz-state-v1:${key}`).slice(0, 40);
 }
 
@@ -148,10 +151,6 @@ export function clientIp(request: Request): string {
   return "unknown";
 }
 
-/**
- * Require a browser Origin (or Referer) matching this app host.
- * Missing both → reject (closes the curl-without-Origin bypass).
- */
 export function browserOriginOk(request: Request): boolean {
   const origin = request.headers.get("origin");
   const referer = request.headers.get("referer");
@@ -198,7 +197,6 @@ export function hostAllowedForUrl(url: string, request: Request): boolean {
   }
 }
 
-/** Sliding-window rate limit. Returns false when over limit. */
 export function rateLimitOk(
   key: string,
   limit: number,
@@ -237,36 +235,45 @@ export function tooMany(): Response {
   );
 }
 
-export function misconfigured(): Response {
+export function weakKey(): Response {
   return Response.json(
-    { ok: false, error: "sync_key_unset" },
-    { status: 503, headers: { "Cache-Control": "no-store" } },
+    {
+      ok: false,
+      error: "weak_sync_key",
+      hint: `use_at_least_${MIN_SYNC_KEY_LEN}_chars`,
+    },
+    { status: 400, headers: { "Cache-Control": "no-store" } },
   );
 }
 
 /**
- * Gate used by every mutating/read API: sync key + browser origin + rate limit.
- * Failed auth attempts are also rate-limited (per-IP) so brute force is throttled.
+ * Gate: browser origin + strong personal passphrase + rate limits.
+ * Each passphrase maps to its own Postgres row (no shared global unlock).
  */
 export function gateApi(
   request: Request,
   opts: { bucket: string; limit: number },
 ): Response | null {
   const ip = clientIp(request);
-  // Throttle before auth so wrong/missing keys cannot flood the function.
-  if (!rateLimitOk(`preauth:${opts.bucket}:${ip}`, Math.max(opts.limit * 3, 30))) {
+  if (!rateLimitOk(`preauth:${opts.bucket}:${ip}`, Math.max(opts.limit * 3, 40))) {
     return tooMany();
   }
   if (!browserOriginOk(request)) {
     return forbidden("forbidden_origin");
   }
-  if (!syncKeyConfigured()) {
-    return misconfigured();
-  }
-  if (!syncKeyOk(request)) {
+  const provided = readSyncKey(request);
+  if (!provided) {
     return unauthorized({ hint: "set_sync_key_in_settings" });
   }
+  if (!syncKeyStrong(provided)) {
+    return weakKey();
+  }
   if (!rateLimitOk(`${opts.bucket}:${ip}`, opts.limit)) {
+    return tooMany();
+  }
+  // Per-vault throttle so one stolen passphrase cannot spam endlessly.
+  const vault = stateRowIdForKey(provided).slice(0, 16);
+  if (!rateLimitOk(`${opts.bucket}:vault:${vault}`, opts.limit)) {
     return tooMany();
   }
   return null;

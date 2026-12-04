@@ -1,8 +1,20 @@
 /**
- * Telegram send proxy — self-contained route (no imports).
- * Only this file + api/state.ts live under api/ so the host does not
- * load helper modules (pg/pglite/crypto) as routes.
+ * Telegram send proxy.
+ * Auth: personal sync passphrase (vault) + origin + rate limits.
+ * Bot token from TELEGRAM_BOT_TOKEN only after vault auth.
  */
+import {
+  SYNC_HEADER,
+  browserOriginOk,
+  clientIp,
+  corsHeaders,
+  gateApi,
+  hostAllowedForUrl,
+  rateLimitOk,
+  readSyncKey,
+  stateRowIdForKey,
+  tooMany,
+} from "../server/auth";
 
 type Body = {
   botToken?: string;
@@ -12,160 +24,111 @@ type Body = {
   stopUrl?: string;
 };
 
-const SYNC_HEADER = "x-hawerz-sync-key";
+/** First successful chat id per vault — later sends must match. */
+const vaultChat = new Map<string, string>();
 
-function env(name: string): string {
+function envBotToken(): string {
   try {
-    const g = globalThis as { process?: { env?: Record<string, string | undefined> } };
-    return String(g.process?.env?.[name] || "").trim();
+    return String(
+      (typeof process !== "undefined" && process.env?.TELEGRAM_BOT_TOKEN) || "",
+    ).trim();
   } catch {
     return "";
   }
 }
 
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-function readSyncKey(request: Request): string {
-  return (
-    request.headers.get(SYNC_HEADER)?.trim() ||
-    request.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim() ||
-    ""
-  );
-}
-
-function originOk(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  const referer = request.headers.get("referer");
-  if (!origin && !referer) return false;
-  const reqHost = new URL(request.url).host;
-  const check = (raw: string) => {
-    try {
-      const host = new URL(raw).host;
-      if (host === reqHost) return true;
-      if (host === "localhost" || host === "127.0.0.1") return true;
-      if (host.endsWith(".apps.grok.bot") || host === "apps.grok.bot") return true;
-      return false;
-    } catch {
-      return false;
-    }
-  };
-  if (origin && check(origin)) return true;
-  if (referer && check(referer)) return true;
-  return false;
-}
-
-function urlOk(url: string, request: Request): boolean {
-  try {
-    const u = new URL(url);
-    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
-    if (
-      u.protocol === "http:" &&
-      u.hostname !== "localhost" &&
-      u.hostname !== "127.0.0.1"
-    ) {
-      return false;
-    }
-    const reqHost = new URL(request.url).host;
-    if (u.host === reqHost) return true;
-    if (u.hostname === "localhost" || u.hostname === "127.0.0.1") return true;
-    if (u.hostname.endsWith(".apps.grok.bot") || u.hostname === "apps.grok.bot") {
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-function json(
-  request: Request,
-  status: number,
-  body: Record<string, unknown>,
-): Response {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "Cache-Control": "no-store",
-    "Access-Control-Allow-Headers": `Content-Type, ${SYNC_HEADER}, Authorization`,
-    "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
-  };
-  const origin = request.headers.get("origin");
-  if (origin && originOk(request)) {
-    headers["Access-Control-Allow-Origin"] = origin;
-    headers["Vary"] = "Origin";
-  }
-  return Response.json(body, { status, headers });
-}
-
 export async function OPTIONS(request: Request): Promise<Response> {
+  if (!browserOriginOk(request)) {
+    return new Response(null, { status: 204 });
+  }
   return new Response(null, {
     status: 204,
-    headers: {
-      "Access-Control-Allow-Headers": `Content-Type, ${SYNC_HEADER}, Authorization`,
-      "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
-      ...(request.headers.get("origin")
-        ? { "Access-Control-Allow-Origin": request.headers.get("origin")! }
-        : {}),
-    },
+    headers: corsHeaders(request),
   });
 }
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    if (!originOk(request)) {
-      return json(request, 403, { ok: false, error: "forbidden_origin" });
+    const denied = gateApi(request, { bucket: "telegram", limit: 12 });
+    if (denied) {
+      return new Response(denied.body, {
+        status: denied.status,
+        headers: {
+          ...corsHeaders(request),
+          ...Object.fromEntries(denied.headers),
+        },
+      });
     }
 
-    const expected = env("HAWERZ_SYNC_KEY");
-    if (!expected) {
-      return json(request, 503, { ok: false, error: "sync_key_unset" });
-    }
-    const provided = readSyncKey(request);
-    if (!provided || !safeEqual(provided, expected)) {
-      return json(request, 401, {
-        ok: false,
-        error: "unauthorized",
-        hint: "set_sync_key_in_settings",
-      });
+    const ip = clientIp(request);
+    if (!rateLimitOk(`telegram-send:${ip}`, 12)) {
+      return tooMany();
     }
 
     let body: Body;
     try {
       body = (await request.json()) as Body;
     } catch {
-      return json(request, 400, { ok: false, error: "invalid_json" });
+      return Response.json(
+        { ok: false, error: "invalid_json" },
+        { status: 400, headers: corsHeaders(request) },
+      );
     }
 
-    const envToken = env("TELEGRAM_BOT_TOKEN");
+    const envToken = envBotToken();
     const bodyToken = String(body.botToken || "").trim();
     const botToken = envToken || bodyToken;
     const chatId = String(body.chatId || "").trim();
     const text = String(body.text || "").trim();
 
     if (!botToken || !chatId || !text) {
-      return json(request, 400, {
-        ok: false,
-        error: "missing_fields",
-        hint: envToken ? "need_chat_id" : "need_chat_id_or_TELEGRAM_BOT_TOKEN",
-      });
+      return Response.json(
+        {
+          ok: false,
+          error: "missing_fields",
+          hint: envToken
+            ? "need_chat_id"
+            : "need_chat_id_or_TELEGRAM_BOT_TOKEN",
+        },
+        { status: 400, headers: corsHeaders(request) },
+      );
     }
     if (!/^\d+:[A-Za-z0-9_-]+$/.test(botToken) || botToken.length > 200) {
-      return json(request, 400, { ok: false, error: "bad_token" });
+      return Response.json(
+        { ok: false, error: "bad_token" },
+        { status: 400, headers: corsHeaders(request) },
+      );
     }
     if (chatId.length > 64 || text.length > 3500) {
-      return json(request, 400, { ok: false, error: "bad_payload" });
+      return Response.json(
+        { ok: false, error: "bad_payload" },
+        { status: 400, headers: corsHeaders(request) },
+      );
     }
+
+    // Bind chat id to this vault so a stolen passphrase cannot spam arbitrary chats.
+    const vault = stateRowIdForKey(readSyncKey(request));
+    const bound = vaultChat.get(vault);
+    if (bound && bound !== chatId) {
+      return Response.json(
+        { ok: false, error: "chat_locked", hint: "chat_id_bound_to_vault" },
+        { status: 403, headers: corsHeaders(request) },
+      );
+    }
+    if (!bound) vaultChat.set(vault, chatId);
 
     const payload: Record<string, unknown> = { chat_id: chatId, text };
     const keepUrl = String(body.keepUrl || "").trim();
     const stopUrl = String(body.stopUrl || "").trim();
     if (keepUrl && stopUrl) {
-      if (!urlOk(keepUrl, request) || !urlOk(stopUrl, request)) {
-        return json(request, 400, { ok: false, error: "bad_urls" });
+      if (
+        !hostAllowedForUrl(keepUrl, request) ||
+        !hostAllowedForUrl(stopUrl, request)
+      ) {
+        return Response.json(
+          { ok: false, error: "bad_urls" },
+          { status: 400, headers: corsHeaders(request) },
+        );
       }
       payload.reply_markup = {
         inline_keyboard: [
@@ -186,13 +149,25 @@ export async function POST(request: Request): Promise<Response> {
       },
     );
     if (!tg.ok) {
-      return json(request, 502, { ok: false, error: "telegram_failed" });
+      return Response.json(
+        { ok: false, error: "telegram_failed" },
+        { status: 502, headers: corsHeaders(request) },
+      );
     }
-    return json(request, 200, { ok: true, usedEnvToken: Boolean(envToken) });
+    return Response.json(
+      { ok: true, usedEnvToken: Boolean(envToken) },
+      { headers: corsHeaders(request) },
+    );
   } catch {
     return Response.json(
       { ok: false, error: "handler_crash" },
-      { status: 500, headers: { "Content-Type": "application/json" } },
+      {
+        status: 500,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Headers": `Content-Type, ${SYNC_HEADER}, Authorization`,
+        },
+      },
     );
   }
 }

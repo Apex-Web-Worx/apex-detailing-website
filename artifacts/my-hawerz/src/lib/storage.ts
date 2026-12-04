@@ -20,8 +20,8 @@ export type AppSettings = {
   telegramBotToken: string;
   telegramChatId: string;
   /**
-   * Shared cloud sync key — must match HAWERZ_SYNC_KEY app secret.
-   * Kept on-device so phone + desktop can authenticate to /api/*.
+   * Personal cloud vault passphrase (same on phone + desktop).
+   * Isolates your hours from other visitors; 12+ characters.
    */
   cloudSyncKey: string;
 };

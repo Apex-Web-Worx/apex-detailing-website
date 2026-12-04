@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import path from "path";
 import { buildDestinySeed, scrubSecrets } from "./server/seedState";
 
@@ -17,26 +17,17 @@ type MemRow = {
 
 const memByRow = new Map<string, MemRow>();
 
-function expectedKey(): string {
-  // Local vite only: set HAWERZ_SYNC_KEY in the shell. No shipped default.
-  return String(process.env.HAWERZ_SYNC_KEY || "").trim();
-}
-
-function keyOk(req: import("http").IncomingMessage): boolean {
-  const provided = String(
+function readKey(req: import("http").IncomingMessage): string {
+  return String(
     req.headers[SYNC_HEADER] ||
       String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""),
   ).trim();
-  const expected = expectedKey();
-  if (!provided || !expected || provided.length !== expected.length) return false;
-  try {
-    return timingSafeEqual(
-      Buffer.from(provided, "utf8"),
-      Buffer.from(expected, "utf8"),
-    );
-  } catch {
-    return false;
-  }
+}
+
+function keyOk(req: import("http").IncomingMessage): boolean {
+  // Local vite mirrors production: any strong personal passphrase is a vault.
+  const provided = readKey(req);
+  return provided.length >= 12 && provided.length <= 200;
 }
 
 function originOk(req: import("http").IncomingMessage): boolean {
@@ -61,10 +52,14 @@ function originOk(req: import("http").IncomingMessage): boolean {
 }
 
 function rowIdForKey(key: string): string {
-  return createHash("sha256")
-    .update(`hawerz-state-v1:${key}`)
-    .digest("hex")
-    .slice(0, 40);
+  const pepper = String(process.env.HAWERZ_SYNC_KEY || "").trim();
+  const material =
+    pepper && key === pepper
+      ? `hawerz-state-v1:${key}`
+      : pepper
+        ? `hawerz-vault-v2:${pepper}:${key}`
+        : `hawerz-state-v1:${key}`;
+  return createHash("sha256").update(material).digest("hex").slice(0, 40);
 }
 
 function ensureMem(rowId: string): MemRow {
@@ -113,12 +108,13 @@ function gate(
     sendJson(res, 403, { ok: false, error: "forbidden_origin" });
     return false;
   }
-  if (!expectedKey()) {
-    sendJson(res, 503, { ok: false, error: "sync_key_unset" });
+  const provided = readKey(req);
+  if (!provided) {
+    sendJson(res, 401, { ok: false, error: "unauthorized" });
     return false;
   }
   if (!keyOk(req)) {
-    sendJson(res, 401, { ok: false, error: "unauthorized" });
+    sendJson(res, 400, { ok: false, error: "weak_sync_key" });
     return false;
   }
   return true;

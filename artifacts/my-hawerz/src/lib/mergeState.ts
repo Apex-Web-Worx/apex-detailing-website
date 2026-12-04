@@ -1,0 +1,88 @@
+/** Merge local + cloud tracker state so phone and desktop keep all hours/days. */
+import { dayPhase, type EventDay, type HourEvent } from "./hours";
+import type { AppState } from "./storage";
+
+function dayScore(day: EventDay): number {
+  let score = 0;
+  if (day.startedAt) score += 2;
+  if (day.endedAt) score += 2;
+  const phase = dayPhase(day);
+  if (phase === "running") score += 3;
+  if (phase === "finished") score += 1;
+  score += (day.alertedHours?.length ?? 0) * 0.1;
+  return score;
+}
+
+function preferDay(a: EventDay, b: EventDay): EventDay {
+  const sa = dayScore(a);
+  const sb = dayScore(b);
+  if (sa !== sb) return sa >= sb ? a : b;
+  const aT = Date.parse(a.endedAt || a.startedAt || "") || 0;
+  const bT = Date.parse(b.endedAt || b.startedAt || "") || 0;
+  return aT >= bT ? a : b;
+}
+
+function mergeDays(local: EventDay[], cloud: EventDay[]): EventDay[] {
+  const map = new Map<string, EventDay>();
+  for (const day of cloud) map.set(day.id, day);
+  for (const day of local) {
+    const prev = map.get(day.id);
+    map.set(day.id, prev ? preferDay(prev, day) : day);
+  }
+  return [...map.values()];
+}
+
+function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
+  return {
+    ...cloud,
+    ...local,
+    name: local.name || cloud.name,
+    workplaceName: local.workplaceName || cloud.workplaceName,
+    workplaceAddress: local.workplaceAddress || cloud.workplaceAddress,
+    workplaceLat: local.workplaceLat ?? cloud.workplaceLat,
+    workplaceLng: local.workplaceLng ?? cloud.workplaceLng,
+    workplaceTimeZone: local.workplaceTimeZone || cloud.workplaceTimeZone,
+    workplaceRadiusMeters:
+      local.workplaceRadiusMeters ?? cloud.workplaceRadiusMeters,
+    days: mergeDays(local.days || [], cloud.days || []),
+  };
+}
+
+/** Union of events/days — never drop hours that exist on only one device. */
+export function mergeAppStates(local: AppState, cloud: AppState): AppState {
+  const byId = new Map<string, HourEvent>();
+  for (const event of cloud.events || []) byId.set(event.id, event);
+  for (const event of local.events || []) {
+    const prev = byId.get(event.id);
+    byId.set(event.id, prev ? mergeEvent(event, prev) : event);
+  }
+
+  const events = [...byId.values()];
+  const activeEventId =
+    local.activeEventId || cloud.activeEventId || events[0]?.id || null;
+  const activeDayId =
+    (activeEventId === local.activeEventId ? local.activeDayId : null) ||
+    (activeEventId === cloud.activeEventId ? cloud.activeDayId : null) ||
+    events
+      .find((e) => e.id === activeEventId)
+      ?.days.find((d) => dayPhase(d) === "running")?.id ||
+    null;
+
+  return {
+    settings: {
+      ...cloud.settings,
+      ...local.settings,
+      telegramBotToken: local.settings.telegramBotToken,
+      cloudSyncKey: local.settings.cloudSyncKey,
+      telegramChatId:
+        local.settings.telegramChatId || cloud.settings.telegramChatId || "",
+    },
+    events,
+    activeEventId,
+    activeDayId,
+  };
+}
+
+export function countDays(state: AppState): number {
+  return state.events.reduce((n, e) => n + (e.days?.length ?? 0), 0);
+}
