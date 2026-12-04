@@ -4,18 +4,14 @@ Location-based + named-event work hour tracker for shifts at **Tony**.
 
 ## What it does
 
-- Create named events (e.g. **“date with Destiny”**) with **from → till** dates
-- Count every hour in that range when the event finishes
-- Split time into:
-  - **Day** (6:00 AM – 10:00 PM)
-  - **Night** (10:00 PM – 6:00 AM)
-  - **Weekday** vs **Weekend** (Sat–Sun)
-- Add finished events to **Google Calendar** with the full breakdown
-- Optional geofence auto clock-in/out at the Tony pin
+1. **Create an event** (e.g. “date with Destiny”) → opens that event’s **clock page**
+2. **Start** with Start now, pick a date/time, or phone location at Tony
+3. Clock **keeps running overnight** until **you stop it** (no auto-stop at midnight)
+4. On stop: count **day / night (10pm–6am) / weekend** hours and add **start → end** to Google Calendar
 
 ### Example
 
-Started **Friday 9:00 AM**, ended **Saturday 1:00 AM**:
+Started **Friday 9:00 AM**, stopped **Saturday 1:00 AM**:
 
 | Bucket | Hours |
 |--------|-------|

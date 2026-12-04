@@ -104,12 +104,12 @@ export function SettingsPanel({
           onChange={(geoTrackingEnabled) => onChange({ geoTrackingEnabled })}
         />
         <Toggle
-          label="Auto-add finished events to Google Calendar"
+          label="Auto-add to Google Calendar when you stop the clock"
           checked={settings.autoAddToCalendar}
           onChange={(autoAddToCalendar) => onChange({ autoAddToCalendar })}
         />
         <Toggle
-          label="Also download .ics when an event ends"
+          label="Also download .ics when you stop the clock"
           checked={settings.autoDownloadIcs}
           onChange={(autoDownloadIcs) => onChange({ autoDownloadIcs })}
         />

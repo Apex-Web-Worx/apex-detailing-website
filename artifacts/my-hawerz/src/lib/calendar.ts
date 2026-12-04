@@ -10,7 +10,6 @@ function pad(n: number, w = 2) {
   return String(n).padStart(w, "0");
 }
 
-/** Format as UTC ICS stamp: YYYYMMDDTHHMMSSZ */
 export function toIcsUtc(date: Date): string {
   return (
     date.getUTCFullYear().toString() +
@@ -24,7 +23,6 @@ export function toIcsUtc(date: Date): string {
   );
 }
 
-/** Google Calendar template dates: YYYYMMDDTHHMMSSZ/YYYYMMDDTHHMMSSZ */
 export function toGoogleDates(start: Date, end: Date): string {
   return `${toIcsUtc(start)}/${toIcsUtc(end)}`;
 }
@@ -51,13 +49,8 @@ export function eventDescription(event: HourEvent): string {
     `  Weekday: ${formatDuration(split.weekdayMs)} (${formatHoursDecimal(split.weekdayMs)} h)`,
     `  Weekend: ${formatDuration(split.weekendMs)} (${formatHoursDecimal(split.weekendMs)} h)`,
     "",
-    `  Weekday day: ${formatDuration(split.weekdayDayMs)}`,
-    `  Weekday night: ${formatDuration(split.weekdayNightMs)}`,
-    `  Weekend day: ${formatDuration(split.weekendDayMs)}`,
-    `  Weekend night: ${formatDuration(split.weekendNightMs)}`,
-    "",
-    `Start: ${new Date(event.startedAt).toLocaleString()}`,
-    `End: ${event.endedAt ? new Date(event.endedAt).toLocaleString() : "in progress"}`,
+    `Started: ${event.startedAt ? new Date(event.startedAt).toLocaleString() : "—"}`,
+    `Ended: ${event.endedAt ? new Date(event.endedAt).toLocaleString() : "in progress"}`,
     `Source: ${event.source}`,
     "",
     summarizeSplit(split),
@@ -66,7 +59,7 @@ export function eventDescription(event: HourEvent): string {
 }
 
 export function buildGoogleCalendarUrl(event: HourEvent): string | null {
-  if (!event.endedAt) return null;
+  if (!event.startedAt || !event.endedAt) return null;
   const start = new Date(event.startedAt);
   const end = new Date(event.endedAt);
   const params = new URLSearchParams({
@@ -80,10 +73,10 @@ export function buildGoogleCalendarUrl(event: HourEvent): string | null {
 }
 
 export function buildIcsEvent(event: HourEvent): string | null {
-  if (!event.endedAt) return null;
+  if (!event.startedAt || !event.endedAt) return null;
   const start = new Date(event.startedAt);
   const end = new Date(event.endedAt);
-  const uid = `${event.id}@tony-hours`;
+  const uid = `${event.id}@my-hawerz`;
   const stamp = toIcsUtc(new Date());
   const escape = (s: string) =>
     s
@@ -128,7 +121,6 @@ export function downloadIcs(event: HourEvent): boolean {
   return true;
 }
 
-/** Open Google Calendar create dialog for a finished event. */
 export function openGoogleCalendar(event: HourEvent): boolean {
   const url = buildGoogleCalendarUrl(event);
   if (!url) return false;

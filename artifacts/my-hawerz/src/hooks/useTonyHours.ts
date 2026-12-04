@@ -6,6 +6,7 @@ import {
   type GeoFix,
 } from "@/lib/geo";
 import {
+  eventPhase,
   newEventId,
   sumSplits,
   type HourEvent,
@@ -30,7 +31,7 @@ function applyCalendarSync(
   settings: AppSettings,
   opts: { allowPopup: boolean },
 ): { event: HourEvent; opened: boolean } {
-  if (!event.endedAt) return { event, opened: false };
+  if (!event.startedAt || !event.endedAt) return { event, opened: false };
   let opened = false;
   if (settings.autoAddToCalendar && opts.allowPopup) {
     opened = openGoogleCalendar(event) || opened;
@@ -53,6 +54,8 @@ export function useTonyHours() {
   const [pendingCalendarId, setPendingCalendarId] = useState<string | null>(
     null,
   );
+  /** Event page currently open — geo only acts on this event */
+  const [geoFocusEventId, setGeoFocusEventId] = useState<string | null>(null);
 
   const insideSinceRef = useRef<number | null>(null);
   const outsideSinceRef = useRef<number | null>(null);
@@ -72,46 +75,113 @@ export function useTonyHours() {
     const now = new Date();
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
-    start.setDate(start.getDate() - ((start.getDay() + 6) % 7)); // Monday
-    return state.events.filter((e) => new Date(e.startedAt) >= start);
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    return state.events.filter(
+      (e) => e.startedAt && new Date(e.startedAt) >= start,
+    );
   }, [state.events]);
 
-  const finishEvent = useCallback(
+  const createEvent = useCallback((name: string): HourEvent => {
+    const prev = stateRef.current;
+    const event: HourEvent = {
+      id: newEventId(),
+      name: name.trim() || "Untitled event",
+      workplaceName: prev.settings.workplace.name,
+      startedAt: null,
+      endedAt: null,
+      source: "manual",
+    };
+    setState({
+      ...prev,
+      events: [event, ...prev.events],
+    });
+    setMessage(`Created “${event.name}” — open it to start the clock`);
+    return event;
+  }, []);
+
+  const startClock = useCallback(
     (
       eventId: string,
-      endedAt: string,
-      source: HourEvent["source"],
-      opts: { allowPopup: boolean },
+      opts: {
+        startedAt?: string;
+        source?: HourEvent["source"];
+      } = {},
     ) => {
       const prev = stateRef.current;
-      const active = prev.events.find((e) => e.id === eventId && !e.endedAt);
-      if (!active) return;
+      const event = prev.events.find((e) => e.id === eventId);
+      if (!event) return;
+      if (eventPhase(event) === "finished") {
+        setMessage("This event already finished");
+        return;
+      }
+      if (eventPhase(event) === "running") {
+        setMessage("Clock is already running");
+        return;
+      }
+      if (prev.activeEventId && prev.activeEventId !== eventId) {
+        setMessage("Stop the other running clock first");
+        return;
+      }
+
+      const startedAt = opts.startedAt ?? new Date().toISOString();
+      const source = opts.source ?? "manual";
+      const next: HourEvent = {
+        ...event,
+        startedAt,
+        endedAt: null,
+        source,
+      };
+
+      setState({
+        ...prev,
+        events: prev.events.map((e) => (e.id === eventId ? next : e)),
+        activeEventId: eventId,
+      });
+      setMessage(
+        `Clock started for “${event.name}” — it keeps running until you stop it`,
+      );
+    },
+    [],
+  );
+
+  const stopClock = useCallback(
+    (
+      eventId: string,
+      opts: {
+        endedAt?: string;
+        source?: HourEvent["source"];
+        allowPopup?: boolean;
+      } = {},
+    ) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      if (!event?.startedAt || event.endedAt) return;
 
       const finished: HourEvent = {
-        ...active,
-        endedAt,
-        source: active.source === "planned" ? "planned" : source,
+        ...event,
+        endedAt: opts.endedAt ?? new Date().toISOString(),
+        source: opts.source ?? event.source,
       };
 
       const { event: synced, opened } = applyCalendarSync(
         finished,
         prev.settings,
-        opts,
+        { allowPopup: opts.allowPopup ?? true },
       );
 
       if (!opened && prev.settings.autoAddToCalendar) {
         setPendingCalendarId(synced.id);
         setMessage(
-          `"${synced.name}" finished — tap Add to calendar to log counted hours`,
+          `Stopped “${synced.name}” — tap Add to calendar for counted hours`,
         );
       } else if (opened) {
         setPendingCalendarId(null);
         setMessage(
-          `"${synced.name}" finished — hours added to calendar (day / night / weekend)`,
+          `Stopped “${synced.name}” — hours counted and sent to calendar`,
         );
       } else {
         setPendingCalendarId(null);
-        setMessage(`"${synced.name}" finished — hours counted`);
+        setMessage(`Stopped “${synced.name}” — hours counted`);
       }
 
       setState({
@@ -122,100 +192,6 @@ export function useTonyHours() {
       });
     },
     [],
-  );
-
-  const clockIn = useCallback((source: "geo" | "manual" = "manual") => {
-    const prev = stateRef.current;
-    if (prev.activeEventId) return;
-
-    const event: HourEvent = {
-      id: newEventId(),
-      name: prev.settings.workplace.name,
-      workplaceName: prev.settings.workplace.name,
-      startedAt: new Date().toISOString(),
-      endedAt: null,
-      source,
-    };
-
-    setState({
-      ...prev,
-      events: [event, ...prev.events],
-      activeEventId: event.id,
-    });
-    setMessage(
-      source === "geo"
-        ? `Auto clock-in at ${prev.settings.workplace.name}`
-        : `Clocked in at ${prev.settings.workplace.name}`,
-    );
-  }, []);
-
-  const clockOut = useCallback((source: "geo" | "manual" = "manual") => {
-    const prev = stateRef.current;
-    if (!prev.activeEventId) return;
-    finishEvent(prev.activeEventId, new Date().toISOString(), source, {
-      allowPopup: source === "manual",
-    });
-  }, [finishEvent]);
-
-  const createEvent = useCallback(
-    (input: {
-      name: string;
-      startedAt: string;
-      endedAt: string | null;
-    }) => {
-      const prev = stateRef.current;
-      const event: HourEvent = {
-        id: newEventId(),
-        name: input.name,
-        workplaceName: prev.settings.workplace.name,
-        startedAt: input.startedAt,
-        endedAt: input.endedAt,
-        source: "planned",
-      };
-
-      if (input.endedAt) {
-        const { event: synced, opened } = applyCalendarSync(
-          event,
-          prev.settings,
-          { allowPopup: true },
-        );
-        setState({
-          ...prev,
-          events: [synced, ...prev.events],
-        });
-        if (!opened && prev.settings.autoAddToCalendar) {
-          setPendingCalendarId(synced.id);
-          setMessage(
-            `"${synced.name}" saved — tap Add to calendar for counted hours`,
-          );
-        } else {
-          setMessage(
-            `"${synced.name}" saved with day / night / weekend hours`,
-          );
-        }
-        return;
-      }
-
-      if (prev.activeEventId) {
-        setMessage("End the current open event before starting another");
-        return;
-      }
-
-      setState({
-        ...prev,
-        events: [event, ...prev.events],
-        activeEventId: event.id,
-      });
-      setMessage(`Started “${event.name}” — hours counting until you end it`);
-    },
-    [],
-  );
-
-  const endEventById = useCallback(
-    (id: string) => {
-      finishEvent(id, new Date().toISOString(), "manual", { allowPopup: true });
-    },
-    [finishEvent],
   );
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
@@ -263,7 +239,7 @@ export function useTonyHours() {
   const pushEventToCalendar = useCallback((id: string) => {
     const prev = stateRef.current;
     const event = prev.events.find((e) => e.id === id);
-    if (!event?.endedAt) return;
+    if (!event?.startedAt || !event.endedAt) return;
 
     const { event: synced } = applyCalendarSync(
       event,
@@ -276,18 +252,17 @@ export function useTonyHours() {
       events: prev.events.map((e) => (e.id === id ? synced : e)),
     });
     setPendingCalendarId((cur) => (cur === id ? null : cur));
-    setMessage("Opened Google Calendar with total / night / weekend hours");
+    setMessage("Opened Google Calendar with start, end, and counted hours");
   }, []);
 
-  // Geolocation watch + geofence clock in/out
+  // Geolocation only while an event clock page is focused
   useEffect(() => {
-    if (!state.settings.geoTrackingEnabled) {
-      setStatus("idle");
+    if (!state.settings.geoTrackingEnabled || !geoFocusEventId) {
+      if (!geoFocusEventId) setStatus("idle");
       return;
     }
     if (!navigator.geolocation) {
       setStatus("error");
-      setMessage("Geolocation not supported — use manual clock in/out");
       return;
     }
 
@@ -306,33 +281,29 @@ export function useTonyHours() {
         const inside = isInsideWorkplace(nextFix, workplace);
         setStatus(inside ? "inside" : "outside");
 
+        const focus = stateRef.current.events.find(
+          (e) => e.id === geoFocusEventId,
+        );
+        if (!focus) return;
+
         const now = Date.now();
         const enterMs = stateRef.current.settings.enterGraceMinutes * 60_000;
         const exitMs = stateRef.current.settings.exitGraceMinutes * 60_000;
-        const hasActive = Boolean(stateRef.current.activeEventId);
-        const active = stateRef.current.events.find(
-          (e) => e.id === stateRef.current.activeEventId,
-        );
-        // Don't auto-end a named planned event via geofence leave —
-        // only geo/manual Tony shifts.
-        const canAutoOut = active?.source === "geo" || active?.source === "manual";
+        const phase = eventPhase(focus);
 
         if (inside) {
           outsideSinceRef.current = null;
           if (!insideSinceRef.current) insideSinceRef.current = now;
-          if (!hasActive && now - insideSinceRef.current >= enterMs) {
-            clockIn("geo");
+          if (phase === "ready" && now - insideSinceRef.current >= enterMs) {
+            startClock(focus.id, { source: "geo" });
             insideSinceRef.current = now;
           }
         } else {
           insideSinceRef.current = null;
           if (!outsideSinceRef.current) outsideSinceRef.current = now;
-          if (
-            hasActive &&
-            canAutoOut &&
-            now - outsideSinceRef.current >= exitMs
-          ) {
-            clockOut("geo");
+          if (phase === "running" && now - outsideSinceRef.current >= exitMs) {
+            // Leaving Tony stops the clock — does NOT stop at midnight by itself
+            stopClock(focus.id, { source: "geo", allowPopup: false });
             outsideSinceRef.current = now;
           }
         }
@@ -340,12 +311,8 @@ export function useTonyHours() {
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
           setStatus("denied");
-          setMessage(
-            "Location permission denied — enable it to auto-track, or create / clock in manually",
-          );
         } else {
           setStatus("error");
-          setMessage(err.message || "Location error");
         }
       },
       {
@@ -356,13 +323,23 @@ export function useTonyHours() {
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [state.settings.geoTrackingEnabled, clockIn, clockOut]);
+  }, [
+    state.settings.geoTrackingEnabled,
+    geoFocusEventId,
+    startClock,
+    stopClock,
+  ]);
 
   const totals = useMemo(() => sumSplits(weekEvents), [weekEvents]);
 
   const pendingCalendarEvent = useMemo(
     () => state.events.find((e) => e.id === pendingCalendarId) ?? null,
     [state.events, pendingCalendarId],
+  );
+
+  const getEvent = useCallback(
+    (id: string) => state.events.find((e) => e.id === id) ?? null,
+    [state.events],
   );
 
   return {
@@ -376,14 +353,15 @@ export function useTonyHours() {
     message,
     totals,
     pendingCalendarEvent,
-    clockIn,
-    clockOut,
     createEvent,
-    endEventById,
+    startClock,
+    stopClock,
     updateSettings,
     pinWorkplaceHere,
     deleteEvent,
     pushEventToCalendar,
+    getEvent,
+    setGeoFocusEventId,
     clearMessage: () => setMessage(null),
     dismissPendingCalendar: () => setPendingCalendarId(null),
   };

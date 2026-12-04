@@ -21,14 +21,24 @@ export type HourSplit = {
 
 export type HourEvent = {
   id: string;
-  /** e.g. "date with Destiny" or workplace name */
+  /** e.g. "date with Destiny" */
   name: string;
   workplaceName: string;
-  startedAt: string;
+  /** null until you start the clock on the event page */
+  startedAt: string | null;
+  /** null until you stop — clock keeps running past midnight */
   endedAt: string | null;
-  source: "geo" | "manual" | "planned";
+  source: "geo" | "manual" | "picked";
   calendarSyncedAt?: string | null;
 };
+
+export function eventPhase(
+  event: HourEvent,
+): "ready" | "running" | "finished" {
+  if (!event.startedAt) return "ready";
+  if (!event.endedAt) return "running";
+  return "finished";
+}
 
 /** @deprecated use HourEvent */
 export type WorkSession = HourEvent;
@@ -151,6 +161,7 @@ export function formatHoursDecimal(ms: number): string {
 }
 
 export function eventSplit(event: HourEvent, now = new Date()): HourSplit {
+  if (!event.startedAt) return emptySplit();
   const start = new Date(event.startedAt);
   const end = event.endedAt ? new Date(event.endedAt) : now;
   return splitHours(start, end);

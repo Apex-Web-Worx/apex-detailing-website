@@ -3,26 +3,24 @@ import type { HourEvent } from "./hours";
 
 export type AppSettings = {
   workplace: Workplace;
-  /** Auto clock in/out from geofence */
+  /** Auto clock in/out from geofence while on an event clock page */
   geoTrackingEnabled: boolean;
-  /** When an event ends, open Google Calendar create URL */
+  /** When you stop the clock, open Google Calendar */
   autoAddToCalendar: boolean;
-  /** Also download an .ics file when an event ends */
   autoDownloadIcs: boolean;
-  /** Minutes outside fence before auto clock-out (debounce) */
   exitGraceMinutes: number;
-  /** Minutes inside fence before auto clock-in */
   enterGraceMinutes: number;
 };
 
 export type AppState = {
   settings: AppSettings;
   events: HourEvent[];
+  /** Event currently being clocked (running) */
   activeEventId: string | null;
 };
 
-const KEY = "tony-hours.v2";
-const LEGACY_KEY = "tony-hours.v1";
+const KEY = "my-hawerz.v3";
+const LEGACY_KEYS = ["tony-hours.v2", "tony-hours.v1"];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   workplace: {
@@ -46,18 +44,28 @@ function blankState(): AppState {
   };
 }
 
-function migrateLegacy(raw: string): AppState | null {
+function normalizeEvent(raw: Partial<HourEvent> & { workplaceName?: string }): HourEvent {
+  return {
+    id: raw.id || `ev_${Date.now().toString(36)}`,
+    name: raw.name || raw.workplaceName || "Event",
+    workplaceName: raw.workplaceName || "Tony",
+    startedAt: raw.startedAt ?? null,
+    endedAt: raw.endedAt ?? null,
+    source: (raw.source as HourEvent["source"]) || "manual",
+    calendarSyncedAt: raw.calendarSyncedAt ?? null,
+  };
+}
+
+function migrateRaw(raw: string): AppState | null {
   try {
     const parsed = JSON.parse(raw) as {
       settings?: Partial<AppSettings>;
-      sessions?: Array<HourEvent & { workplaceName?: string }>;
+      events?: Array<Partial<HourEvent>>;
+      sessions?: Array<Partial<HourEvent> & { workplaceName?: string }>;
+      activeEventId?: string | null;
       activeSessionId?: string | null;
     };
-    const events = (parsed.sessions ?? []).map((s) => ({
-      ...s,
-      name: s.name || s.workplaceName || "Tony",
-      workplaceName: s.workplaceName || "Tony",
-    }));
+    const list = parsed.events ?? parsed.sessions ?? [];
     return {
       settings: {
         ...DEFAULT_SETTINGS,
@@ -67,8 +75,8 @@ function migrateLegacy(raw: string): AppState | null {
           ...parsed.settings?.workplace,
         },
       },
-      events,
-      activeEventId: parsed.activeSessionId ?? null,
+      events: list.map(normalizeEvent),
+      activeEventId: parsed.activeEventId ?? parsed.activeSessionId ?? null,
     };
   } catch {
     return null;
@@ -79,30 +87,18 @@ export function loadState(): AppState {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<AppState>;
-      return {
-        settings: {
-          ...DEFAULT_SETTINGS,
-          ...parsed.settings,
-          workplace: {
-            ...DEFAULT_SETTINGS.workplace,
-            ...parsed.settings?.workplace,
-          },
-        },
-        events: Array.isArray(parsed.events) ? parsed.events : [],
-        activeEventId: parsed.activeEventId ?? null,
-      };
+      const migrated = migrateRaw(raw);
+      if (migrated) return migrated;
     }
-
-    const legacy = localStorage.getItem(LEGACY_KEY);
-    if (legacy) {
-      const migrated = migrateLegacy(legacy);
+    for (const legacy of LEGACY_KEYS) {
+      const old = localStorage.getItem(legacy);
+      if (!old) continue;
+      const migrated = migrateRaw(old);
       if (migrated) {
         saveState(migrated);
         return migrated;
       }
     }
-
     return blankState();
   } catch {
     return blankState();
