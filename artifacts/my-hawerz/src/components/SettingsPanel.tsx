@@ -183,6 +183,16 @@ export function SettingsPanel({
           </div>
         ) : null}
 
+        <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+            iPhone app (Safari)
+          </p>
+          <p className="text-xs leading-snug text-[var(--muted)]">
+            Open https://hawerz.apps.grok.bot in Safari → Share → Add to Home
+            Screen → Add. It opens like an app (full screen, hawerz icon).
+          </p>
+        </div>
+
         <div className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
           <img
             src="/hawerz-logo.png"
