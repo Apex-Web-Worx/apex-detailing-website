@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { createHash } from "node:crypto";
 import path from "path";
-import { buildDestinySeed, scrubSecrets } from "./server/seedState";
+import { scrubSecrets } from "./server/seedState";
 import { getIdentity } from "./cursor/identity";
 
 const port = Number(process.env.PORT || 4177);
@@ -29,13 +29,40 @@ function vaultIdFor(sub: string): string {
     .slice(0, 40);
 }
 
+function emptyVaultPayload(): Record<string, unknown> {
+  return scrubSecrets({
+    settings: {
+      workplace: {
+        name: "Tony",
+        address: "",
+        lat: 37.0742,
+        lng: -93.2941,
+        radiusMeters: 120,
+        timeZone: "",
+      },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "",
+      cloudSyncKey: "",
+    },
+    events: [],
+    activeEventId: null,
+    activeDayId: null,
+  });
+}
+
 function ensureMem(rowId: string): MemRow {
   const existing = memByRow.get(rowId);
   if (existing) return existing;
   const row: MemRow = {
-    payload: scrubSecrets(
-      buildDestinySeed() as unknown as Record<string, unknown>,
-    ),
+    payload: emptyVaultPayload(),
     version: 1,
     updatedAt: new Date().toISOString(),
   };

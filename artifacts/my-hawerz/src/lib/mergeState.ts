@@ -48,6 +48,13 @@ function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
   };
 }
 
+/** Drop the old Destiny demo once any real event exists. */
+function withoutDemoDestiny(events: HourEvent[]): HourEvent[] {
+  const hasReal = events.some((e) => e.id !== "ev_destiny");
+  if (!hasReal) return events;
+  return events.filter((e) => e.id !== "ev_destiny");
+}
+
 /** Union of events/days — never drop hours that exist on only one device. */
 export function mergeAppStates(local: AppState, cloud: AppState): AppState {
   const byId = new Map<string, HourEvent>();
@@ -57,9 +64,15 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
     byId.set(event.id, prev ? mergeEvent(event, prev) : event);
   }
 
-  const events = [...byId.values()];
-  const activeEventId =
+  const events = withoutDemoDestiny([...byId.values()]);
+  let activeEventId =
     local.activeEventId || cloud.activeEventId || events[0]?.id || null;
+  if (activeEventId === "ev_destiny" && events[0]?.id) {
+    activeEventId = events[0].id;
+  }
+  if (activeEventId && !events.some((e) => e.id === activeEventId)) {
+    activeEventId = events[0]?.id || null;
+  }
   const activeDayId =
     (activeEventId === local.activeEventId ? local.activeDayId : null) ||
     (activeEventId === cloud.activeEventId ? cloud.activeDayId : null) ||

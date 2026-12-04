@@ -119,8 +119,16 @@ function sha256Hex(message: string): string {
   return hex;
 }
 
+function syncPepper(): string | null {
+  const pepper = env("HAWERZ_SYNC_KEY");
+  if (pepper.length >= 16) return pepper;
+  if (!env("DATABASE_URL")) return "hawerz-local-dev-pepper";
+  return null;
+}
+
 function vaultIdFor(sub: string): string {
-  const pepper = env("HAWERZ_SYNC_KEY") || "hawerz-unpeppered";
+  const pepper = syncPepper();
+  if (!pepper) throw new Error("server_pepper_unset");
   return sha256Hex(`hawerz-vault-v3:${pepper}:${sub}`).slice(0, 40);
 }
 
@@ -378,6 +386,13 @@ export async function POST(request: Request): Promise<Response> {
         ok: false,
         error: "client_secrets_rejected",
         hint: "use_cursor_sign_in",
+      });
+    }
+    if (!syncPepper()) {
+      return json(request, 503, {
+        ok: false,
+        error: "server_pepper_unset",
+        hint: "set_HAWERZ_SYNC_KEY",
       });
     }
 

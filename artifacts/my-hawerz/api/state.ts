@@ -453,67 +453,6 @@ function scrub(state: Record<string, unknown>): Record<string, unknown> {
   return { ...state, settings };
 }
 
-function destinySeed(): Record<string, unknown> {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  const start = new Date(now);
-  start.setHours(9, 0, 0, 0);
-  return {
-    settings: {
-      workplace: {
-        name: "Tony",
-        address: "",
-        lat: 37.0742,
-        lng: -93.2941,
-        radiusMeters: 120,
-        timeZone: "",
-      },
-      geoTrackingEnabled: true,
-      autoAddToCalendar: true,
-      autoDownloadIcs: false,
-      autoStopMaxHours: 12,
-      autoStopAtEndOfDay: true,
-      hourAlertThresholds: [10, 14],
-      browserNotifications: true,
-      telegramAlertsEnabled: true,
-      telegramBotToken: "",
-      telegramChatId: "",
-      cloudSyncKey: "",
-    },
-    events: [
-      {
-        id: "ev_destiny",
-        name: "date with Destiny",
-        workplaceName: "Destiny",
-        workplaceAddress: null,
-        workplaceLat: null,
-        workplaceLng: null,
-        workplaceTimeZone: null,
-        workplaceRadiusMeters: null,
-        days: [
-          {
-            id: "day_destiny_1",
-            name: "Day 1",
-            calendarDate: `${y}-${m}-${d}`,
-            startedAt: start.toISOString(),
-            endedAt: null,
-            source: "manual",
-            alertedHours: [],
-            alertNonce: null,
-          },
-        ],
-        rangeStart: `${y}-${m}-${d}`,
-        rangeEnd: `${y}-${m}-${d}`,
-        activeDayId: "day_destiny_1",
-      },
-    ],
-    activeEventId: "ev_destiny",
-    activeDayId: "day_destiny_1",
-  };
-}
-
 async function readRow(
   id: string,
 ): Promise<{
@@ -588,10 +527,77 @@ async function writeRow(
   return updatedAt;
 }
 
-async function ensureSeeded(id: string) {
+function emptyVaultPayload(): Record<string, unknown> {
+  return scrub({
+    settings: {
+      workplace: {
+        name: "Tony",
+        address: "",
+        lat: 37.0742,
+        lng: -93.2941,
+        radiusMeters: 120,
+        timeZone: "",
+      },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "",
+      cloudSyncKey: "",
+    },
+    events: [],
+    activeEventId: null,
+    activeDayId: null,
+  });
+}
+
+/** Drop the old Destiny demo seed once the vault has any real user event. */
+function dropDemoDestinyIfRealEvents(
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const events = payload.events;
+  if (!Array.isArray(events) || events.length === 0) return payload;
+  const hasReal = events.some(
+    (e) =>
+      e &&
+      typeof e === "object" &&
+      (e as { id?: unknown }).id !== "ev_destiny",
+  );
+  if (!hasReal) return payload;
+  const nextEvents = events.filter(
+    (e) =>
+      !(
+        e &&
+        typeof e === "object" &&
+        (e as { id?: unknown }).id === "ev_destiny"
+      ),
+  );
+  if (nextEvents.length === events.length) return payload;
+  const activeEventId =
+    payload.activeEventId === "ev_destiny"
+      ? ((nextEvents[0] as { id?: string } | undefined)?.id ?? null)
+      : payload.activeEventId ?? null;
+  const activeDayId =
+    payload.activeEventId === "ev_destiny" ? null : payload.activeDayId ?? null;
+  return { ...payload, events: nextEvents, activeEventId, activeDayId };
+}
+
+/**
+ * Read vault row, or create an empty one. Do NOT plant Destiny demo data —
+ * the client's own events (e.g. ev_mx…) are the source of truth after Sync.
+ */
+async function readOrInitVault(id: string): Promise<{
+  payload: Record<string, unknown>;
+  version: number;
+  updatedAt: string;
+}> {
   const existing = await readRow(id);
   if (hasDatabase() && existing === null && !allowMemoryFallback()) {
-    // Distinguish "no row" (sql returned []) from "db down" (sql returned null).
     const probe = await sql(
       "select 1 as ok from app_state where id = $1",
       [id],
@@ -599,14 +605,21 @@ async function ensureSeeded(id: string) {
     if (probe === null) throw new Error("storage_unavailable");
   }
   if (existing) {
-    const events = existing.payload.events;
-    if (Array.isArray(events) && events.length > 0) return existing;
+    const cleaned = dropDemoDestinyIfRealEvents(scrub(existing.payload));
+    if (JSON.stringify(cleaned) !== JSON.stringify(existing.payload)) {
+      const version = existing.version + 1;
+      const updatedAt = await writeRow(id, cleaned, version);
+      return { payload: cleaned, version, updatedAt };
+    }
+    return {
+      payload: cleaned,
+      version: existing.version,
+      updatedAt: existing.updatedAt,
+    };
   }
-  const seed = scrub(destinySeed());
-  await writeRow(id, seed, existing ? existing.version + 1 : 1);
-  const again = await readRow(id);
-  if (!again) throw new Error("storage_unavailable");
-  return again;
+  const empty = emptyVaultPayload();
+  const updatedAt = await writeRow(id, empty, 1);
+  return { payload: empty, version: 1, updatedAt };
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
@@ -619,7 +632,7 @@ export async function GET(request: Request): Promise<Response> {
     if (gated instanceof Response) return gated;
     const ownerDenied = await assertOwner(gated.sub);
     if (ownerDenied) return ownerDenied;
-    const row = await ensureSeeded(vaultIdFor(gated.sub));
+    const row = await readOrInitVault(vaultIdFor(gated.sub));
     return json(request, 200, {
       ok: true,
       version: row.version,
@@ -661,7 +674,7 @@ export async function PUT(request: Request): Promise<Response> {
     }
 
     const id = vaultIdFor(gated.sub);
-    const current = await ensureSeeded(id);
+    const current = await readOrInitVault(id);
     const clientVersion =
       typeof body.version === "number" && Number.isFinite(body.version)
         ? body.version

@@ -94,11 +94,10 @@ export function SettingsPanel({
           Cloud sync (phone + desktop)
         </p>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
-          1) Keep hawerz <span className="font-semibold">Private</span>. 2) On
-          phone and computer open{" "}
-          <span className="font-semibold">hawerz.apps.grok.bot</span> and finish
-          Cursor sign-in if asked. 3) Tap Sync on both. Use the same Cursor
-          account.
+          Your real events (like{" "}
+          <span className="font-semibold">ev_mx…</span>) sync to the cloud —
+          not the old Destiny demo. Sign in on both devices, Sync first on the
+          device that already has your hours, then Sync on the other.
         </p>
         <button
           type="button"
