@@ -584,64 +584,82 @@ export function useTonyHours() {
   );
 
   /**
-   * Set both auto start + end in one write (avoids the old race where
-   * scheduleEnd overwrote scheduleStart before React committed).
+   * Arm auto start (required) + optional auto end for a ready day.
+   * When that clock-in time is reached — or as soon as you reopen after —
+   * the day starts automatically.
    */
   const scheduleShift = useCallback(
-    (eventId: string, dayId: string, startIso: string, endIso: string) => {
+    (
+      eventId: string,
+      dayId: string,
+      startIso: string,
+      endIso?: string | null,
+    ) => {
       const prev = stateRef.current;
       const event = prev.events.find((e) => e.id === eventId);
       const day = event?.days.find((d) => d.id === dayId);
       if (!event || !day || dayPhase(day) !== "ready") return;
 
       const start = new Date(startIso);
-      const end = new Date(endIso);
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;
-      if (end.getTime() <= start.getTime()) {
+      if (Number.isNaN(start.getTime())) return;
+
+      const end =
+        endIso && endIso.trim()
+          ? new Date(endIso)
+          : null;
+      if (end && Number.isNaN(end.getTime())) return;
+      if (end && end.getTime() <= start.getTime()) {
         setMessage("Clock out must be after clock in");
         return;
       }
 
       const nowMs = Date.now();
-      // Fully in the past → log finished hours
-      if (end.getTime() <= nowMs) {
+      // Fully in the past with an end → log finished hours
+      if (end && end.getTime() <= nowMs) {
         logManualHours(eventId, dayId, start.toISOString(), end.toISOString());
         return;
       }
-      // Start already due → start now and keep auto end
+      // Start already due → start now (keep auto end if set)
       if (start.getTime() <= nowMs) {
         startClock(eventId, dayId, {
           startedAt: start.toISOString(),
           source: "picked",
-          scheduledEndAt: end.toISOString(),
+          scheduledEndAt: end ? end.toISOString() : null,
         });
         setMessage(
-          `Started now — will auto-close at ${end.toLocaleString()}`,
+          end
+            ? `Started now — will auto-close at ${end.toLocaleString()}`
+            : `Started now (start time was already due)`,
         );
         return;
       }
 
-      setState({
+      const next: AppState = {
         ...prev,
         events: prev.events.map((e) =>
           e.id === eventId
             ? patchDay(e, dayId, {
                 scheduledStartAt: start.toISOString(),
-                scheduledEndAt: end.toISOString(),
+                scheduledEndAt: end ? end.toISOString() : null,
                 source: "picked",
               })
             : e,
         ),
-      });
+      };
+      stateRef.current = next;
+      setState(next);
       setMessage(
-        `Auto start ${start.toLocaleString()} · auto close ${end.toLocaleString()} — applies even if you leave; reopen to catch up`,
+        end
+          ? `Will auto-start at ${start.toLocaleString()} and auto-close at ${end.toLocaleString()}`
+          : `Will auto-start this day at ${start.toLocaleString()}`,
       );
     },
     [logManualHours, startClock],
   );
 
   const clearScheduledShift = useCallback((eventId: string, dayId: string) => {
-    setState((prev) => ({
+    const prev = stateRef.current;
+    const next: AppState = {
       ...prev,
       events: prev.events.map((e) =>
         e.id === eventId
@@ -651,7 +669,9 @@ export function useTonyHours() {
             })
           : e,
       ),
-    }));
+    };
+    stateRef.current = next;
+    setState(next);
     setMessage("Cleared scheduled auto start / end");
   }, []);
 

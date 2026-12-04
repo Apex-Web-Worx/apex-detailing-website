@@ -542,12 +542,13 @@ function DayCard({
               {!past && showTimes ? (
                 <div className="space-y-3 rounded-xl border border-[var(--line)] p-3">
                   <p className="text-xs text-[var(--muted)]">
-                    Set future times, then arm auto start &amp; end. Past times
-                    count the day immediately instead.
+                    Set this day’s clock-in time, then arm it. When that time
+                    hits (or when you reopen after), the day starts
+                    automatically. Clock out is optional.
                   </p>
                   <label className="block space-y-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock in
+                      Clock in (auto start)
                     </span>
                     <input
                       type="datetime-local"
@@ -558,7 +559,7 @@ function DayCard({
                   </label>
                   <label className="block space-y-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock out
+                      Clock out (optional auto end)
                     </span>
                     <input
                       type="datetime-local"
@@ -571,19 +572,22 @@ function DayCard({
                     type="button"
                     onClick={() => {
                       const start = parsePicker(pickedStart, timeZone);
-                      const end = parsePicker(pickedEnd, timeZone);
-                      if (!start || !end) return;
+                      if (!start) return;
+                      const end = pickedEnd.trim()
+                        ? parsePicker(pickedEnd, timeZone)
+                        : null;
+                      if (pickedEnd.trim() && !end) return;
                       tracker.scheduleShift(
                         event.id,
                         day.id,
                         start.toISOString(),
-                        end.toISOString(),
+                        end ? end.toISOString() : null,
                       );
                       setShowTimes(false);
                     }}
                     className="tap min-h-12 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
                   >
-                    Arm auto start &amp; end
+                    Arm — start at this time
                   </button>
                 </div>
               ) : null}
