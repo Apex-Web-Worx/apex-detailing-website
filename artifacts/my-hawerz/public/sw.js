@@ -1,5 +1,5 @@
 /* hawerz PWA — Safari-safe: never trap the app on a stale shell. */
-const CACHE = "hawerz-static-v10";
+const CACHE = "hawerz-static-v11";
 const STATIC = [
   "/hawerz-logo.png",
   "/apple-touch-icon.png",
@@ -43,6 +43,9 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // Never cache API — identity + vault must always hit the network.
+  if (url.pathname.startsWith("/api/")) return;
 
   // HTML / app navigations: always network. Never serve a cached index that
   // points at old hashed JS (Safari blank screen after publish).

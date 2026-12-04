@@ -93,9 +93,11 @@ export function SettingsPanel({
           Cloud sync (phone + desktop)
         </p>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
-          Uses your Cursor sign-in. Publish hawerz as{" "}
-          <span className="font-semibold">Private</span>, open it while signed
-          in on phone and desktop, then tap Sync.
+          1) Keep hawerz <span className="font-semibold">Private</span>. 2) On
+          phone and computer open{" "}
+          <span className="font-semibold">hawerz.apps.grok.bot</span> and finish
+          Cursor sign-in if asked. 3) Tap Sync on both. Use the same Cursor
+          account.
         </p>
         {onSyncNow ? (
           <button

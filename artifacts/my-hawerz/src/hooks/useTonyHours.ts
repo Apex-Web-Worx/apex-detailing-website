@@ -42,6 +42,7 @@ import {
   fetchCloudState,
   pushCloudState,
   reconcileCloudPull,
+  syncErrorMessage,
 } from "@/lib/cloudSync";
 import {
   loadLastEventId,
@@ -150,10 +151,11 @@ export function useTonyHours() {
 
   const pullAndReconcile = useCallback(
     async (force = false) => {
-      const snap = await fetchCloudState(stateRef.current.settings);
-      if (!snap) return null;
+      const fetched = await fetchCloudState(stateRef.current.settings);
+      if (!fetched.ok) return fetched;
+      const snap = fetched.snap;
       if (!force && snap.version <= cloudVersionRef.current) {
-        return snap;
+        return fetched;
       }
       const local = stateRef.current;
       const { state: merged, shouldPush, version } = reconcileCloudPull(
@@ -161,30 +163,29 @@ export function useTonyHours() {
         snap,
       );
       applyMergedCloud(merged, version);
-      if (shouldPush) {
+      if (shouldPush || force) {
         const pushed = await pushCloudState(merged, version);
-        if (pushed) cloudVersionRef.current = pushed.version;
+        if (pushed.ok) cloudVersionRef.current = pushed.version;
+        else if (force) return pushed;
       }
-      return snap;
+      return fetched;
     },
     [applyMergedCloud],
   );
 
   const syncNow = useCallback(async () => {
     setMessage("Syncing hours with the cloud…");
-    const snap = await pullAndReconcile(true);
-    if (!snap) {
-      setMessage(
-        "Sync failed — publish hawerz as Private and open it signed in to Cursor",
-      );
+    const result = await pullAndReconcile(true);
+    if (!result.ok) {
+      setMessage(syncErrorMessage(result.error));
       return;
     }
-    const days = snap.state.events.reduce(
+    const days = result.snap.state.events.reduce(
       (n, e) => n + (e.days?.length ?? 0),
       0,
     );
     setMessage(
-      `Synced — ${snap.state.events.length} event(s), ${days} day(s) shared`,
+      `Synced — ${result.snap.state.events.length} event(s), ${days} day(s) on both devices`,
     );
   }, [pullAndReconcile]);
 
@@ -224,7 +225,7 @@ export function useTonyHours() {
           stateRef.current,
           cloudVersionRef.current,
         );
-        if (pushed) cloudVersionRef.current = pushed.version;
+        if (pushed.ok) cloudVersionRef.current = pushed.version;
       })();
     }, 600);
     return () => {
