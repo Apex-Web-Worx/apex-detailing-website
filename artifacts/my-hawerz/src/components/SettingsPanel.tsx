@@ -12,20 +12,20 @@ export function SettingsPanel({
   const w = settings.workplace;
 
   return (
-    <div className="glass animate-rise space-y-5 rounded-2xl p-5">
+    <div className="glass animate-rise space-y-4 rounded-2xl p-4">
       <div>
         <h2 className="font-display text-xl">Workplace</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">
-          Pin Tony’s location. When you’re inside the radius, hours start automatically.
+          Pin Tony’s spot for auto clock-in nearby.
         </p>
       </div>
 
-      <label className="block space-y-1.5">
-        <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+      <label className="block space-y-1">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
           Name
         </span>
         <input
-          className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none ring-[var(--day)] focus:ring-2"
           value={w.name}
           onChange={(e) =>
             onChange({ workplace: { ...w, name: e.target.value || "Tony" } })

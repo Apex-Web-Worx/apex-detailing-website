@@ -22,26 +22,20 @@ export function CreateEventForm({
   return (
     <form
       onSubmit={submit}
-      className="glass animate-rise space-y-4 rounded-2xl p-5"
+      className="glass animate-rise space-y-3 rounded-2xl p-4"
     >
-      <div>
-        <h2 className="font-display text-xl">Create event</h2>
-        <p className="mt-1 text-sm text-[var(--muted)]">
-          Name the job (e.g. “date with Destiny”). On the next page you’ll set
-          how many days (Day 1, Day 2…) and clock each one.
-        </p>
-      </div>
+      <h2 className="font-display text-xl">New event</h2>
 
-      <label className="block space-y-1.5">
-        <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-          Event name
+      <label className="block space-y-1">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Name
         </span>
         <input
-          className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none ring-[var(--day)] focus:ring-2"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="date with Destiny"
-          autoFocus
+          enterKeyHint="done"
         />
       </label>
 
@@ -49,9 +43,9 @@ export function CreateEventForm({
 
       <button
         type="submit"
-        className="w-full rounded-xl bg-[var(--day)] px-4 py-3 text-sm font-bold text-[#041018] transition hover:brightness-110"
+        className="tap min-h-12 w-full rounded-xl bg-[var(--day)] px-4 text-base font-bold text-[#041018]"
       >
-        Create & open clock
+        Create
       </button>
     </form>
   );

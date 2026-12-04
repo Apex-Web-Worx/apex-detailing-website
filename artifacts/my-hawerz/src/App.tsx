@@ -83,17 +83,16 @@ export default function App() {
   }
 
   return (
-    <div className="relative mx-auto min-h-screen max-w-3xl px-4 pb-16 pt-8 sm:px-6">
-      <header className="animate-rise mb-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[var(--night)]">
-          Night 10:00 PM – 6:00 AM · Weekend Sat–Sun
+    <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-4">
+      <header className="animate-rise mb-5">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--night)]">
+          Night 10pm–6am · Sat–Sun weekend
         </p>
-        <h1 className="font-display mt-3 text-5xl leading-none text-[var(--brand)] sm:text-6xl">
+        <h1 className="font-display mt-2 text-4xl leading-none text-[var(--brand)]">
           My hawerz
         </h1>
-        <p className="mt-3 max-w-xl text-base text-[var(--muted)] sm:text-lg">
-          Create an event, pick calendar dates (e.g. Dec 1–11), rename days,
-          mark FLY IN / FLY OUT, then clock each day — overnight is fine.
+        <p className="mt-2 text-sm text-[var(--muted)]">
+          Create an event, tap dates on the calendar, clock each day.
         </p>
       </header>
 
@@ -153,27 +152,23 @@ export default function App() {
         </motion.div>
       ) : null}
 
-      <section className="mb-6">
-        <HourMeter label="This week" split={weekSplit} />
+      <section className="mb-4">
+        <HourMeter label="This week" split={weekSplit} compact />
       </section>
 
-      <section className="mb-8">
+      <section className="mb-5">
         <CreateEventForm onCreate={handleCreate} />
       </section>
 
-      <section className="mb-8">
-        <div className="mb-4">
-          <h2 className="font-display text-2xl">Events</h2>
-          <p className="text-sm text-[var(--muted)]">
-            Open an event to set days and clock each one.
-          </p>
+      <section className="mb-5">
+        <div className="mb-2">
+          <h2 className="font-display text-xl">Events</h2>
         </div>
         <EventList
           events={tracker.events.slice(0, 40)}
           now={now}
           onOpen={openEvent}
           onDelete={tracker.deleteEvent}
-          onCalendarDay={tracker.pushDayToCalendar}
         />
       </section>
 
@@ -183,9 +178,8 @@ export default function App() {
         onPinHere={tracker.pinWorkplaceHere}
       />
 
-      <footer className="mt-10 text-center text-xs text-[var(--muted)]">
-        Hours stay on this device. Name days however you like — Day 1, Day 2,
-        Opening night, etc.
+      <footer className="mt-6 text-center text-[11px] text-[var(--muted)]">
+        Hours stay on this phone.
       </footer>
     </div>
   );

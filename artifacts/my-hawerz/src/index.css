@@ -101,3 +101,32 @@ body::before {
   border: 1px solid var(--line);
   backdrop-filter: blur(10px);
 }
+
+.safe-pad {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.tap {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+input,
+button,
+textarea,
+select {
+  font-size: 16px; /* avoid iOS zoom on focus */
+}
+
+@media (min-width: 640px) {
+  input,
+  button,
+  textarea,
+  select {
+    font-size: inherit;
+  }
+}
