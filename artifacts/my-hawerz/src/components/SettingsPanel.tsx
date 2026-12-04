@@ -8,10 +8,13 @@ export function SettingsPanel({
   settings,
   onChange,
   onPinHere,
+  onPurgeCalendar,
 }: {
   settings: AppSettings;
   onChange: (patch: Partial<AppSettings>) => void;
   onPinHere: () => void;
+  /** TEMP while building — wipe calendar entries created by this app */
+  onPurgeCalendar?: () => void;
 }) {
   const w = settings.workplace;
   const [nameDraft, setNameDraft] = useState(w.name);
@@ -294,6 +297,26 @@ export function SettingsPanel({
           onChange={(autoDownloadIcs) => onChange({ autoDownloadIcs })}
         />
       </div>
+
+      {onPurgeCalendar ? (
+        <div className="space-y-2 rounded-xl border border-dashed border-[var(--line)] bg-[var(--bg-0)]/50 px-3 py-3">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+            Temp · calendar cleanup
+          </p>
+          <p className="text-xs leading-snug text-[var(--muted)]">
+            While building: download one cancel-all.ics for every planned + timed
+            entry this app synced, then open Google month view so leftover web
+            events are easy to delete. Hours in the app stay.
+          </p>
+          <button
+            type="button"
+            onClick={onPurgeCalendar}
+            className="tap min-h-11 w-full rounded-xl bg-[var(--danger)]/15 px-4 text-sm font-semibold text-[var(--danger)] active:bg-[var(--danger)]/25"
+          >
+            Delete all added calendar entries
+          </button>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-2 gap-3">
         <label className="block space-y-1">

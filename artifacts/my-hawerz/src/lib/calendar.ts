@@ -311,12 +311,172 @@ export function downloadCancelIcs(event: HourEvent, day: EventDay): boolean {
   return true;
 }
 
+export function buildCancelPlaceholderIcs(event: HourEvent): string | null {
+  if (!event.rangeStart || !event.rangeEnd) return null;
+  const start = parseLocalDate(event.rangeStart);
+  const end = parseLocalDate(event.rangeEnd);
+  if (!start || !end || end < start) return null;
+  const endExclusive = new Date(end.getTime());
+  endExclusive.setDate(endExclusive.getDate() + 1);
+  const stamp = toIcsUtc(new Date());
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//My hawerz//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:CANCEL",
+    "BEGIN:VEVENT",
+    `UID:${event.id}-planned@my-hawerz`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${toGoogleDateOnly(start)}`,
+    `DTEND;VALUE=DATE:${toGoogleDateOnly(endExclusive)}`,
+    `SUMMARY:${escapeIcs(placeholderTitle(event))}`,
+    "STATUS:CANCELLED",
+    "SEQUENCE:1",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+}
+
+/**
+ * TEMP/dev helper: one METHOD:CANCEL calendar with every previously synced
+ * planned block + timed day (same UIDs as the original .ics imports).
+ */
+export function buildBulkCancelIcs(events: HourEvent[]): {
+  ics: string | null;
+  timedCount: number;
+  placeholderCount: number;
+  dates: string[];
+} {
+  const stamp = toIcsUtc(new Date());
+  const vevents: string[] = [];
+  const dates = new Set<string>();
+  let timedCount = 0;
+  let placeholderCount = 0;
+
+  for (const event of events) {
+    if (event.placeholderSyncedAt && event.rangeStart && event.rangeEnd) {
+      const start = parseLocalDate(event.rangeStart);
+      const end = parseLocalDate(event.rangeEnd);
+      if (start && end && end >= start) {
+        const endExclusive = new Date(end.getTime());
+        endExclusive.setDate(endExclusive.getDate() + 1);
+        vevents.push(
+          [
+            "BEGIN:VEVENT",
+            `UID:${event.id}-planned@my-hawerz`,
+            `DTSTAMP:${stamp}`,
+            `DTSTART;VALUE=DATE:${toGoogleDateOnly(start)}`,
+            `DTEND;VALUE=DATE:${toGoogleDateOnly(endExclusive)}`,
+            `SUMMARY:${escapeIcs(placeholderTitle(event))}`,
+            "STATUS:CANCELLED",
+            "SEQUENCE:1",
+            "END:VEVENT",
+          ].join("\r\n"),
+        );
+        placeholderCount += 1;
+        dates.add(event.rangeStart);
+      }
+    }
+
+    for (const day of event.days) {
+      if (!day.calendarSyncedAt || !day.startedAt || !day.endedAt) continue;
+      const start = new Date(day.startedAt);
+      const end = new Date(day.endedAt);
+      vevents.push(
+        [
+          "BEGIN:VEVENT",
+          `UID:${dayCalendarUid(event, day)}`,
+          `DTSTAMP:${stamp}`,
+          `DTSTART:${toIcsUtc(start)}`,
+          `DTEND:${toIcsUtc(end)}`,
+          `SUMMARY:${escapeIcs(dayTitle(event, day))}`,
+          "STATUS:CANCELLED",
+          "SEQUENCE:1",
+          "END:VEVENT",
+        ].join("\r\n"),
+      );
+      timedCount += 1;
+      const iso =
+        day.calendarDate ||
+        day.startedAt.slice(0, 10) ||
+        null;
+      if (iso) dates.add(iso);
+    }
+  }
+
+  if (vevents.length === 0) {
+    return { ics: null, timedCount: 0, placeholderCount: 0, dates: [] };
+  }
+
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//My hawerz//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:CANCEL",
+    ...vevents,
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+
+  return {
+    ics,
+    timedCount,
+    placeholderCount,
+    dates: [...dates].sort(),
+  };
+}
+
+export function downloadBulkCancelIcs(events: HourEvent[]): {
+  downloaded: boolean;
+  timedCount: number;
+  placeholderCount: number;
+  dates: string[];
+} {
+  const built = buildBulkCancelIcs(events);
+  if (!built.ics) {
+    return {
+      downloaded: false,
+      timedCount: 0,
+      placeholderCount: 0,
+      dates: [],
+    };
+  }
+  const blob = new Blob([built.ics], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `hawerz-cancel-all-${toIcsUtc(new Date()).slice(0, 8)}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return {
+    downloaded: true,
+    timedCount: built.timedCount,
+    placeholderCount: built.placeholderCount,
+    dates: built.dates,
+  };
+}
+
 /** Open Google Calendar on that local day so the old entry is easy to remove. */
 export function openGoogleDayView(isoDate: string | null | undefined): boolean {
   if (!isoDate) return false;
   const d = parseLocalDate(isoDate);
   if (!d) return false;
   const url = `https://calendar.google.com/calendar/u/0/r/day/${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+  window.open(url, "_blank", "noopener,noreferrer");
+  return true;
+}
+
+/** Open month view covering the earliest cleanup date (for leftover TEMPLATE events). */
+export function openGoogleMonthView(isoDate: string | null | undefined): boolean {
+  if (!isoDate) return false;
+  const d = parseLocalDate(isoDate);
+  if (!d) return false;
+  const url = `https://calendar.google.com/calendar/u/0/r/month/${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
   window.open(url, "_blank", "noopener,noreferrer");
   return true;
 }

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  downloadBulkCancelIcs,
   downloadCancelIcs,
   downloadIcs,
   downloadPlaceholderIcs,
   openGoogleCalendar,
   openGoogleDayView,
+  openGoogleMonthView,
   openGooglePlaceholder,
 } from "@/lib/calendar";
 import {
@@ -829,6 +831,43 @@ export function useTonyHours() {
     );
   }, []);
 
+  /**
+   * TEMP while building: cancel every previously synced calendar artifact.
+   * Downloads one cancel-all.ics (works for .ics imports) and opens Google
+   * month view so leftover TEMPLATE web creates can be deleted quickly.
+   * Clears sync flags only — keeps hours data.
+   */
+  const purgeCalendarEntries = useCallback(() => {
+    const prev = stateRef.current;
+    const result = downloadBulkCancelIcs(prev.events);
+    const total = result.timedCount + result.placeholderCount;
+    if (total === 0) {
+      setMessage("Nothing synced to calendar yet");
+      return;
+    }
+
+    if (result.dates[0]) {
+      openGoogleMonthView(result.dates[0]);
+    }
+
+    setState({
+      ...prev,
+      events: prev.events.map((e) => ({
+        ...e,
+        placeholderSyncedAt: null,
+        days: e.days.map((d) =>
+          d.calendarSyncedAt ? { ...d, calendarSyncedAt: null } : d,
+        ),
+      })),
+    });
+
+    setMessage(
+      result.downloaded
+        ? `TEMP cleanup: cancel-all.ics downloaded (${result.timedCount} timed · ${result.placeholderCount} planned). Import it, then delete any leftover Google web events in the opened month.`
+        : `TEMP cleanup: marked ${total} sync(s) cleared — open Google Calendar and delete leftover web events`,
+    );
+  }, []);
+
   /** All-day planned block for the event date range (no clock times). */
   const pushEventPlaceholder = useCallback((eventId: string) => {
     const prev = stateRef.current;
@@ -966,6 +1005,7 @@ export function useTonyHours() {
     deleteEvent,
     pushDayToCalendar,
     pushEventPlaceholder,
+    purgeCalendarEntries,
     updateFinishedHours,
     clearFinishedDay,
     setGeoFocusEventId,

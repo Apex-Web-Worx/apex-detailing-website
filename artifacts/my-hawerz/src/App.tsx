@@ -224,6 +224,7 @@ export default function App() {
             settings={tracker.settings}
             onChange={tracker.updateSettings}
             onPinHere={tracker.pinWorkplaceHere}
+            onPurgeCalendar={tracker.purgeCalendarEntries}
           />
         </div>
       </details>
