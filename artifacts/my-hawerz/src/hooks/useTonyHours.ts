@@ -17,6 +17,7 @@ import {
 import {
   autoStopDeadlineMs,
   dayPhase,
+  dueHourAlerts,
   eventPhase,
   makeDays,
   makeDaysFromRange,
@@ -27,6 +28,12 @@ import {
   type EventPlaceInput,
   type HourEvent,
 } from "@/lib/hours";
+import {
+  ensureBrowserNotificationPermission,
+  milestoneMessage,
+  sendTelegramMessage,
+  showBrowserNotification,
+} from "@/lib/notify";
 import {
   loadLastEventId,
   loadState,
@@ -323,6 +330,7 @@ export function useTonyHours() {
         scheduledStartAt: null,
         scheduledEndAt,
         source: opts.source ?? "manual",
+        alertedHours: [],
       };
 
       setState({
@@ -448,6 +456,7 @@ export function useTonyHours() {
         scheduledStartAt: null,
         scheduledEndAt: null,
         source: "picked",
+        alertedHours: [],
       };
 
       const { day: synced, opened } = applyCalendarSync(
@@ -484,6 +493,51 @@ export function useTonyHours() {
         activeDayId:
           prev.activeDayId === dayId ? null : prev.activeDayId,
       });
+    },
+    [],
+  );
+
+  /** Change clock-in on a live day (elapsed time recounts from the new start). */
+  const adjustRunningStart = useCallback(
+    (eventId: string, dayId: string, startIso: string) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day || dayPhase(day) !== "running" || !day.startedAt) {
+        setMessage("Only a live day can adjust clock-in this way");
+        return;
+      }
+      const start = new Date(startIso);
+      if (Number.isNaN(start.getTime())) {
+        setMessage("Pick a valid clock-in time");
+        return;
+      }
+      if (start.getTime() > Date.now()) {
+        setMessage("Clock-in can’t be in the future while the day is live");
+        return;
+      }
+      if (day.scheduledEndAt) {
+        const end = new Date(day.scheduledEndAt).getTime();
+        if (!Number.isNaN(end) && end <= start.getTime()) {
+          setMessage("Clock-in must be before the armed clock-out");
+          return;
+        }
+      }
+      setState({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? patchDay(e, dayId, {
+                startedAt: start.toISOString(),
+                source: "picked",
+                alertedHours: [],
+              })
+            : e,
+        ),
+      });
+      setMessage(
+        `Clock-in updated for “${event.name} / ${day.name}” — timer recounts from there`,
+      );
     },
     [],
   );
@@ -721,6 +775,7 @@ export function useTonyHours() {
                 scheduledStartAt: null,
                 scheduledEndAt: null,
                 source: "picked",
+                alertedHours: [],
               };
               const { day: synced, opened } = applyCalendarSync(
                 event,
@@ -766,6 +821,7 @@ export function useTonyHours() {
                           scheduledStartAt: null,
                           scheduledEndAt: day.scheduledEndAt ?? null,
                           source: "picked",
+                          alertedHours: [],
                         }),
                         activeDayId: day.id,
                       }
@@ -846,17 +902,88 @@ export function useTonyHours() {
     [],
   );
 
+  /** Fire due hour milestones (browser + optional Telegram) once each. */
+  const flushHourAlerts = useCallback(() => {
+    const prev = stateRef.current;
+    const thresholds = prev.settings.hourAlertThresholds ?? [];
+    if (!thresholds.length) return;
+    if (
+      !prev.settings.browserNotifications &&
+      !(
+        prev.settings.telegramAlertsEnabled &&
+        prev.settings.telegramBotToken.trim() &&
+        prev.settings.telegramChatId.trim()
+      )
+    ) {
+      return;
+    }
+
+    const nowMs = Date.now();
+    let next: AppState | null = null;
+    const firedNotes: string[] = [];
+
+    for (const event of prev.events) {
+      for (const day of event.days) {
+        if (dayPhase(day) !== "running") continue;
+        const due = dueHourAlerts(day, thresholds, nowMs);
+        if (!due.length) continue;
+
+        for (const hours of due) {
+          const msg = milestoneMessage(event.name, day.name, hours);
+          if (prev.settings.browserNotifications) {
+            showBrowserNotification(msg.title, msg.body);
+          }
+          if (
+            prev.settings.telegramAlertsEnabled &&
+            prev.settings.telegramBotToken.trim() &&
+            prev.settings.telegramChatId.trim()
+          ) {
+            sendTelegramMessage(
+              prev.settings.telegramBotToken,
+              prev.settings.telegramChatId,
+              msg.telegram,
+            );
+          }
+          firedNotes.push(msg.body);
+        }
+
+        const base: AppState = next ?? prev;
+        const currentDay =
+          base.events
+            .find((e) => e.id === event.id)
+            ?.days.find((d) => d.id === day.id) ?? day;
+        const alertedHours = [...(currentDay.alertedHours ?? []), ...due];
+        next = {
+          ...base,
+          events: base.events.map((e: HourEvent) =>
+            e.id === event.id
+              ? patchDay(e, day.id, { alertedHours })
+              : e,
+          ),
+        };
+      }
+    }
+
+    if (next) {
+      stateRef.current = next;
+      setState(next);
+      if (firedNotes.length) setMessage(firedNotes[firedNotes.length - 1]!);
+    }
+  }, []);
+
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible") {
         flushDueSchedules({ allowPopup: false });
+        flushHourAlerts();
       }
     };
-    const id = window.setInterval(
-      () => flushDueSchedules({ allowPopup: false }),
-      1000,
-    );
+    const id = window.setInterval(() => {
+      flushDueSchedules({ allowPopup: false });
+      flushHourAlerts();
+    }, 1000);
     flushDueSchedules({ allowPopup: false });
+    flushHourAlerts();
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     window.addEventListener("pageshow", onVisible);
@@ -866,19 +993,43 @@ export function useTonyHours() {
       window.removeEventListener("focus", onVisible);
       window.removeEventListener("pageshow", onVisible);
     };
-  }, [flushDueSchedules]);
+  }, [flushDueSchedules, flushHourAlerts]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: {
+    setState((prev) => {
+      const nextSettings: AppSettings = {
         ...prev.settings,
         ...patch,
         workplace: patch.workplace
           ? { ...prev.settings.workplace, ...patch.workplace }
           : prev.settings.workplace,
-      },
-    }));
+      };
+      if (
+        patch.browserNotifications === true &&
+        !prev.settings.browserNotifications
+      ) {
+        void ensureBrowserNotificationPermission();
+      }
+      return { ...prev, settings: nextSettings };
+    });
+  }, []);
+
+  const sendTelegramTest = useCallback(() => {
+    const s = stateRef.current.settings;
+    if (!s.telegramBotToken.trim() || !s.telegramChatId.trim()) {
+      setMessage("Add a Telegram bot token and chat id in Settings first");
+      return;
+    }
+    const ok = sendTelegramMessage(
+      s.telegramBotToken,
+      s.telegramChatId,
+      "⏱ My hawerz — test alert. Hour milestones will ping this chat.",
+    );
+    setMessage(
+      ok
+        ? "Telegram test sent — check your chat (allow the bot if it’s new)"
+        : "Could not reach Telegram — check token / chat id",
+    );
   }, []);
 
   /** Pin the focused event’s place to the current GPS fix. */
@@ -1069,6 +1220,7 @@ export function useTonyHours() {
               scheduledEndAt: null,
               calendarSyncedAt: null,
               source: "manual",
+              alertedHours: [],
             })
           : e,
       ),
@@ -1259,7 +1411,9 @@ export function useTonyHours() {
     clearScheduledShift,
     clearScheduledEnd,
     logManualHours,
+    adjustRunningStart,
     updateSettings,
+    sendTelegramTest,
     pinEventPlaceHere,
     deleteEvent,
     pushDayToCalendar,

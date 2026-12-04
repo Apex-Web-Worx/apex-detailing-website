@@ -36,6 +36,8 @@ export type EventDay = {
   scheduledEndAt?: string | null;
   source: "geo" | "manual" | "picked";
   calendarSyncedAt?: string | null;
+  /** Hour milestones already notified for this running/finished shift. */
+  alertedHours?: number[];
 };
 
 export type HourEvent = {
@@ -123,6 +125,25 @@ export function autoStopDeadlineMs(
   return candidates[0]!;
 }
 
+/**
+ * Hour thresholds that have been crossed since clock-in and not yet alerted.
+ * Example: thresholds [10, 14] after 10.5h → [10].
+ */
+export function dueHourAlerts(
+  day: EventDay,
+  thresholds: number[],
+  nowMs = Date.now(),
+): number[] {
+  if (!day.startedAt || day.endedAt) return [];
+  const startMs = new Date(day.startedAt).getTime();
+  if (Number.isNaN(startMs) || nowMs < startMs) return [];
+  const elapsedH = (nowMs - startMs) / 3_600_000;
+  const already = new Set(day.alertedHours ?? []);
+  return thresholds
+    .filter((h) => h > 0 && elapsedH >= h && !already.has(h))
+    .sort((a, b) => a - b);
+}
+
 export function eventPhase(
   event: HourEvent,
 ): "ready" | "running" | "finished" {
@@ -184,6 +205,9 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
     scheduledEndAt: partial.scheduledEndAt ?? null,
     source: partial.source ?? "manual",
     calendarSyncedAt: partial.calendarSyncedAt ?? null,
+    alertedHours: Array.isArray(partial.alertedHours)
+      ? [...partial.alertedHours]
+      : [],
   };
 }
 

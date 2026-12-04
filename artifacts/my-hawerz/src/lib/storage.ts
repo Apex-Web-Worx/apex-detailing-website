@@ -10,6 +10,14 @@ export type AppSettings = {
   autoStopMaxHours: number;
   /** Auto clock-out at midnight (event timezone) for that calendar day. */
   autoStopAtEndOfDay: boolean;
+  /** Elapsed-hour milestones that fire alerts (e.g. 10, 14). */
+  hourAlertThresholds: number[];
+  /** Phone / browser notification for hour milestones. */
+  browserNotifications: boolean;
+  /** Optional Telegram Bot API alerts (token + chat stay on-device). */
+  telegramAlertsEnabled: boolean;
+  telegramBotToken: string;
+  telegramChatId: string;
 };
 
 export type AppState = {
@@ -56,6 +64,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoDownloadIcs: false,
   autoStopMaxHours: 12,
   autoStopAtEndOfDay: true,
+  hourAlertThresholds: [10, 14],
+  browserNotifications: true,
+  telegramAlertsEnabled: false,
+  telegramBotToken: "",
+  telegramChatId: "",
 };
 
 function blankState(): AppState {
@@ -118,6 +131,9 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
         scheduledEndAt: d.scheduledEndAt ?? null,
         source: d.source || "manual",
         calendarSyncedAt: d.calendarSyncedAt ?? null,
+        alertedHours: Array.isArray(d.alertedHours)
+          ? d.alertedHours.filter((h) => typeof h === "number" && h > 0)
+          : [],
       }))
     : [];
 
@@ -169,10 +185,27 @@ function migrateRaw(raw: string): AppState | null {
     // Drop removed settings keys from older builds.
     delete rawSettings.enterGraceMinutes;
     delete rawSettings.exitGraceMinutes;
+    const hourAlertThresholds = Array.isArray(rawSettings.hourAlertThresholds)
+      ? (rawSettings.hourAlertThresholds as number[]).filter(
+          (h) => typeof h === "number" && h > 0 && h <= 48,
+        )
+      : DEFAULT_SETTINGS.hourAlertThresholds;
     return {
       settings: {
         ...DEFAULT_SETTINGS,
         ...rawSettings,
+        hourAlertThresholds:
+          hourAlertThresholds.length > 0
+            ? hourAlertThresholds
+            : DEFAULT_SETTINGS.hourAlertThresholds,
+        telegramBotToken:
+          typeof rawSettings.telegramBotToken === "string"
+            ? rawSettings.telegramBotToken
+            : "",
+        telegramChatId:
+          typeof rawSettings.telegramChatId === "string"
+            ? rawSettings.telegramChatId
+            : "",
         workplace: {
           ...DEFAULT_SETTINGS.workplace,
           ...rawSettings.workplace,

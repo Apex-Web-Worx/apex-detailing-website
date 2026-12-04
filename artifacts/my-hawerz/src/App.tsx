@@ -243,6 +243,7 @@ export default function App() {
             settings={tracker.settings}
             onChange={tracker.updateSettings}
             onPurgeCalendar={tracker.purgeCalendarEntries}
+            onTelegramTest={tracker.sendTelegramTest}
           />
         </div>
       </details>

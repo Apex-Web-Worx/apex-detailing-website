@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   autoStopDeadlineMs,
+  dueHourAlerts,
   formatDuration,
   isNightHour,
   isWeekend,
@@ -10,6 +11,7 @@ import {
   type EventDay,
   type HourEvent,
 } from "./hours.ts";
+import { formatHourAlerts, parseHourAlerts } from "./notify.ts";
 
 describe("isNightHour", () => {
   it("marks 10pm–5:59am as night", () => {
@@ -162,5 +164,41 @@ describe("autoStopDeadlineMs", () => {
     assert.ok(due);
     assert.equal(due!.reason, "scheduled");
     assert.equal(due!.at, Date.parse("2026-12-04T16:00:00.000Z"));
+  });
+});
+
+describe("dueHourAlerts", () => {
+  it("returns crossed thresholds that were not yet alerted", () => {
+    const day: EventDay = {
+      id: "d1",
+      name: "Day 1",
+      startedAt: "2026-12-04T10:00:00.000Z",
+      endedAt: null,
+      source: "manual",
+      alertedHours: [8],
+    };
+    const now = Date.parse("2026-12-04T20:30:00.000Z"); // 10.5h
+    assert.deepEqual(dueHourAlerts(day, [8, 10, 14], now), [10]);
+  });
+
+  it("returns nothing when the day is finished", () => {
+    const day: EventDay = {
+      id: "d1",
+      name: "Day 1",
+      startedAt: "2026-12-04T10:00:00.000Z",
+      endedAt: "2026-12-04T22:00:00.000Z",
+      source: "manual",
+    };
+    assert.deepEqual(
+      dueHourAlerts(day, [10], Date.parse("2026-12-04T22:00:00.000Z")),
+      [],
+    );
+  });
+});
+
+describe("parseHourAlerts", () => {
+  it("parses and sorts unique positive hours", () => {
+    assert.deepEqual(parseHourAlerts("14, 10, 10, 8"), [8, 10, 14]);
+    assert.equal(formatHourAlerts([8, 10]), "8, 10");
   });
 });

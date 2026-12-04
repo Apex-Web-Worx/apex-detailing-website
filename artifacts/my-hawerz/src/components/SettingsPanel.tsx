@@ -1,15 +1,27 @@
+import { useState } from "react";
 import type { AppSettings } from "@/lib/storage";
+import {
+  ensureBrowserNotificationPermission,
+  formatHourAlerts,
+  parseHourAlerts,
+} from "@/lib/notify";
 
 export function SettingsPanel({
   settings,
   onChange,
   onPurgeCalendar,
+  onTelegramTest,
 }: {
   settings: AppSettings;
   onChange: (patch: Partial<AppSettings>) => void;
   /** TEMP while building — wipe calendar entries created by this app */
   onPurgeCalendar?: () => void;
+  onTelegramTest?: () => void;
 }) {
+  const [alertsDraft, setAlertsDraft] = useState(() =>
+    formatHourAlerts(settings.hourAlertThresholds),
+  );
+
   return (
     <div className="glass space-y-4 rounded-2xl p-4">
       <div>
@@ -66,6 +78,99 @@ export function SettingsPanel({
           armed end, max hours, or end of day.
         </p>
       </label>
+
+      <div className="space-y-3 border-t border-[var(--line)] pt-4">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Hour alerts
+        </p>
+        <label className="block space-y-1">
+          <span className="text-sm">Ping at these hours (comma-separated)</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder="10, 14"
+            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+            value={alertsDraft}
+            onChange={(e) => setAlertsDraft(e.target.value)}
+            onBlur={() => {
+              const hourAlertThresholds = parseHourAlerts(alertsDraft);
+              setAlertsDraft(formatHourAlerts(hourAlertThresholds));
+              onChange({ hourAlertThresholds });
+            }}
+          />
+          <p className="text-[11px] text-[var(--muted)]">
+            Example: 8, 10, 12, 14 — fires once each while a day is live (and
+            catches up when you reopen).
+          </p>
+        </label>
+        <Toggle
+          label="Phone / browser notifications"
+          checked={settings.browserNotifications}
+          onChange={(browserNotifications) => {
+            onChange({ browserNotifications });
+            if (browserNotifications) {
+              void ensureBrowserNotificationPermission();
+            }
+          }}
+        />
+        <Toggle
+          label="Also send alerts to Telegram"
+          checked={settings.telegramAlertsEnabled}
+          onChange={(telegramAlertsEnabled) =>
+            onChange({ telegramAlertsEnabled })
+          }
+        />
+        {settings.telegramAlertsEnabled ? (
+          <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
+            <p className="text-xs leading-snug text-[var(--muted)]">
+              Create a bot with @BotFather, then message it and put your chat id
+              here (get it from @userinfobot). Token and chat stay on this phone
+              only.
+            </p>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                Bot token
+              </span>
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+                value={settings.telegramBotToken}
+                onChange={(e) =>
+                  onChange({ telegramBotToken: e.target.value.trim() })
+                }
+                placeholder="123456:ABC…"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                Chat id
+              </span>
+              <input
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+                value={settings.telegramChatId}
+                onChange={(e) =>
+                  onChange({ telegramChatId: e.target.value.trim() })
+                }
+                placeholder="e.g. 123456789"
+              />
+            </label>
+            {onTelegramTest ? (
+              <button
+                type="button"
+                onClick={onTelegramTest}
+                className="tap min-h-11 w-full rounded-xl border border-[var(--live)]/40 text-sm font-semibold text-[var(--live)]"
+              >
+                Send Telegram test
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       {onPurgeCalendar ? (
         <div className="space-y-2 rounded-xl border border-dashed border-[var(--line)] bg-[var(--bg-0)]/50 px-3 py-3">

@@ -299,18 +299,27 @@ function DayCard({
   const [pickedEnd, setPickedEnd] = useState(defaults.end);
   const [showTimes, setShowTimes] = useState(past);
   const [editing, setEditing] = useState(false);
+  const [editingLiveStart, setEditingLiveStart] = useState(false);
   const tz = effectiveTimeZone(timeZone);
 
   useEffect(() => {
     if (phase === "finished" && day.startedAt && day.endedAt) {
       setPickedStart(toZonedInputValue(new Date(day.startedAt), tz));
       setPickedEnd(toZonedInputValue(new Date(day.endedAt), tz));
+    } else if (phase === "running" && day.startedAt) {
+      setPickedStart(toZonedInputValue(new Date(day.startedAt), tz));
+      if (day.scheduledEndAt) {
+        setPickedEnd(toZonedInputValue(new Date(day.scheduledEndAt), tz));
+      } else {
+        setPickedEnd(defaults.end);
+      }
     } else {
       setPickedStart(defaults.start);
       setPickedEnd(defaults.end);
     }
     if (past && phase === "ready") setShowTimes(true);
     if (phase !== "finished") setEditing(false);
+    if (phase !== "running") setEditingLiveStart(false);
   }, [
     defaults.start,
     defaults.end,
@@ -318,6 +327,7 @@ function DayCard({
     phase,
     day.startedAt,
     day.endedAt,
+    day.scheduledEndAt,
     tz,
   ]);
 
@@ -607,6 +617,15 @@ function DayCard({
                 <Square className="h-4 w-4 fill-current" />
                 Clock out · {formatDuration(hours.totalMs)}
               </button>
+              {day.startedAt ? (
+                <p className="text-[11px] text-[var(--muted)]">
+                  Started{" "}
+                  {formatZonedDateTime(new Date(day.startedAt), tz)}
+                  {(tracker.settings.hourAlertThresholds ?? []).length
+                    ? ` · alerts at ${tracker.settings.hourAlertThresholds.join(", ")}h`
+                    : ""}
+                </p>
+              ) : null}
               {(() => {
                 const due = autoStopDeadlineMs(day, event, {
                   maxHours: tracker.settings.autoStopMaxHours ?? 0,
@@ -626,6 +645,55 @@ function DayCard({
                   </p>
                 );
               })()}
+
+              {editingLiveStart ? (
+                <div className="space-y-3 rounded-xl border border-[var(--day)]/35 bg-[var(--day)]/8 p-3">
+                  <p className="text-sm font-semibold">Edit clock-in</p>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                      Clock in
+                    </span>
+                    <input
+                      type="datetime-local"
+                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+                      value={pickedStart}
+                      onChange={(e) => setPickedStart(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const start = parsePicker(pickedStart, timeZone);
+                      if (!start) return;
+                      tracker.adjustRunningStart(
+                        event.id,
+                        day.id,
+                        start.toISOString(),
+                      );
+                      setEditingLiveStart(false);
+                    }}
+                    className="tap min-h-12 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
+                  >
+                    Save start time
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingLiveStart(false)}
+                    className="tap min-h-10 w-full rounded-xl border border-[var(--line)] text-sm font-semibold text-[var(--muted)]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditingLiveStart(true)}
+                  className="tap min-h-11 w-full rounded-xl border border-[var(--line)] text-sm font-semibold"
+                >
+                  Edit start time
+                </button>
+              )}
+
               <details className="rounded-xl border border-[var(--line)] px-3 py-2">
                 <summary className="tap cursor-pointer py-1 text-sm font-semibold text-[var(--muted)]">
                   Set end time…
