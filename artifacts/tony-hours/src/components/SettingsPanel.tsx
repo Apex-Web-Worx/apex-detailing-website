@@ -104,12 +104,12 @@ export function SettingsPanel({
           onChange={(geoTrackingEnabled) => onChange({ geoTrackingEnabled })}
         />
         <Toggle
-          label="Auto-add finished shifts to Google Calendar"
+          label="Auto-add finished events to Google Calendar"
           checked={settings.autoAddToCalendar}
           onChange={(autoAddToCalendar) => onChange({ autoAddToCalendar })}
         />
         <Toggle
-          label="Also download .ics when a shift ends"
+          label="Also download .ics when an event ends"
           checked={settings.autoDownloadIcs}
           onChange={(autoDownloadIcs) => onChange({ autoDownloadIcs })}
         />

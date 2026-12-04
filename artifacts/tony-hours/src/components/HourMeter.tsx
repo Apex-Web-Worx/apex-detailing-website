@@ -62,6 +62,22 @@ export function HourMeter({
             {formatDuration(split.nightMs)}
           </p>
         </div>
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+            Weekday
+          </p>
+          <p className="font-mono-num mt-1 text-lg font-semibold">
+            {formatDuration(split.weekdayMs)}
+          </p>
+        </div>
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#c4a5ff]">
+            Weekend
+          </p>
+          <p className="font-mono-num mt-1 text-lg font-semibold">
+            {formatDuration(split.weekendMs)}
+          </p>
+        </div>
       </div>
     </div>
   );

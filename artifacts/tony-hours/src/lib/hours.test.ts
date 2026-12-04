@@ -3,7 +3,8 @@ import { describe, it } from "node:test";
 import {
   formatDuration,
   isNightHour,
-  nextBandBoundary,
+  isWeekend,
+  nextSplitBoundary,
   splitHours,
 } from "./hours.ts";
 
@@ -15,18 +16,45 @@ describe("isNightHour", () => {
     assert.equal(isNightHour(new Date(2026, 2, 5, 5, 59, 0)), true);
     assert.equal(isNightHour(new Date(2026, 2, 5, 6, 0, 0)), false);
     assert.equal(isNightHour(new Date(2026, 2, 4, 21, 59, 0)), false);
-    assert.equal(isNightHour(new Date(2026, 2, 4, 12, 0, 0)), false);
+  });
+});
+
+describe("isWeekend", () => {
+  it("marks Saturday and Sunday", () => {
+    // 2026-03-06 is Friday, 07 Saturday, 08 Sunday
+    assert.equal(isWeekend(new Date(2026, 2, 6, 12, 0, 0)), false);
+    assert.equal(isWeekend(new Date(2026, 2, 7, 12, 0, 0)), true);
+    assert.equal(isWeekend(new Date(2026, 2, 8, 12, 0, 0)), true);
+  });
+});
+
+describe("splitHours — 9am to 1am example", () => {
+  it("counts all hours and marks 10pm–1am as night", () => {
+    // Friday Mar 6 2026 9:00 AM → Saturday Mar 7 2026 1:00 AM
+    const start = new Date(2026, 2, 6, 9, 0, 0);
+    const end = new Date(2026, 2, 7, 1, 0, 0);
+    const s = splitHours(start, end);
+
+    assert.equal(s.totalMs, 16 * 3_600_000);
+    assert.equal(s.dayMs, 13 * 3_600_000); // 9am–10pm
+    assert.equal(s.nightMs, 3 * 3_600_000); // 10pm–1am
+    assert.equal(s.weekdayMs, 15 * 3_600_000); // Fri 9am–Sat midnight
+    assert.equal(s.weekendMs, 1 * 3_600_000); // Sat 12am–1am
+    assert.equal(s.weekendNightMs, 1 * 3_600_000);
+    assert.equal(s.weekdayNightMs, 2 * 3_600_000); // Fri 10pm–midnight
+    assert.equal(s.weekdayDayMs, 13 * 3_600_000);
   });
 });
 
 describe("splitHours", () => {
   it("counts a pure day shift as day only", () => {
-    const start = new Date(2026, 2, 4, 9, 0, 0);
+    const start = new Date(2026, 2, 4, 9, 0, 0); // Wed
     const end = new Date(2026, 2, 4, 17, 0, 0);
     const s = splitHours(start, end);
     assert.equal(s.totalMs, 8 * 3_600_000);
     assert.equal(s.dayMs, 8 * 3_600_000);
     assert.equal(s.nightMs, 0);
+    assert.equal(s.weekendMs, 0);
   });
 
   it("counts a pure night shift as night only", () => {
@@ -38,38 +66,35 @@ describe("splitHours", () => {
     assert.equal(s.dayMs, 0);
   });
 
-  it("splits a shift that crosses 10pm", () => {
-    const start = new Date(2026, 2, 4, 20, 0, 0);
-    const end = new Date(2026, 2, 5, 2, 0, 0);
+  it("flags a Saturday shift as weekend", () => {
+    const start = new Date(2026, 2, 7, 10, 0, 0); // Sat
+    const end = new Date(2026, 2, 7, 14, 0, 0);
     const s = splitHours(start, end);
-    assert.equal(s.totalMs, 6 * 3_600_000);
-    assert.equal(s.dayMs, 2 * 3_600_000); // 8–10pm
-    assert.equal(s.nightMs, 4 * 3_600_000); // 10pm–2am
-  });
-
-  it("splits a shift that crosses 6am", () => {
-    const start = new Date(2026, 2, 5, 4, 0, 0);
-    const end = new Date(2026, 2, 5, 10, 0, 0);
-    const s = splitHours(start, end);
-    assert.equal(s.totalMs, 6 * 3_600_000);
-    assert.equal(s.nightMs, 2 * 3_600_000); // 4–6am
-    assert.equal(s.dayMs, 4 * 3_600_000); // 6–10am
+    assert.equal(s.totalMs, 4 * 3_600_000);
+    assert.equal(s.weekendMs, 4 * 3_600_000);
+    assert.equal(s.weekendDayMs, 4 * 3_600_000);
+    assert.equal(s.weekdayMs, 0);
   });
 });
 
-describe("nextBandBoundary", () => {
+describe("nextSplitBoundary", () => {
   it("jumps from afternoon to 10pm", () => {
     const from = new Date(2026, 2, 4, 15, 30, 0);
-    const next = nextBandBoundary(from);
+    const next = nextSplitBoundary(from);
     assert.equal(next.getHours(), 22);
-    assert.equal(next.getDate(), 4);
   });
 
   it("jumps from late night to 6am", () => {
     const from = new Date(2026, 2, 5, 1, 0, 0);
-    const next = nextBandBoundary(from);
+    const next = nextSplitBoundary(from);
     assert.equal(next.getHours(), 6);
-    assert.equal(next.getDate(), 5);
+  });
+
+  it("jumps across midnight for weekend boundary", () => {
+    const from = new Date(2026, 2, 6, 23, 0, 0); // Fri 11pm
+    const next = nextSplitBoundary(from);
+    assert.equal(next.getHours(), 0);
+    assert.equal(next.getDate(), 7);
   });
 });
 

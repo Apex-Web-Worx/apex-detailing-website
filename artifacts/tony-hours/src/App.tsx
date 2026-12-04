@@ -1,13 +1,14 @@
 import { motion } from "framer-motion";
 import { MapPin, Moon, Play, Square } from "lucide-react";
 import { useMemo } from "react";
+import { CreateEventForm } from "@/components/CreateEventForm";
+import { EventList } from "@/components/EventList";
 import { HourMeter } from "@/components/HourMeter";
-import { SessionList } from "@/components/SessionList";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { useNow } from "@/hooks/useNow";
 import { useTonyHours } from "@/hooks/useTonyHours";
 import { distanceMeters } from "@/lib/geo";
-import { sessionSplit, sumSplits } from "@/lib/hours";
+import { eventSplit, sumSplits } from "@/lib/hours";
 
 export default function App() {
   const tracker = useTonyHours();
@@ -15,15 +16,15 @@ export default function App() {
 
   const activeSplit = useMemo(
     () =>
-      tracker.activeSession
-        ? sessionSplit(tracker.activeSession, now)
-        : { totalMs: 0, dayMs: 0, nightMs: 0 },
-    [tracker.activeSession, now],
+      tracker.activeEvent
+        ? eventSplit(tracker.activeEvent, now)
+        : null,
+    [tracker.activeEvent, now],
   );
 
   const weekSplit = useMemo(
-    () => sumSplits(tracker.weekSessions, now),
-    [tracker.weekSessions, now],
+    () => sumSplits(tracker.weekEvents, now),
+    [tracker.weekEvents, now],
   );
 
   const distanceLabel = useMemo(() => {
@@ -33,34 +34,34 @@ export default function App() {
     return `${(meters / 1000).toFixed(1)} km away`;
   }, [tracker.fix, tracker.settings.workplace]);
 
-  const statusCopy = tracker.activeSession
-    ? `On shift at ${tracker.settings.workplace.name}`
+  const statusCopy = tracker.activeEvent
+    ? `On event: ${tracker.activeEvent.name}`
     : {
         idle: "Location tracking off",
         locating: "Finding your position…",
         inside: `Inside ${tracker.settings.workplace.name}`,
         outside: `Outside ${tracker.settings.workplace.name}`,
-        denied: "Location off — use Clock in",
-        error: "Location unavailable — use Clock in",
+        denied: "Location off — create an event or Clock in",
+        error: "Location unavailable — create an event or Clock in",
       }[tracker.status];
 
   return (
     <div className="relative mx-auto min-h-screen max-w-3xl px-4 pb-16 pt-8 sm:px-6">
       <header className="animate-rise mb-8">
         <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[var(--night)]">
-          Night band 10:00 PM – 6:00 AM
+          Night 10:00 PM – 6:00 AM · Weekend Sat–Sun
         </p>
         <h1 className="font-display mt-3 text-5xl leading-none text-[var(--brand)] sm:text-6xl">
           Tony Hours
         </h1>
         <p className="mt-3 max-w-xl text-base text-[var(--muted)] sm:text-lg">
-          Records your time at {tracker.settings.workplace.name} from your
-          location, splits night hours, and drops finished shifts onto your
-          calendar.
+          Create named events (e.g. “date with Destiny”), count every hour from
+          start till end, split night and weekend time, then drop the totals on
+          your calendar.
         </p>
       </header>
 
-      {tracker.pendingCalendarSession ? (
+      {tracker.pendingCalendarEvent ? (
         <motion.div
           initial={{ opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
@@ -69,16 +70,16 @@ export default function App() {
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm">
-              Shift finished at {tracker.pendingCalendarSession.workplaceName}.
-              Add the counted hours to your calendar.
+              “{tracker.pendingCalendarEvent.name}” finished with counted hours.
+              Add day / night / weekend totals to your calendar.
             </p>
             <div className="flex gap-2">
               <button
                 type="button"
                 className="rounded-lg bg-[var(--night)] px-3 py-2 text-xs font-bold text-[#1a1200]"
                 onClick={() =>
-                  tracker.pushSessionToCalendar(
-                    tracker.pendingCalendarSession!.id,
+                  tracker.pushEventToCalendar(
+                    tracker.pendingCalendarEvent!.id,
                   )
                 }
               >
@@ -134,7 +135,7 @@ export default function App() {
                 </p>
               ) : (
                 <p className="mt-1 text-sm text-[var(--muted)]">
-                  Keep this page open on your phone while you work.
+                  Example: 9:00 AM → 1:00 AM = 16h total, 3h night (10pm–1am).
                 </p>
               )}
             </div>
@@ -142,14 +143,14 @@ export default function App() {
           </div>
 
           <div className="mt-6 flex flex-wrap gap-3">
-            {tracker.activeSession ? (
+            {tracker.activeEvent ? (
               <button
                 type="button"
                 onClick={() => tracker.clockOut("manual")}
                 className="inline-flex items-center gap-2 rounded-xl bg-[var(--danger)] px-5 py-3 text-sm font-bold text-white transition hover:brightness-110"
               >
                 <Square className="h-4 w-4 fill-current" />
-                Clock out
+                End & count hours
               </button>
             ) : (
               <button
@@ -158,39 +159,46 @@ export default function App() {
                 className="inline-flex items-center gap-2 rounded-xl bg-[var(--live)] px-5 py-3 text-sm font-bold text-[#062416] transition hover:brightness-110"
               >
                 <Play className="h-4 w-4 fill-current" />
-                Clock in
+                Clock in at {tracker.settings.workplace.name}
               </button>
             )}
           </div>
         </div>
 
         <HourMeter
-          label={tracker.activeSession ? "This shift" : "This week"}
-          split={tracker.activeSession ? activeSplit : weekSplit}
-          live={Boolean(tracker.activeSession)}
+          label={tracker.activeEvent ? "This event" : "This week"}
+          split={activeSplit ?? weekSplit}
+          live={Boolean(tracker.activeEvent)}
         />
       </section>
 
-      {tracker.activeSession ? (
+      {tracker.activeEvent && activeSplit ? (
         <section className="mb-6">
           <HourMeter label="This week (including live)" split={weekSplit} />
         </section>
       ) : null}
 
       <section className="mb-8">
-        <div className="mb-4 flex items-end justify-between gap-3">
-          <div>
-            <h2 className="font-display text-2xl">Shifts</h2>
-            <p className="text-sm text-[var(--muted)]">
-              Finished shifts auto-open Google Calendar when enabled.
-            </p>
-          </div>
+        <CreateEventForm
+          workplaceName={tracker.settings.workplace.name}
+          onCreate={tracker.createEvent}
+        />
+      </section>
+
+      <section className="mb-8">
+        <div className="mb-4">
+          <h2 className="font-display text-2xl">Events</h2>
+          <p className="text-sm text-[var(--muted)]">
+            Finished events list total, day, night (10pm–6am), and weekend hours
+            — then sync to Google Calendar.
+          </p>
         </div>
-        <SessionList
-          sessions={tracker.sessions.slice(0, 40)}
+        <EventList
+          events={tracker.events.slice(0, 40)}
           now={now}
-          onDelete={tracker.deleteSession}
-          onCalendar={tracker.pushSessionToCalendar}
+          onDelete={tracker.deleteEvent}
+          onCalendar={tracker.pushEventToCalendar}
+          onEnd={tracker.endEventById}
         />
       </section>
 
@@ -201,8 +209,8 @@ export default function App() {
       />
 
       <footer className="mt-10 text-center text-xs text-[var(--muted)]">
-        Hours stay on this device. Night hours count from 10:00 PM to 6:00 AM
-        local time.
+        Hours stay on this device. Night = 10:00 PM–6:00 AM. Weekend =
+        Saturday–Sunday.
       </footer>
     </div>
   );

@@ -1,13 +1,29 @@
 # Tony Hours
 
-Location-based work hour tracker for shifts at **Tony**.
+Location-based + named-event work hour tracker for shifts at **Tony**.
 
 ## What it does
 
-- Pins a workplace geofence (default name: Tony)
-- Auto clock-in when you arrive, auto clock-out when you leave
-- Splits counted time into **day** vs **night** (night = **10:00 PM – 6:00 AM**)
-- Adds finished shifts to **Google Calendar** (and optional `.ics` download)
+- Create named events (e.g. **“date with Destiny”**) with **from → till** dates
+- Count every hour in that range when the event finishes
+- Split time into:
+  - **Day** (6:00 AM – 10:00 PM)
+  - **Night** (10:00 PM – 6:00 AM)
+  - **Weekday** vs **Weekend** (Sat–Sun)
+- Add finished events to **Google Calendar** with the full breakdown
+- Optional geofence auto clock-in/out at the Tony pin
+
+### Example
+
+Started **Friday 9:00 AM**, ended **Saturday 1:00 AM**:
+
+| Bucket | Hours |
+|--------|-------|
+| Total | 16h |
+| Day | 13h (9am–10pm) |
+| Night | 3h (10pm–1am) |
+| Weekday | 15h |
+| Weekend | 1h (Sat 12am–1am) |
 
 ## Run locally
 
@@ -19,11 +35,9 @@ PORT=4177 BASE_PATH=/ pnpm dev
 
 Open `http://localhost:4177`.
 
-## First-time setup on your phone
+## First-time setup
 
-1. Open the app and allow location access
-2. Tap **Use my current location as Tony** while standing at work
-3. Keep **Auto-track by location** and **Auto-add finished shifts to Google Calendar** on
-4. Leave the page open (or add to Home Screen) while you work
-
-Manual **Clock in / Clock out** always works if GPS is flaky.
+1. Create an event with a name + from/till times, **or** clock in at Tony
+2. When the event ends, review day / night / weekend totals
+3. Confirm Google Calendar to save the counted hours
+4. Optionally pin Tony’s location for auto tracking
