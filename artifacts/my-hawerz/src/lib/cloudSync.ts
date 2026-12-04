@@ -19,7 +19,17 @@ export type CloudSyncError =
   | "forbidden"
   | "network"
   | "bad_response"
-  | "push_failed";
+  | "push_failed"
+  | "storage_unavailable";
+
+/** Cursor Apps gate — finish sign-in then return to hawerz. */
+export function cursorAuthorizeUrl(): string {
+  if (typeof window === "undefined") return "/";
+  const returnTo = encodeURIComponent(
+    `${window.location.pathname}${window.location.search}` || "/",
+  );
+  return `https://cursor.com/api/apps-gate/authorize?login=grok&apex=apps.grok.bot&slug=hawerz&return_to=${returnTo}`;
+}
 
 export type CloudFetchResult =
   | { ok: true; snap: CloudSnapshot }
@@ -60,6 +70,13 @@ function mapHttpError(
   const err = String(data?.error || "");
   if (err === "identity_required" || err === "identity_unavailable") {
     return "unauthorized";
+  }
+  if (
+    err === "storage_unavailable" ||
+    err === "server_pepper_unset" ||
+    status === 503
+  ) {
+    return "storage_unavailable";
   }
   return "bad_response";
 }
@@ -175,15 +192,17 @@ export function reconcileCloudPull(
 export function syncErrorMessage(error: CloudSyncError): string {
   switch (error) {
     case "not_signed_in":
-      return "Sync needs Cursor sign-in — open hawerz, tap Sign in / Open this app, then Sync again";
+      return "Not signed in — tap “Sign in to Cursor”, then Sync on phone and desktop";
     case "unauthorized":
-      return "Sync failed — open hawerz signed in to Cursor (Private app), then try Sync again";
+      return "Not signed in — tap “Sign in to Cursor” (same account on both devices), then Sync";
     case "forbidden":
-      return "Sync blocked — use the same Cursor account that owns this Private app";
+      return "Sync blocked — use the same Cursor account on phone and desktop";
     case "network":
       return "Sync failed — check your connection and try again";
     case "push_failed":
       return "Pulled cloud hours, but upload failed — try Sync again";
+    case "storage_unavailable":
+      return "Cloud storage unavailable — try Sync again in a minute";
     default:
       return "Sync failed — hard-refresh both devices and try Sync again";
   }

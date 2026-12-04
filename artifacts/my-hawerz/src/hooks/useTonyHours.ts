@@ -185,7 +185,7 @@ export function useTonyHours() {
       0,
     );
     setMessage(
-      `Synced — ${result.snap.state.events.length} event(s), ${days} day(s) on both devices`,
+      `Synced v${result.snap.version} — ${result.snap.state.events.length} event(s), ${days} day(s). Match this version on the other device.`,
     );
   }, [pullAndReconcile]);
 

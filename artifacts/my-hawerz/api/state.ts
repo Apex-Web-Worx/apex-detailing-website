@@ -118,8 +118,17 @@ function sha256Hex(message: string): string {
 }
 
 /** Per signed-in viewer vault; pepper is server-only. */
+function syncPepper(): string | null {
+  const pepper = env("HAWERZ_SYNC_KEY");
+  if (pepper.length >= 16) return pepper;
+  // Local vite without secrets may use a fixed pepper; production must set one.
+  if (!hasDatabase()) return "hawerz-local-dev-pepper";
+  return null;
+}
+
 function vaultIdFor(sub: string): string {
-  const pepper = env("HAWERZ_SYNC_KEY") || "hawerz-unpeppered";
+  const pepper = syncPepper();
+  if (!pepper) throw new Error("server_pepper_unset");
   return sha256Hex(`hawerz-vault-v3:${pepper}:${sub}`).slice(0, 40);
 }
 
@@ -142,20 +151,37 @@ function rateMem(key: string, limit: number, windowMs = 60_000): boolean {
   return true;
 }
 
+function hasDatabase(): boolean {
+  return Boolean(env("DATABASE_URL"));
+}
+
+/** Local vite only. Never use process memory when DATABASE_URL is set —
+ * that would make phone and desktop talk to different empty stores. */
+function allowMemoryFallback(): boolean {
+  return !hasDatabase();
+}
+
 async function getSql(): Promise<SqlFn | null> {
   const databaseUrl = env("DATABASE_URL");
-  if (!databaseUrl || sqlFailed) return null;
+  if (!databaseUrl) return null;
   if (sqlFn) return sqlFn;
   try {
     const mod = await import("@neondatabase/serverless");
     const client = mod.neon(databaseUrl);
     sqlFn = {
-      query: async (text, params = []) =>
-        (await client.query(text, params)) as Record<string, unknown>[],
+      query: async (text, params = []) => {
+        const result = await client.query(text, params);
+        if (Array.isArray(result)) {
+          return result as Record<string, unknown>[];
+        }
+        const rows = (result as { rows?: Record<string, unknown>[] })?.rows;
+        return Array.isArray(rows) ? rows : [];
+      },
     };
+    sqlFailed = false;
     return sqlFn;
   } catch {
-    sqlFailed = true;
+    sqlFn = undefined;
     return null;
   }
 }
@@ -164,12 +190,19 @@ async function sql(
   text: string,
   params: unknown[] = [],
 ): Promise<Record<string, unknown>[] | null> {
-  const client = await getSql();
-  if (!client) return null;
-  return client.query(text, params);
+  try {
+    const client = await getSql();
+    if (!client) return null;
+    return await client.query(text, params);
+  } catch {
+    // Drop cached client so the next request retries the DB.
+    sqlFn = undefined;
+    return null;
+  }
 }
 
 async function ensureSchema(): Promise<boolean> {
+  if (!hasDatabase()) return allowMemoryFallback();
   const ok = await sql(`create table if not exists app_state (
     id text primary key,
     payload jsonb not null,
@@ -177,16 +210,18 @@ async function ensureSchema(): Promise<boolean> {
     updated_at timestamptz not null default now()
   )`);
   if (ok === null) return false;
-  await sql(`create table if not exists api_rate_limits (
+  const rates = await sql(`create table if not exists api_rate_limits (
     id text primary key,
     hit_count integer not null default 0,
     window_start timestamptz not null default now()
   )`);
-  await sql(`create table if not exists vault_owner (
+  if (rates === null) return false;
+  const owners = await sql(`create table if not exists vault_owner (
     vault_id text primary key,
     owner_sub text not null,
     updated_at timestamptz not null default now()
   )`);
+  if (owners === null) return false;
   return true;
 }
 
@@ -288,6 +323,12 @@ async function assertOwner(sub: string): Promise<Response | null> {
   const id = vaultIdFor(sub);
   const ready = await ensureSchema();
   if (!ready) {
+    if (!allowMemoryFallback()) {
+      return Response.json(
+        { ok: false, error: "storage_unavailable" },
+        { status: 503, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
     const existing = memOwners.get(id);
     if (!existing) {
       memOwners.set(id, sub);
@@ -301,10 +342,27 @@ async function assertOwner(sub: string): Promise<Response | null> {
     }
     return null;
   }
+  if (!hasDatabase()) {
+    const existing = memOwners.get(id);
+    if (!existing) memOwners.set(id, sub);
+    else if (existing !== sub) {
+      return Response.json(
+        { ok: false, error: "wrong_owner" },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    return null;
+  }
   const rows = await sql(
     "select owner_sub from vault_owner where vault_id = $1",
     [id],
   );
+  if (!rows) {
+    return Response.json(
+      { ok: false, error: "storage_unavailable" },
+      { status: 503, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   const owner = rows?.[0]?.owner_sub ? String(rows[0].owner_sub) : "";
   if (!owner) {
     await sql(
@@ -356,6 +414,23 @@ async function gate(
       error: "client_secrets_rejected",
       hint: "use_cursor_sign_in",
     });
+  }
+  if (!syncPepper()) {
+    return json(request, 503, {
+      ok: false,
+      error: "server_pepper_unset",
+      hint: "set_HAWERZ_SYNC_KEY",
+    });
+  }
+  if (hasDatabase()) {
+    const ready = await ensureSchema();
+    if (!ready) {
+      return json(request, 503, {
+        ok: false,
+        error: "storage_unavailable",
+        hint: "database_unreachable",
+      });
+    }
   }
   const viewer = await requireViewer(request);
   if (viewer instanceof Response) return viewer;
@@ -447,12 +522,19 @@ async function readRow(
   updatedAt: string;
 } | null> {
   const ready = await ensureSchema();
-  if (!ready) return mem.get(id) || null;
+  if (!ready) {
+    if (!allowMemoryFallback()) return null;
+    return mem.get(id) || null;
+  }
+  if (!hasDatabase()) return mem.get(id) || null;
   const rows = await sql(
     "select payload, version, updated_at from app_state where id = $1",
     [id],
   );
-  if (!rows) return mem.get(id) || null;
+  if (!rows) {
+    if (!allowMemoryFallback()) return null;
+    return mem.get(id) || null;
+  }
   const row = rows[0];
   if (!row) return null;
   const payload =
@@ -477,42 +559,54 @@ async function writeRow(
   const updatedAt = new Date().toISOString();
   const scrubbed = scrub(payload);
   const ready = await ensureSchema();
-  if (!ready) {
+  if (!ready || !hasDatabase()) {
+    if (!allowMemoryFallback()) {
+      throw new Error("storage_unavailable");
+    }
     mem.set(id, { payload: scrubbed, version, updatedAt });
     return updatedAt;
   }
   const existing = await readRow(id);
-  if (!existing) {
-    await sql(
-      `insert into app_state (id, payload, version, updated_at)
-       values ($1, $2::jsonb, $3, now())
-       on conflict (id) do update
-         set payload = excluded.payload,
-             version = excluded.version,
-             updated_at = now()`,
-      [id, JSON.stringify(scrubbed), version],
-    );
-  } else {
-    await sql(
-      `update app_state
-       set payload = $2::jsonb, version = $3, updated_at = now()
-       where id = $1`,
-      [id, JSON.stringify(scrubbed), version],
-    );
-  }
+  const wrote = !existing
+    ? await sql(
+        `insert into app_state (id, payload, version, updated_at)
+         values ($1, $2::jsonb, $3, now())
+         on conflict (id) do update
+           set payload = excluded.payload,
+               version = excluded.version,
+               updated_at = now()`,
+        [id, JSON.stringify(scrubbed), version],
+      )
+    : await sql(
+        `update app_state
+         set payload = $2::jsonb, version = $3, updated_at = now()
+         where id = $1`,
+        [id, JSON.stringify(scrubbed), version],
+      );
+  if (wrote === null) throw new Error("storage_unavailable");
   mem.set(id, { payload: scrubbed, version, updatedAt });
   return updatedAt;
 }
 
 async function ensureSeeded(id: string) {
   const existing = await readRow(id);
+  if (hasDatabase() && existing === null && !allowMemoryFallback()) {
+    // Distinguish "no row" (sql returned []) from "db down" (sql returned null).
+    const probe = await sql(
+      "select 1 as ok from app_state where id = $1",
+      [id],
+    );
+    if (probe === null) throw new Error("storage_unavailable");
+  }
   if (existing) {
     const events = existing.payload.events;
     if (Array.isArray(events) && events.length > 0) return existing;
   }
   const seed = scrub(destinySeed());
   await writeRow(id, seed, existing ? existing.version + 1 : 1);
-  return (await readRow(id))!;
+  const again = await readRow(id);
+  if (!again) throw new Error("storage_unavailable");
+  return again;
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
@@ -532,7 +626,11 @@ export async function GET(request: Request): Promise<Response> {
       updatedAt: row.updatedAt,
       state: scrub(row.payload),
     });
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg === "storage_unavailable" || msg === "server_pepper_unset") {
+      return json(request, 503, { ok: false, error: msg });
+    }
     return json(request, 500, { ok: false, error: "read_failed" });
   }
 }
@@ -575,7 +673,11 @@ export async function PUT(request: Request): Promise<Response> {
       version: nextVersion,
       updatedAt,
     });
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg === "storage_unavailable" || msg === "server_pepper_unset") {
+      return json(request, 503, { ok: false, error: msg });
+    }
     return json(request, 500, { ok: false, error: "write_failed" });
   }
 }

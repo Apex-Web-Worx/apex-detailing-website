@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AppSettings } from "@/lib/storage";
+import { cursorAuthorizeUrl } from "@/lib/cloudSync";
 import {
   ensureBrowserNotificationPermission,
   formatHourAlerts,
@@ -99,6 +100,15 @@ export function SettingsPanel({
           Cursor sign-in if asked. 3) Tap Sync on both. Use the same Cursor
           account.
         </p>
+        <button
+          type="button"
+          onClick={() => {
+            window.location.assign(cursorAuthorizeUrl());
+          }}
+          className="tap min-h-11 w-full rounded-xl border border-[var(--line)] text-sm font-semibold"
+        >
+          Sign in to Cursor (required on phone)
+        </button>
         {onSyncNow ? (
           <button
             type="button"
