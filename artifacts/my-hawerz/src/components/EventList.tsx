@@ -11,13 +11,11 @@ import {
 export function EventList({
   events,
   now,
-  timeZone,
   onOpen,
   onDelete,
 }: {
   events: HourEvent[];
   now: Date;
-  timeZone?: string | null;
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
   onCalendarDay?: (eventId: string, dayId: string) => void;
@@ -34,9 +32,12 @@ export function EventList({
     <ul className="space-y-2">
       {events.map((event) => {
         const phase = eventPhase(event);
-        const split = eventSplit(event, now, timeZone);
+        const split = eventSplit(event, now, event.workplaceTimeZone);
         const travelBits = event.days.flatMap((d) => flyTags(d));
         const done = event.days.filter((d) => dayPhase(d) === "finished").length;
+        const city =
+          event.workplaceAddress?.split(",")[0]?.trim() ||
+          (event.workplaceName !== "Workplace" ? event.workplaceName : null);
 
         return (
           <li key={event.id} className="glass overflow-hidden rounded-2xl transition active:scale-[0.99]">
@@ -60,6 +61,7 @@ export function EventList({
                   ) : null}
                 </div>
                 <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  {city ? `${city} · ` : ""}
                   {event.rangeStart && event.rangeEnd
                     ? `${event.rangeStart.slice(5)} → ${event.rangeEnd.slice(5)} · `
                     : ""}

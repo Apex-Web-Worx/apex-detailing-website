@@ -12,6 +12,7 @@ import {
   formatDuration,
   formatLocalDate,
   parseLocalDate,
+  workplaceForEvent,
   type EventDay,
   type HourEvent,
 } from "@/lib/hours";
@@ -79,7 +80,11 @@ export function EventClockPage({
   onBack: () => void;
 }) {
   const now = useNow(1000);
-  const workTz = effectiveTimeZone(tracker.settings.workplace.timeZone);
+  const place = useMemo(
+    () => workplaceForEvent(event, tracker.settings.workplace),
+    [event, tracker.settings.workplace],
+  );
+  const workTz = effectiveTimeZone(place.timeZone);
   const activeDayId =
     event.activeDayId && event.days.some((d) => d.id === event.activeDayId)
       ? event.activeDayId
@@ -110,10 +115,20 @@ export function EventClockPage({
 
   const distanceLabel = useMemo(() => {
     if (!tracker.fix) return null;
-    const meters = distanceMeters(tracker.fix, tracker.settings.workplace);
+    if (
+      typeof event.workplaceLat !== "number" ||
+      typeof event.workplaceLng !== "number"
+    ) {
+      return null;
+    }
+    const meters = distanceMeters(tracker.fix, place);
     if (meters < 1000) return `${Math.round(meters)} m`;
     return `${(meters / 1000).toFixed(1)} km`;
-  }, [tracker.fix, tracker.settings.workplace]);
+  }, [tracker.fix, place, event.workplaceLat, event.workplaceLng]);
+
+  const cityLabel =
+    place.address?.split(",")[0]?.trim() ||
+    (place.name !== "Workplace" ? place.name : null);
 
   return (
     <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-8 pt-3">
@@ -132,12 +147,22 @@ export function EventClockPage({
         </h1>
         <p className="mt-1 text-xs text-[var(--muted)]">
           {[
+            cityLabel,
             distanceLabel ? `${distanceLabel} away` : null,
             `Times in ${workTz} (${shortTimeZoneLabel(workTz)})`,
           ]
             .filter(Boolean)
             .join(" · ")}
         </p>
+        {!event.workplaceAddress ? (
+          <button
+            type="button"
+            onClick={() => tracker.pinEventPlaceHere(event.id)}
+            className="tap mt-2 text-xs font-semibold text-[var(--day)]"
+          >
+            Pin city from my location
+          </button>
+        ) : null}
       </header>
 
       {tracker.message ? (

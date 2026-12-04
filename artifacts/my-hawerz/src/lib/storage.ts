@@ -107,7 +107,18 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
   return {
     id: (raw.id as string) || `ev_${Date.now().toString(36)}`,
     name: (raw.name as string) || (raw.workplaceName as string) || "Event",
-    workplaceName: (raw.workplaceName as string) || "Tony",
+    workplaceName: (raw.workplaceName as string) || "Workplace",
+    workplaceAddress: (raw.workplaceAddress as string | null | undefined) ?? null,
+    workplaceLat:
+      typeof raw.workplaceLat === "number" ? raw.workplaceLat : null,
+    workplaceLng:
+      typeof raw.workplaceLng === "number" ? raw.workplaceLng : null,
+    workplaceTimeZone:
+      (raw.workplaceTimeZone as string | null | undefined) ?? null,
+    workplaceRadiusMeters:
+      typeof raw.workplaceRadiusMeters === "number"
+        ? raw.workplaceRadiusMeters
+        : null,
     days,
     rangeStart: (raw.rangeStart as string | null) ?? null,
     rangeEnd: (raw.rangeEnd as string | null) ?? null,

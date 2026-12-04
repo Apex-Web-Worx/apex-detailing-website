@@ -6,8 +6,13 @@ import { EventList } from "@/components/EventList";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { useNow } from "@/hooks/useNow";
 import { useTonyHours } from "@/hooks/useTonyHours";
-import { formatDuration, formatHoursDecimal, sumSplits } from "@/lib/hours";
-import { effectiveTimeZone } from "@/lib/tz";
+import {
+  formatDuration,
+  formatHoursDecimal,
+  sumSplits,
+  type EventPlaceInput,
+} from "@/lib/hours";
+import { browserTimeZone } from "@/lib/tz";
 
 function readRouteEventId(): string | null {
   const hash = window.location.hash.replace(/^#/, "");
@@ -37,8 +42,8 @@ export default function App() {
   }, []);
 
   const handleCreate = useCallback(
-    (name: string) => {
-      const event = tracker.createEvent(name);
+    (name: string, place: EventPlaceInput | null) => {
+      const event = tracker.createEvent(name, place);
       openEvent(event.id);
     },
     [tracker, openEvent],
@@ -52,10 +57,11 @@ export default function App() {
     [tracker.events, routeEventId],
   );
 
-  const workTz = effectiveTimeZone(tracker.settings.workplace.timeZone);
+  // Home week strip uses the phone zone; each event uses its own city zone.
+  const homeTz = browserTimeZone();
   const weekSplit = useMemo(
-    () => sumSplits(tracker.weekEvents, now, workTz),
-    [tracker.weekEvents, now, workTz],
+    () => sumSplits(tracker.weekEvents, now, homeTz),
+    [tracker.weekEvents, now, homeTz],
   );
 
   if (routeEventId && routeEvent) {
@@ -206,7 +212,6 @@ export default function App() {
         <EventList
           events={tracker.events.slice(0, 40)}
           now={now}
-          timeZone={workTz}
           onOpen={openEvent}
           onDelete={tracker.deleteEvent}
         />
@@ -215,7 +220,7 @@ export default function App() {
       <details className="group mb-2">
         <summary className="tap list-none cursor-pointer rounded-2xl border border-[var(--line)] bg-[var(--bg-1)]/50 px-4 py-3 text-sm font-semibold text-[var(--muted)] marker:content-none [&::-webkit-details-marker]:hidden">
           <span className="flex items-center justify-between">
-            Workplace
+            Settings
             <span className="text-xs transition group-open:rotate-180">▾</span>
           </span>
         </summary>
@@ -223,7 +228,6 @@ export default function App() {
           <SettingsPanel
             settings={tracker.settings}
             onChange={tracker.updateSettings}
-            onPinHere={tracker.pinWorkplaceHere}
             onPurgeCalendar={tracker.purgeCalendarEntries}
           />
         </div>

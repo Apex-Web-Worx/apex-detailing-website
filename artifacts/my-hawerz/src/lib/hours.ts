@@ -1,3 +1,5 @@
+import type { Workplace } from "./geo";
+
 /** Night window: 10:00 PM → 6:00 AM (workplace timezone when set). Weekend = Sat–Sun. */
 
 import { zonedParts, zonedWallTimeToUtc } from "./tz";
@@ -41,7 +43,15 @@ export type HourEvent = {
   id: string;
   /** e.g. "date with Destiny" */
   name: string;
+  /** Short place label used on calendar (usually city) */
   workplaceName: string;
+  /** Full address / city chosen when creating the event */
+  workplaceAddress?: string | null;
+  workplaceLat?: number | null;
+  workplaceLng?: number | null;
+  /** IANA zone for this event’s clocks; empty → phone zone */
+  workplaceTimeZone?: string | null;
+  workplaceRadiusMeters?: number | null;
   days: EventDay[];
   /** Inclusive range used to build days */
   rangeStart?: string | null;
@@ -71,6 +81,39 @@ export function eventPhase(
 
 export function newDayId(): string {
   return `day_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** Place chosen when creating an event (city / address + timezone). */
+export type EventPlaceInput = {
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+  timeZone: string;
+};
+
+/** Resolve geofence + timezone for an event (falls back to global workplace defaults). */
+export function workplaceForEvent(
+  event: HourEvent,
+  fallback: Workplace,
+): Workplace {
+  const hasCoords =
+    typeof event.workplaceLat === "number" &&
+    typeof event.workplaceLng === "number" &&
+    Number.isFinite(event.workplaceLat) &&
+    Number.isFinite(event.workplaceLng);
+  return {
+    name: event.workplaceName || fallback.name,
+    address: event.workplaceAddress ?? (hasCoords ? "" : fallback.address),
+    lat: hasCoords ? event.workplaceLat! : fallback.lat,
+    lng: hasCoords ? event.workplaceLng! : fallback.lng,
+    radiusMeters:
+      typeof event.workplaceRadiusMeters === "number" &&
+      event.workplaceRadiusMeters > 0
+        ? event.workplaceRadiusMeters
+        : fallback.radiusMeters,
+    timeZone: event.workplaceTimeZone?.trim() || "",
+  };
 }
 
 function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {

@@ -21,7 +21,9 @@ import {
   makeDaysFromRange,
   newEventId,
   sumSplits,
+  workplaceForEvent,
   type EventDay,
+  type EventPlaceInput,
   type HourEvent,
 } from "@/lib/hours";
 import {
@@ -124,26 +126,36 @@ export function useTonyHours() {
     );
   }, [state.events]);
 
-  const createEvent = useCallback((name: string): HourEvent => {
-    const prev = stateRef.current;
-    const days = makeDays(1);
-    const event: HourEvent = {
-      id: newEventId(),
-      name: name.trim() || "Untitled event",
-      workplaceName: prev.settings.workplace.name,
-      days,
-      activeDayId: days[0]!.id,
-      placeholderSyncedAt: null,
-    };
-    setState({
-      ...prev,
-      events: [event, ...prev.events],
-    });
-    setMessage(
-      `Created “${event.name}” — pick calendar dates to add a planned block (no times), then clock each day`,
-    );
-    return event;
-  }, []);
+  const createEvent = useCallback(
+    (name: string, place?: EventPlaceInput | null): HourEvent => {
+      const prev = stateRef.current;
+      const days = makeDays(1);
+      const event: HourEvent = {
+        id: newEventId(),
+        name: name.trim() || "Untitled event",
+        workplaceName: place?.name || "Workplace",
+        workplaceAddress: place?.address || null,
+        workplaceLat: place?.lat ?? null,
+        workplaceLng: place?.lng ?? null,
+        workplaceTimeZone: place?.timeZone || null,
+        workplaceRadiusMeters: prev.settings.workplace.radiusMeters,
+        days,
+        activeDayId: days[0]!.id,
+        placeholderSyncedAt: null,
+      };
+      setState({
+        ...prev,
+        events: [event, ...prev.events],
+      });
+      setMessage(
+        place?.address
+          ? `Created “${event.name}” in ${place.address.split(",")[0]} — pick calendar dates next`
+          : `Created “${event.name}” — pick calendar dates to add a planned block (no times), then clock each day`,
+      );
+      return event;
+    },
+    [],
+  );
 
   const setEventDayCount = useCallback((eventId: string, count: number) => {
     setState((prev) => {
@@ -647,44 +659,55 @@ export function useTonyHours() {
     }));
   }, []);
 
-  const pinWorkplaceHere = useCallback(async () => {
+  /** Pin the focused event’s place to the current GPS fix. */
+  const pinEventPlaceHere = useCallback(async (eventId: string) => {
     setStatus("locating");
     try {
       const here = await readCurrentPosition();
       setFix(here);
       let address = "Current location";
-      let timeZone = stateRef.current.settings.workplace.timeZone;
+      let timeZone = "";
+      let placeName = "Current location";
       try {
         const { reverseAddress, lookupTimeZone } = await import("@/lib/geocode");
         const [label, tz] = await Promise.all([
           reverseAddress(here.lat, here.lng),
           lookupTimeZone(here.lat, here.lng),
         ]);
-        if (label) address = label;
+        if (label) {
+          address = label;
+          placeName = label.split(",")[0]?.trim() || label;
+        }
         if (tz) timeZone = tz;
       } catch {
         /* keep fallbacks */
       }
-      updateSettings({
-        workplace: {
-          ...stateRef.current.settings.workplace,
-          lat: here.lat,
-          lng: here.lng,
-          address,
-          timeZone,
-        },
-      });
+      setState((prev) => ({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? {
+                ...e,
+                workplaceName: placeName,
+                workplaceAddress: address,
+                workplaceLat: here.lat,
+                workplaceLng: here.lng,
+                workplaceTimeZone: timeZone || e.workplaceTimeZone || null,
+              }
+            : e,
+        ),
+      }));
       setStatus("inside");
       setMessage(
         timeZone
-          ? `Workplace pinned — times use ${timeZone}`
-          : "Workplace pinned to your current location",
+          ? `Event place pinned — times use ${timeZone}`
+          : "Event place pinned to your current location",
       );
     } catch (err) {
       setStatus("error");
       setMessage(err instanceof Error ? err.message : "Location failed");
     }
-  }, [updateSettings]);
+  }, []);
 
   const deleteEvent = useCallback((id: string) => {
     setState((prev) => ({
@@ -923,7 +946,14 @@ export function useTonyHours() {
         };
         setFix(nextFix);
 
-        const workplace = stateRef.current.settings.workplace;
+        const focusEvent = stateRef.current.events.find(
+          (e) => e.id === geoFocusEventId,
+        );
+        if (!focusEvent) return;
+        const workplace = workplaceForEvent(
+          focusEvent,
+          stateRef.current.settings.workplace,
+        );
         const inside = isInsideWorkplace(nextFix, workplace);
         setStatus(inside ? "inside" : "outside");
 
@@ -1005,7 +1035,7 @@ export function useTonyHours() {
     clearScheduledEnd,
     logManualHours,
     updateSettings,
-    pinWorkplaceHere,
+    pinEventPlaceHere,
     deleteEvent,
     pushDayToCalendar,
     pushEventPlaceholder,
