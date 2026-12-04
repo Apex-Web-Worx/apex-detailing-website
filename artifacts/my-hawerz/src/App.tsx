@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CreateEventForm } from "@/components/CreateEventForm";
 import { EventClockPage } from "@/components/EventClockPage";
@@ -15,48 +16,74 @@ import {
 import { loadLastEventId, saveLastEventId } from "@/lib/storage";
 import { browserTimeZone } from "@/lib/tz";
 
-function readRouteEventId(): string | null {
+function readRoute(): { eventId: string | null; settings: boolean } {
   const hash = window.location.hash.replace(/^#/, "");
+  if (hash === "/settings" || hash.startsWith("/settings?")) {
+    return { eventId: null, settings: true };
+  }
   const match = /^\/event\/([^/]+)$/.exec(hash);
-  return match?.[1] ?? null;
+  return { eventId: match?.[1] ?? null, settings: false };
 }
 
-function initialRouteEventId(): string | null {
-  if (typeof window === "undefined") return null;
-  return readRouteEventId() || loadLastEventId();
+function initialRoute(): { eventId: string | null; settings: boolean } {
+  if (typeof window === "undefined") {
+    return { eventId: null, settings: false };
+  }
+  const route = readRoute();
+  if (route.settings) return route;
+  return {
+    eventId: route.eventId || loadLastEventId(),
+    settings: false,
+  };
 }
 
 export default function App() {
   const tracker = useTonyHours();
   const now = useNow(1000);
-  const [routeEventId, setRouteEventId] = useState<string | null>(
-    initialRouteEventId,
-  );
+  const [route, setRoute] = useState(initialRoute);
+  const routeEventId = route.eventId;
+  const showSettings = route.settings;
 
   useEffect(() => {
-    const onHash = () => setRouteEventId(readRouteEventId());
+    const onHash = () => setRoute(readRoute());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
   // Reopen the same event after leaving the site (no hash → restore last event).
   useEffect(() => {
+    if (showSettings) return;
     if (!routeEventId) return;
     saveLastEventId(routeEventId);
-    if (!readRouteEventId()) {
+    const current = readRoute();
+    if (!current.eventId && !current.settings) {
       window.location.hash = `/event/${routeEventId}`;
     }
-  }, [routeEventId]);
+  }, [routeEventId, showSettings]);
 
   const openEvent = useCallback((id: string) => {
     saveLastEventId(id);
     window.location.hash = `/event/${id}`;
   }, []);
 
+  const openSettings = useCallback(() => {
+    window.location.hash = "/settings";
+  }, []);
+
   const goHome = useCallback(() => {
     saveLastEventId(null);
     window.location.hash = "";
-    setRouteEventId(null);
+    setRoute({ eventId: null, settings: false });
+  }, []);
+
+  const leaveSettings = useCallback(() => {
+    const last = loadLastEventId();
+    if (last) {
+      window.location.hash = `/event/${last}`;
+      return;
+    }
+    window.location.hash = "";
+    setRoute({ eventId: null, settings: false });
   }, []);
 
   const handleCreate = useCallback(
@@ -77,14 +104,15 @@ export default function App() {
 
   // Deleted / missing event — drop resume pointer and fall back home.
   useEffect(() => {
+    if (showSettings) return;
     if (routeEventId && !routeEvent) {
       saveLastEventId(null);
-      if (readRouteEventId() === routeEventId) {
+      if (readRoute().eventId === routeEventId) {
         window.location.hash = "";
       }
-      setRouteEventId(null);
+      setRoute({ eventId: null, settings: false });
     }
-  }, [routeEventId, routeEvent]);
+  }, [routeEventId, routeEvent, showSettings]);
 
   // Home week strip uses the phone zone; each event uses its own city zone.
   const homeTz = browserTimeZone();
@@ -93,12 +121,33 @@ export default function App() {
     [tracker.weekEvents, now, homeTz],
   );
 
+  if (showSettings) {
+    return (
+      <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
+        <button
+          type="button"
+          onClick={leaveSettings}
+          className="tap mb-3 inline-flex min-h-11 items-center gap-2 px-1 text-sm font-semibold text-[var(--muted)]"
+        >
+          ← Back
+        </button>
+        <SettingsPanel
+          settings={tracker.settings}
+          onChange={tracker.updateSettings}
+          onPurgeCalendar={tracker.purgeCalendarEntries}
+          onTelegramTest={tracker.sendTelegramTest}
+        />
+      </div>
+    );
+  }
+
   if (routeEventId && routeEvent) {
     return (
       <EventClockPage
         event={routeEvent}
         tracker={tracker}
         onBack={goHome}
+        onOpenSettings={openSettings}
       />
     );
   }
@@ -109,6 +158,16 @@ export default function App() {
 
   return (
     <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
+      <div className="mb-3 flex items-center justify-end">
+        <button
+          type="button"
+          onClick={openSettings}
+          className="tap inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg-1)]/60 px-3 text-sm font-semibold"
+        >
+          <Settings className="h-4 w-4" />
+          Settings
+        </button>
+      </div>
       {tracker.pendingCalendarEvent ? (
         <motion.div
           initial={{ opacity: 0, y: -8 }}
@@ -231,22 +290,14 @@ export default function App() {
         />
       </section>
 
-      <details className="group mb-2">
-        <summary className="tap list-none cursor-pointer rounded-2xl border border-[var(--line)] bg-[var(--bg-1)]/50 px-4 py-3 text-sm font-semibold text-[var(--muted)] marker:content-none [&::-webkit-details-marker]:hidden">
-          <span className="flex items-center justify-between">
-            Settings
-            <span className="text-xs transition group-open:rotate-180">▾</span>
-          </span>
-        </summary>
-        <div className="mt-2">
-          <SettingsPanel
-            settings={tracker.settings}
-            onChange={tracker.updateSettings}
-            onPurgeCalendar={tracker.purgeCalendarEntries}
-            onTelegramTest={tracker.sendTelegramTest}
-          />
-        </div>
-      </details>
+      <button
+        type="button"
+        onClick={openSettings}
+        className="tap mb-2 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--bg-1)]/50 text-sm font-semibold"
+      >
+        <Settings className="h-4 w-4" />
+        Settings · alerts & Telegram
+      </button>
     </div>
   );
 }

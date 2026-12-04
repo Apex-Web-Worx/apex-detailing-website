@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, Play, Square } from "lucide-react";
+import { ArrowLeft, ChevronDown, Play, Settings, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { HourMeter } from "@/components/HourMeter";
 import { RangeCalendar } from "@/components/RangeCalendar";
@@ -76,10 +76,12 @@ export function EventClockPage({
   event,
   tracker,
   onBack,
+  onOpenSettings,
 }: {
   event: HourEvent;
   tracker: ReturnType<typeof useTonyHours>;
   onBack: () => void;
+  onOpenSettings?: () => void;
 }) {
   const now = useNow(1000);
   const place = useMemo(
@@ -134,14 +136,26 @@ export function EventClockPage({
 
   return (
     <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-8 pt-3">
-      <button
-        type="button"
-        onClick={onBack}
-        className="tap mb-3 inline-flex min-h-11 items-center gap-2 px-1 text-sm font-semibold text-[var(--muted)]"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Events
-      </button>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="tap inline-flex min-h-11 items-center gap-2 px-1 text-sm font-semibold text-[var(--muted)]"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Events
+        </button>
+        {onOpenSettings ? (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="tap inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--line)] px-3 text-sm font-semibold"
+          >
+            <Settings className="h-4 w-4" />
+            Settings
+          </button>
+        ) : null}
+      </div>
 
       <header className="mb-4">
         <h1 className="font-display text-[1.85rem] leading-[1.05] tracking-tight">
