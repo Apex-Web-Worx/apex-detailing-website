@@ -175,8 +175,8 @@ function hawerzApiPlugin(): Plugin {
       payload.reply_markup = {
         inline_keyboard: [
           [
-            { text: "Yes — keep going", url: keepUrl },
-            { text: "No — clock out", url: stopUrl },
+            { text: "✅ Yes — keep going", url: keepUrl },
+            { text: "🛑 No — clock out", url: stopUrl },
           ],
         ],
       };

@@ -1149,7 +1149,8 @@ export function useTonyHours() {
     let keepUrl: string | undefined;
     let stopUrl: string | undefined;
     let text =
-      "hawerz — test alert.\n\nAt 10h / 14h you’ll get Yes (keep going) / No (clock out) buttons here.";
+      "🧪 hawerz · test alert\n\n" +
+      "At 10h / 14h you’ll get ✅ Yes (keep going) / 🛑 No (clock out) buttons here.";
 
     let prompt: {
       eventId: string;
@@ -1171,8 +1172,9 @@ export function useTonyHours() {
       keepUrl = telegramDecisionUrl("keep", event.id, day.id, 10, nonce);
       stopUrl = telegramDecisionUrl("stop", event.id, day.id, 10, nonce);
       text =
-        `hawerz — test for live day “${event.name} / ${day.name}” only.\n\n` +
-        `Tap Yes to keep going, or No to clock out now.`;
+        `🧪 hawerz · live-day test\n` +
+        `📍 “${event.name} / ${day.name}”\n\n` +
+        `Tap ✅ Yes to keep going, or 🛑 No to clock out now.`;
       prompt = {
         eventId: event.id,
         dayId: day.id,
@@ -1263,7 +1265,7 @@ export function useTonyHours() {
 
       if (!event || !day) {
         setMessage("Couldn’t find that day on this phone");
-        replyTg("hawerz — couldn’t find that day on this phone.");
+        replyTg("⚠️ hawerz — couldn’t find that day on this phone.");
         return;
       }
 
@@ -1272,7 +1274,7 @@ export function useTonyHours() {
         if (!day.alertNonce || day.alertNonce !== nonce) {
           setMessage("That Yes/No link is expired — wait for the next ping");
           replyTg(
-            "hawerz — that Yes/No button expired. Wait for the next hour ping.",
+            "⌛ hawerz — that Yes/No button expired. Wait for the next hour ping.",
           );
           return;
         }
@@ -1288,7 +1290,7 @@ export function useTonyHours() {
         if (dayPhase(day) !== "running") {
           setMessage(`“${event.name} / ${day.name}” is not running anymore`);
           replyTg(
-            `hawerz — “${event.name} / ${day.name}” is already stopped.`,
+            `💤 hawerz — “${event.name} / ${day.name}” is already stopped.`,
           );
           return;
         }
@@ -1297,7 +1299,7 @@ export function useTonyHours() {
           `Clocked out from ${nonce ? "Telegram" : "app"} (${label}h) — “${event.name} / ${day.name}”`,
         );
         replyTg(
-          `hawerz — No selected. Clocked out “${event.name} / ${day.name}” at the ${label}h check.`,
+          `🛑 hawerz — clocked out “${event.name} / ${day.name}” at the ${label}h check.`,
         );
         return;
       }
@@ -1306,7 +1308,7 @@ export function useTonyHours() {
         `Yes — continuing past ${label}h (“${event.name} / ${day.name}”)`,
       );
       replyTg(
-        `hawerz — Yes selected. Still clocking “${event.name} / ${day.name}” past ${label}h.`,
+        `✅ hawerz — still clocking “${event.name} / ${day.name}” past ${label}h. Keep crushing it.`,
       );
     },
     [stopClock],

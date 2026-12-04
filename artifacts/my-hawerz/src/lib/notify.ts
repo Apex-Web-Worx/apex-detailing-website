@@ -233,8 +233,10 @@ export function milestoneMessage(
     title,
     body,
     telegram:
-      `hawerz — ${eventName} / ${dayName} hit ${label} hours.\n\n` +
-      `Yes = keep the clock running.\n` +
-      `No = clock out now.`,
+      `⏱️ hawerz · hour check\n` +
+      `📍 ${eventName} / ${dayName}\n` +
+      `🔥 Hit ${label} hours on the clock\n\n` +
+      `✅ Yes — keep the clock running\n` +
+      `🛑 No — clock out now`,
   };
 }
