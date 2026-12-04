@@ -1,11 +1,9 @@
 import type { Workplace } from "./geo";
-import type { HourEvent } from "./hours";
+import { makeDays, newDayId, type EventDay, type HourEvent } from "./hours";
 
 export type AppSettings = {
   workplace: Workplace;
-  /** Auto clock in/out from geofence while on an event clock page */
   geoTrackingEnabled: boolean;
-  /** When you stop the clock, open Google Calendar */
   autoAddToCalendar: boolean;
   autoDownloadIcs: boolean;
   exitGraceMinutes: number;
@@ -15,12 +13,12 @@ export type AppSettings = {
 export type AppState = {
   settings: AppSettings;
   events: HourEvent[];
-  /** Event currently being clocked (running) */
   activeEventId: string | null;
+  activeDayId: string | null;
 };
 
-const KEY = "my-hawerz.v3";
-const LEGACY_KEYS = ["tony-hours.v2", "tony-hours.v1"];
+const KEY = "my-hawerz.v4";
+const LEGACY_KEYS = ["my-hawerz.v3", "tony-hours.v2", "tony-hours.v1"];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   workplace: {
@@ -41,20 +39,51 @@ function blankState(): AppState {
     settings: structuredClone(DEFAULT_SETTINGS),
     events: [],
     activeEventId: null,
+    activeDayId: null,
   };
 }
 
-function normalizeEvent(raw: Partial<HourEvent> & { workplaceName?: string }): HourEvent {
+function legacyDayFromFlat(raw: Partial<HourEvent> & Record<string, unknown>): EventDay {
   return {
-    id: raw.id || `ev_${Date.now().toString(36)}`,
-    name: raw.name || raw.workplaceName || "Event",
-    workplaceName: raw.workplaceName || "Tony",
-    startedAt: raw.startedAt ?? null,
-    endedAt: raw.endedAt ?? null,
-    scheduledStartAt: raw.scheduledStartAt ?? null,
-    scheduledEndAt: raw.scheduledEndAt ?? null,
-    source: (raw.source as HourEvent["source"]) || "manual",
-    calendarSyncedAt: raw.calendarSyncedAt ?? null,
+    id: typeof raw.id === "string" ? `day_from_${raw.id}` : newDayId(),
+    name: "Day 1",
+    startedAt: (raw.startedAt as string | null) ?? null,
+    endedAt: (raw.endedAt as string | null) ?? null,
+    scheduledStartAt: (raw.scheduledStartAt as string | null) ?? null,
+    scheduledEndAt: (raw.scheduledEndAt as string | null) ?? null,
+    source: ((raw.source as EventDay["source"]) || "manual"),
+    calendarSyncedAt: (raw.calendarSyncedAt as string | null) ?? null,
+  };
+}
+
+function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): HourEvent {
+  let days: EventDay[] = Array.isArray(raw.days)
+    ? (raw.days as EventDay[]).map((d, i) => ({
+        id: d.id || newDayId(),
+        name: d.name || `Day ${i + 1}`,
+        startedAt: d.startedAt ?? null,
+        endedAt: d.endedAt ?? null,
+        scheduledStartAt: d.scheduledStartAt ?? null,
+        scheduledEndAt: d.scheduledEndAt ?? null,
+        source: d.source || "manual",
+        calendarSyncedAt: d.calendarSyncedAt ?? null,
+      }))
+    : [];
+
+  // Migrate flat clock fields → single Day 1
+  if (days.length === 0 && (raw.startedAt || raw.endedAt || raw.scheduledStartAt)) {
+    days = [legacyDayFromFlat(raw)];
+  }
+  if (days.length === 0) {
+    days = makeDays(1);
+  }
+
+  return {
+    id: (raw.id as string) || `ev_${Date.now().toString(36)}`,
+    name: (raw.name as string) || (raw.workplaceName as string) || "Event",
+    workplaceName: (raw.workplaceName as string) || "Tony",
+    days,
+    activeDayId: (raw.activeDayId as string | null) ?? days[0]?.id ?? null,
   };
 }
 
@@ -62,12 +91,14 @@ function migrateRaw(raw: string): AppState | null {
   try {
     const parsed = JSON.parse(raw) as {
       settings?: Partial<AppSettings>;
-      events?: Array<Partial<HourEvent>>;
-      sessions?: Array<Partial<HourEvent> & { workplaceName?: string }>;
+      events?: Array<Partial<HourEvent> & Record<string, unknown>>;
+      sessions?: Array<Partial<HourEvent> & Record<string, unknown>>;
       activeEventId?: string | null;
       activeSessionId?: string | null;
+      activeDayId?: string | null;
     };
     const list = parsed.events ?? parsed.sessions ?? [];
+    const events = list.map(normalizeEvent);
     return {
       settings: {
         ...DEFAULT_SETTINGS,
@@ -77,8 +108,9 @@ function migrateRaw(raw: string): AppState | null {
           ...parsed.settings?.workplace,
         },
       },
-      events: list.map(normalizeEvent),
+      events,
       activeEventId: parsed.activeEventId ?? parsed.activeSessionId ?? null,
+      activeDayId: parsed.activeDayId ?? null,
     };
   } catch {
     return null;

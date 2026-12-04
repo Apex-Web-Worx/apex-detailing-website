@@ -1,6 +1,6 @@
-import type { HourEvent } from "./hours";
+import type { EventDay, HourEvent } from "./hours";
 import {
-  eventSplit,
+  daySplit,
   formatDuration,
   formatHoursDecimal,
   summarizeSplit,
@@ -27,19 +27,20 @@ export function toGoogleDates(start: Date, end: Date): string {
   return `${toIcsUtc(start)}/${toIcsUtc(end)}`;
 }
 
-export function eventTitle(event: HourEvent): string {
-  const split = eventSplit(event);
+export function dayTitle(event: HourEvent, day: EventDay): string {
+  const split = daySplit(day);
   const weekend =
     split.weekendMs > 0
       ? ` · weekend ${formatDuration(split.weekendMs)}`
       : "";
-  return `${event.name} — ${formatDuration(split.totalMs)} (night ${formatDuration(split.nightMs)}${weekend})`;
+  return `${event.name} — ${day.name} — ${formatDuration(split.totalMs)} (night ${formatDuration(split.nightMs)}${weekend})`;
 }
 
-export function eventDescription(event: HourEvent): string {
-  const split = eventSplit(event);
-  const lines = [
+export function dayDescription(event: HourEvent, day: EventDay): string {
+  const split = daySplit(day);
+  return [
     `Event: ${event.name}`,
+    `Day: ${day.name}`,
     `Workplace: ${event.workplaceName}`,
     "",
     "Hours counted:",
@@ -49,34 +50,36 @@ export function eventDescription(event: HourEvent): string {
     `  Weekday: ${formatDuration(split.weekdayMs)} (${formatHoursDecimal(split.weekdayMs)} h)`,
     `  Weekend: ${formatDuration(split.weekendMs)} (${formatHoursDecimal(split.weekendMs)} h)`,
     "",
-    `Started: ${event.startedAt ? new Date(event.startedAt).toLocaleString() : "—"}`,
-    `Ended: ${event.endedAt ? new Date(event.endedAt).toLocaleString() : "in progress"}`,
-    `Source: ${event.source}`,
+    `Started: ${day.startedAt ? new Date(day.startedAt).toLocaleString() : "—"}`,
+    `Ended: ${day.endedAt ? new Date(day.endedAt).toLocaleString() : "in progress"}`,
+    `Source: ${day.source}`,
     "",
     summarizeSplit(split),
-  ];
-  return lines.join("\n");
+  ].join("\n");
 }
 
-export function buildGoogleCalendarUrl(event: HourEvent): string | null {
-  if (!event.startedAt || !event.endedAt) return null;
-  const start = new Date(event.startedAt);
-  const end = new Date(event.endedAt);
+export function buildGoogleCalendarUrl(
+  event: HourEvent,
+  day: EventDay,
+): string | null {
+  if (!day.startedAt || !day.endedAt) return null;
+  const start = new Date(day.startedAt);
+  const end = new Date(day.endedAt);
   const params = new URLSearchParams({
     action: "TEMPLATE",
-    text: eventTitle(event),
+    text: dayTitle(event, day),
     dates: toGoogleDates(start, end),
-    details: eventDescription(event),
+    details: dayDescription(event, day),
     location: event.workplaceName,
   });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
-export function buildIcsEvent(event: HourEvent): string | null {
-  if (!event.startedAt || !event.endedAt) return null;
-  const start = new Date(event.startedAt);
-  const end = new Date(event.endedAt);
-  const uid = `${event.id}@my-hawerz`;
+export function buildIcsEvent(event: HourEvent, day: EventDay): string | null {
+  if (!day.startedAt || !day.endedAt) return null;
+  const start = new Date(day.startedAt);
+  const end = new Date(day.endedAt);
+  const uid = `${event.id}-${day.id}@my-hawerz`;
   const stamp = toIcsUtc(new Date());
   const escape = (s: string) =>
     s
@@ -96,8 +99,8 @@ export function buildIcsEvent(event: HourEvent): string | null {
     `DTSTAMP:${stamp}`,
     `DTSTART:${toIcsUtc(start)}`,
     `DTEND:${toIcsUtc(end)}`,
-    `SUMMARY:${escape(eventTitle(event))}`,
-    `DESCRIPTION:${escape(eventDescription(event))}`,
+    `SUMMARY:${escape(dayTitle(event, day))}`,
+    `DESCRIPTION:${escape(dayDescription(event, day))}`,
     `LOCATION:${escape(event.workplaceName)}`,
     "END:VEVENT",
     "END:VCALENDAR",
@@ -105,15 +108,18 @@ export function buildIcsEvent(event: HourEvent): string | null {
   ].join("\r\n");
 }
 
-export function downloadIcs(event: HourEvent): boolean {
-  const ics = buildIcsEvent(event);
+export function downloadIcs(event: HourEvent, day: EventDay): boolean {
+  const ics = buildIcsEvent(event, day);
   if (!ics) return false;
   const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  const slug = event.name.replace(/\s+/g, "-").toLowerCase().slice(0, 40);
-  a.download = `${slug || "event"}-${event.id}.ics`;
+  const slug = `${event.name}-${day.name}`
+    .replace(/\s+/g, "-")
+    .toLowerCase()
+    .slice(0, 50);
+  a.download = `${slug || "event"}-${day.id}.ics`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -121,8 +127,8 @@ export function downloadIcs(event: HourEvent): boolean {
   return true;
 }
 
-export function openGoogleCalendar(event: HourEvent): boolean {
-  const url = buildGoogleCalendarUrl(event);
+export function openGoogleCalendar(event: HourEvent, day: EventDay): boolean {
+  const url = buildGoogleCalendarUrl(event, day);
   if (!url) return false;
   window.open(url, "_blank", "noopener,noreferrer");
   return true;

@@ -1,5 +1,6 @@
 import { CalendarPlus, ChevronRight, Trash2 } from "lucide-react";
 import {
+  dayPhase,
   eventPhase,
   eventSplit,
   formatDuration,
@@ -11,19 +12,18 @@ export function EventList({
   now,
   onOpen,
   onDelete,
-  onCalendar,
+  onCalendarDay,
 }: {
   events: HourEvent[];
   now: Date;
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
-  onCalendar: (id: string) => void;
+  onCalendarDay: (eventId: string, dayId: string) => void;
 }) {
   if (events.length === 0) {
     return (
       <p className="text-sm text-[var(--muted)]">
-        No events yet. Create one like “date with Destiny”, then clock time on
-        its page.
+        No events yet. Create one, set Day 1 / Day 2…, then clock each day.
       </p>
     );
   }
@@ -33,6 +33,7 @@ export function EventList({
       {events.map((event) => {
         const phase = eventPhase(event);
         const split = eventSplit(event, now);
+        const finishedDays = event.days.filter((d) => dayPhase(d) === "finished");
 
         return (
           <li
@@ -47,11 +48,9 @@ export function EventList({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-semibold">{event.name}</p>
-                  {phase === "ready" ? (
-                    <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Ready
-                    </span>
-                  ) : null}
+                  <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                    {event.days.length} day{event.days.length === 1 ? "" : "s"}
+                  </span>
                   {phase === "running" ? (
                     <span className="rounded-md bg-[var(--live)]/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--live)]">
                       Clocking
@@ -62,70 +61,41 @@ export function EventList({
                       Done
                     </span>
                   ) : null}
-                  {split.weekendMs > 0 ? (
-                    <span className="rounded-md bg-[#c4a5ff]/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#c4a5ff]">
-                      Weekend
-                    </span>
-                  ) : null}
-                  {split.nightMs > 0 ? (
-                    <span className="rounded-md bg-[var(--night)]/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--night)]">
-                      Night
-                    </span>
-                  ) : null}
                 </div>
                 <p className="mt-1 text-sm text-[var(--muted)]">
-                  {phase === "ready"
-                    ? "Tap to open clock page"
-                    : event.startedAt
-                      ? `${new Date(event.startedAt).toLocaleString(undefined, {
-                          weekday: "short",
-                          month: "short",
-                          day: "numeric",
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })} → ${
-                          event.endedAt
-                            ? new Date(event.endedAt).toLocaleString(undefined, {
-                                weekday: "short",
-                                hour: "numeric",
-                                minute: "2-digit",
-                              })
-                            : "now"
-                        }`
-                      : ""}
+                  {event.days.map((d) => d.name).join(" · ")}
                 </p>
-                {phase !== "ready" ? (
-                  <p className="font-mono-num mt-2 text-sm">
-                    {formatDuration(split.totalMs)} total
-                    <span className="text-[var(--muted)]"> · </span>
-                    <span className="text-[var(--day)]">
-                      day {formatDuration(split.dayMs)}
-                    </span>
-                    <span className="text-[var(--muted)]"> · </span>
-                    <span className="text-[var(--night)]">
-                      night {formatDuration(split.nightMs)}
-                    </span>
-                    <span className="text-[var(--muted)]"> · </span>
-                    <span className="text-[#c4a5ff]">
-                      weekend {formatDuration(split.weekendMs)}
-                    </span>
-                  </p>
-                ) : null}
+                <p className="font-mono-num mt-2 text-sm">
+                  {formatDuration(split.totalMs)} total
+                  <span className="text-[var(--muted)]"> · </span>
+                  <span className="text-[var(--day)]">
+                    day {formatDuration(split.dayMs)}
+                  </span>
+                  <span className="text-[var(--muted)]"> · </span>
+                  <span className="text-[var(--night)]">
+                    night {formatDuration(split.nightMs)}
+                  </span>
+                  <span className="text-[var(--muted)]"> · </span>
+                  <span className="text-[#c4a5ff]">
+                    weekend {formatDuration(split.weekendMs)}
+                  </span>
+                </p>
               </div>
               <ChevronRight className="mt-1 h-5 w-5 shrink-0 text-[var(--muted)]" />
             </button>
 
             <div className="flex flex-wrap items-center gap-2">
-              {phase === "finished" ? (
+              {finishedDays.slice(0, 3).map((day) => (
                 <button
+                  key={day.id}
                   type="button"
-                  onClick={() => onCalendar(event.id)}
+                  onClick={() => onCalendarDay(event.id, day.id)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold transition hover:bg-white/5"
                 >
                   <CalendarPlus className="h-3.5 w-3.5" />
-                  Add to calendar
+                  {day.name}
                 </button>
-              ) : null}
+              ))}
               <button
                 type="button"
                 onClick={() => onDelete(event.id)}

@@ -5,9 +5,11 @@ import { useNow } from "@/hooks/useNow";
 import type { useTonyHours } from "@/hooks/useTonyHours";
 import { distanceMeters } from "@/lib/geo";
 import {
-  eventPhase,
+  dayPhase,
+  daySplit,
   eventSplit,
   formatDuration,
+  type EventDay,
   type HourEvent,
 } from "@/lib/hours";
 
@@ -32,9 +34,16 @@ export function EventClockPage({
   onBack: () => void;
 }) {
   const now = useNow(1000);
-  const phase = eventPhase(event);
-  const split = useMemo(() => eventSplit(event, now), [event, now]);
+  const selectedDay: EventDay =
+    event.days.find((d) => d.id === event.activeDayId) ?? event.days[0]!;
+  const phase = dayPhase(selectedDay);
+  const dayHours = useMemo(
+    () => daySplit(selectedDay, now),
+    [selectedDay, now],
+  );
+  const eventHours = useMemo(() => eventSplit(event, now), [event, now]);
 
+  const [dayCount, setDayCount] = useState(event.days.length);
   const [pickedStart, setPickedStart] = useState(() =>
     toLocalInputValue(new Date()),
   );
@@ -46,6 +55,10 @@ export function EventClockPage({
     return () => setGeoFocus(null);
   }, [event.id, setGeoFocus]);
 
+  useEffect(() => {
+    setDayCount(event.days.length);
+  }, [event.days.length]);
+
   const distanceLabel = useMemo(() => {
     if (!tracker.fix) return null;
     const meters = distanceMeters(tracker.fix, tracker.settings.workplace);
@@ -55,44 +68,14 @@ export function EventClockPage({
 
   const statusLine =
     phase === "running"
-      ? event.scheduledEndAt
-        ? `Clock running — auto-closes ${new Date(event.scheduledEndAt).toLocaleString()}`
-        : "Clock running — keeps going until you stop or set a close time"
+      ? selectedDay.scheduledEndAt
+        ? `Clocking ${selectedDay.name} — auto-closes ${new Date(selectedDay.scheduledEndAt).toLocaleString()}`
+        : `Clocking ${selectedDay.name} — stops when you close it`
       : phase === "finished"
-        ? "Finished — hours counted"
-        : event.scheduledStartAt
-          ? `Scheduled — auto-starts ${new Date(event.scheduledStartAt).toLocaleString()}`
-          : tracker.status === "inside"
-            ? "At Tony — auto-start available"
-            : tracker.status === "outside"
-              ? "Away from Tony"
-              : tracker.status === "denied"
-                ? "Location off — start manually or pick a time"
-                : "Ready to start the clock";
-
-  function startNow() {
-    tracker.startClock(event.id, {
-      source: "manual",
-      scheduledEndAt: event.scheduledEndAt ?? null,
-    });
-  }
-
-  function startPicked() {
-    const d = new Date(pickedStart);
-    if (Number.isNaN(d.getTime())) return;
-    // Past/now → start counting from that time. Future → auto-start when reached.
-    tracker.scheduleStart(event.id, d.toISOString());
-  }
-
-  function setCloseTime() {
-    const d = new Date(pickedEnd);
-    if (Number.isNaN(d.getTime())) return;
-    tracker.scheduleEnd(event.id, d.toISOString());
-  }
-
-  function stopNow() {
-    tracker.stopClock(event.id, { allowPopup: true });
-  }
+        ? `${selectedDay.name} finished — hours counted`
+        : selectedDay.scheduledStartAt
+          ? `${selectedDay.name} scheduled — auto-starts ${new Date(selectedDay.scheduledStartAt).toLocaleString()}`
+          : `Ready to clock ${selectedDay.name}`;
 
   return (
     <div className="relative mx-auto min-h-screen max-w-3xl px-4 pb-16 pt-6 sm:px-6">
@@ -113,8 +96,8 @@ export function EventClockPage({
           {event.name}
         </h1>
         <p className="mt-3 text-sm text-[var(--muted)]">
-          Start now, or pick a start time (auto-starts). Set a close time to
-          auto-stop. Overnight is fine — night hours count when it closes.
+          Set how many days this event runs, name them (Day 1, Day 2…), then
+          clock each day. Overnight is fine.
         </p>
       </header>
 
@@ -133,17 +116,18 @@ export function EventClockPage({
         </div>
       ) : null}
 
-      {tracker.pendingCalendarEvent?.id === event.id ? (
+      {tracker.pendingCalendarEvent?.day.id === selectedDay.id ? (
         <div className="mb-5 rounded-xl border border-[var(--night)]/40 bg-[var(--night)]/10 px-4 py-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm">
-              Hours counted. Add start → end with day / night / weekend totals
-              to your calendar.
+              {selectedDay.name} hours counted. Add to calendar?
             </p>
             <button
               type="button"
               className="rounded-lg bg-[var(--night)] px-3 py-2 text-xs font-bold text-[#1a1200]"
-              onClick={() => tracker.pushEventToCalendar(event.id)}
+              onClick={() =>
+                tracker.pushDayToCalendar(event.id, selectedDay.id)
+              }
             >
               Add to calendar
             </button>
@@ -151,10 +135,78 @@ export function EventClockPage({
         </div>
       ) : null}
 
+      <section className="glass mb-6 space-y-4 rounded-2xl p-5">
+        <h2 className="font-display text-xl">Event days</h2>
+        <p className="text-sm text-[var(--muted)]">
+          How many days is this event? Rename each day below.
+        </p>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+              Number of days
+            </span>
+            <input
+              type="number"
+              min={1}
+              max={60}
+              className="w-28 rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+              value={dayCount}
+              onChange={(e) => setDayCount(Number(e.target.value) || 1)}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => tracker.setEventDayCount(event.id, dayCount)}
+            className="rounded-xl bg-[var(--bg-2)] px-4 py-2.5 text-sm font-semibold transition hover:bg-white/10"
+          >
+            Apply days
+          </button>
+        </div>
+
+        <ul className="space-y-2">
+          {event.days.map((day) => {
+            const p = dayPhase(day);
+            const selected = day.id === selectedDay.id;
+            return (
+              <li
+                key={day.id}
+                className={`flex flex-col gap-2 rounded-xl border px-3 py-3 sm:flex-row sm:items-center ${
+                  selected
+                    ? "border-[var(--day)]/50 bg-[var(--day)]/10"
+                    : "border-[var(--line)] bg-[var(--bg-0)]/40"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => tracker.selectDay(event.id, day.id)}
+                  className="shrink-0 rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-semibold"
+                >
+                  {selected ? "Selected" : "Select"}
+                </button>
+                <input
+                  className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--day)]"
+                  value={day.name}
+                  onChange={(e) =>
+                    tracker.renameDay(event.id, day.id, e.target.value)
+                  }
+                />
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                  {p === "ready"
+                    ? "Ready"
+                    : p === "running"
+                      ? "Clocking"
+                      : "Done"}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
       <section className="mb-6 grid gap-4 sm:grid-cols-2">
         <div className="glass rounded-2xl p-5">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--muted)]">
-            Status
+            {selectedDay.name}
           </p>
           <p className="mt-2 flex items-start gap-2 text-lg font-semibold">
             <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[var(--day)]" />
@@ -163,64 +215,55 @@ export function EventClockPage({
           {distanceLabel ? (
             <p className="mt-2 text-sm text-[var(--muted)]">{distanceLabel}</p>
           ) : null}
-          {event.startedAt ? (
+          {selectedDay.startedAt ? (
             <p className="mt-3 font-mono-num text-sm text-[var(--muted)]">
               Started{" "}
-              {new Date(event.startedAt).toLocaleString(undefined, {
+              {new Date(selectedDay.startedAt).toLocaleString(undefined, {
                 weekday: "short",
                 month: "short",
                 day: "numeric",
                 hour: "numeric",
                 minute: "2-digit",
               })}
-              {event.endedAt
-                ? ` → ended ${new Date(event.endedAt).toLocaleString(undefined, {
+              {selectedDay.endedAt
+                ? ` → ended ${new Date(selectedDay.endedAt).toLocaleString(undefined, {
                     weekday: "short",
                     hour: "numeric",
                     minute: "2-digit",
                   })}`
-                : event.scheduledEndAt
-                  ? ` → closes ${new Date(event.scheduledEndAt).toLocaleString(undefined, {
+                : selectedDay.scheduledEndAt
+                  ? ` → closes ${new Date(selectedDay.scheduledEndAt).toLocaleString(undefined, {
                       weekday: "short",
                       hour: "numeric",
                       minute: "2-digit",
                     })}`
                   : " → still running"}
             </p>
-          ) : event.scheduledStartAt ? (
-            <p className="mt-3 font-mono-num text-sm text-[var(--muted)]">
-              Starts{" "}
-              {new Date(event.scheduledStartAt).toLocaleString(undefined, {
-                weekday: "short",
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
-              {event.scheduledEndAt
-                ? ` · closes ${new Date(event.scheduledEndAt).toLocaleString(undefined, {
-                    weekday: "short",
-                    hour: "numeric",
-                    minute: "2-digit",
-                  })}`
-                : ""}
-            </p>
           ) : null}
         </div>
 
         <HourMeter
-          label={phase === "running" ? "Live hours" : "Counted hours"}
-          split={split}
+          label={`${selectedDay.name} hours`}
+          split={dayHours}
           live={phase === "running"}
         />
       </section>
 
+      <section className="mb-6">
+        <HourMeter label="Whole event totals" split={eventHours} />
+      </section>
+
       {phase === "ready" ? (
         <section className="glass mb-6 space-y-4 rounded-2xl p-5">
-          <h2 className="font-display text-xl">Start clock</h2>
+          <h2 className="font-display text-xl">Clock {selectedDay.name}</h2>
           <button
             type="button"
-            onClick={startNow}
+            onClick={() =>
+              tracker.startClock(event.id, selectedDay.id, {
+                source: "manual",
+                scheduledEndAt: selectedDay.scheduledEndAt ?? null,
+              })
+            }
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--live)] px-5 py-3.5 text-sm font-bold text-[#062416] transition hover:brightness-110"
           >
             <Play className="h-4 w-4 fill-current" />
@@ -231,10 +274,6 @@ export function EventClockPage({
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
               Start at this time
             </p>
-            <p className="mb-2 text-sm text-[var(--muted)]">
-              Past time = start counting from then. Future time = auto-start
-              when it arrives (keep the page open).
-            </p>
             <div className="flex flex-col gap-3 sm:flex-row">
               <input
                 type="datetime-local"
@@ -244,7 +283,16 @@ export function EventClockPage({
               />
               <button
                 type="button"
-                onClick={startPicked}
+                onClick={() => {
+                  const d = new Date(pickedStart);
+                  if (!Number.isNaN(d.getTime())) {
+                    tracker.scheduleStart(
+                      event.id,
+                      selectedDay.id,
+                      d.toISOString(),
+                    );
+                  }
+                }}
                 className="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-semibold transition hover:bg-white/5"
               >
                 Start at this time
@@ -256,10 +304,6 @@ export function EventClockPage({
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
               Close at this time
             </p>
-            <p className="mb-2 text-sm text-[var(--muted)]">
-              Optional. When the clock reaches this time it stops, counts hours,
-              and can add them to your calendar.
-            </p>
             <div className="flex flex-col gap-3 sm:flex-row">
               <input
                 type="datetime-local"
@@ -269,21 +313,32 @@ export function EventClockPage({
               />
               <button
                 type="button"
-                onClick={setCloseTime}
+                onClick={() => {
+                  const d = new Date(pickedEnd);
+                  if (!Number.isNaN(d.getTime())) {
+                    tracker.scheduleEnd(
+                      event.id,
+                      selectedDay.id,
+                      d.toISOString(),
+                    );
+                  }
+                }}
                 className="rounded-xl border border-[var(--night)]/50 px-4 py-2.5 text-sm font-semibold text-[var(--night)] transition hover:bg-[var(--night)]/10"
               >
                 Set close time
               </button>
             </div>
-            {event.scheduledEndAt ? (
+            {selectedDay.scheduledEndAt ? (
               <p className="mt-2 text-sm text-[var(--night)]">
                 Close set for{" "}
-                {new Date(event.scheduledEndAt).toLocaleString()}
+                {new Date(selectedDay.scheduledEndAt).toLocaleString()}
                 {" · "}
                 <button
                   type="button"
                   className="underline"
-                  onClick={() => tracker.clearScheduledEnd(event.id)}
+                  onClick={() =>
+                    tracker.clearScheduledEnd(event.id, selectedDay.id)
+                  }
                 >
                   Clear
                 </button>
@@ -297,11 +352,16 @@ export function EventClockPage({
         <section className="mb-6 space-y-4">
           <button
             type="button"
-            onClick={stopNow}
+            onClick={() =>
+              tracker.stopClock(event.id, selectedDay.id, {
+                allowPopup: true,
+              })
+            }
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--danger)] px-5 py-4 text-sm font-bold text-white transition hover:brightness-110"
           >
             <Square className="h-4 w-4 fill-current" />
-            Stop clock & count hours ({formatDuration(split.totalMs)})
+            Stop {selectedDay.name} & count hours (
+            {formatDuration(dayHours.totalMs)})
           </button>
 
           <div className="glass space-y-3 rounded-2xl p-5">
@@ -317,47 +377,45 @@ export function EventClockPage({
               />
               <button
                 type="button"
-                onClick={setCloseTime}
+                onClick={() => {
+                  const d = new Date(pickedEnd);
+                  if (!Number.isNaN(d.getTime())) {
+                    tracker.scheduleEnd(
+                      event.id,
+                      selectedDay.id,
+                      d.toISOString(),
+                    );
+                  }
+                }}
                 className="rounded-xl border border-[var(--night)]/50 px-4 py-2.5 text-sm font-semibold text-[var(--night)] transition hover:bg-[var(--night)]/10"
               >
                 Auto-close then
               </button>
             </div>
-            {event.scheduledEndAt ? (
-              <p className="text-sm text-[var(--night)]">
-                Will close at {new Date(event.scheduledEndAt).toLocaleString()}
-                {" · "}
-                <button
-                  type="button"
-                  className="underline"
-                  onClick={() => tracker.clearScheduledEnd(event.id)}
-                >
-                  Clear
-                </button>
-              </p>
-            ) : (
-              <p className="text-sm text-[var(--muted)]">
-                Keep this page open so the auto-close can fire.
-              </p>
-            )}
+            <p className="text-sm text-[var(--muted)]">
+              Keep this page open so auto-close can fire.
+            </p>
           </div>
         </section>
       ) : null}
 
       {phase === "finished" ? (
         <section className="glass mb-6 space-y-3 rounded-2xl p-5">
-          <h2 className="font-display text-xl">Done</h2>
+          <h2 className="font-display text-xl">{selectedDay.name} done</h2>
           <p className="text-sm text-[var(--muted)]">
-            {formatDuration(split.totalMs)} total · day{" "}
-            {formatDuration(split.dayMs)} · night {formatDuration(split.nightMs)}{" "}
-            · weekend {formatDuration(split.weekendMs)}
+            {formatDuration(dayHours.totalMs)} total · day{" "}
+            {formatDuration(dayHours.dayMs)} · night{" "}
+            {formatDuration(dayHours.nightMs)} · weekend{" "}
+            {formatDuration(dayHours.weekendMs)}
           </p>
           <button
             type="button"
-            onClick={() => tracker.pushEventToCalendar(event.id)}
+            onClick={() =>
+              tracker.pushDayToCalendar(event.id, selectedDay.id)
+            }
             className="w-full rounded-xl bg-[var(--night)] px-4 py-3 text-sm font-bold text-[#1a1200]"
           >
-            Add to calendar again
+            Add {selectedDay.name} to calendar
           </button>
         </section>
       ) : null}

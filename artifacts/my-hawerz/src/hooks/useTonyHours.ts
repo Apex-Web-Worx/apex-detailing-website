@@ -6,9 +6,12 @@ import {
   type GeoFix,
 } from "@/lib/geo";
 import {
+  dayPhase,
   eventPhase,
+  makeDays,
   newEventId,
   sumSplits,
+  type EventDay,
   type HourEvent,
 } from "@/lib/hours";
 import {
@@ -28,21 +31,33 @@ export type TrackerStatus =
 
 function applyCalendarSync(
   event: HourEvent,
+  day: EventDay,
   settings: AppSettings,
   opts: { allowPopup: boolean },
-): { event: HourEvent; opened: boolean } {
-  if (!event.startedAt || !event.endedAt) return { event, opened: false };
+): { day: EventDay; opened: boolean } {
+  if (!day.startedAt || !day.endedAt) return { day, opened: false };
   let opened = false;
   if (settings.autoAddToCalendar && opts.allowPopup) {
-    opened = openGoogleCalendar(event) || opened;
+    opened = openGoogleCalendar(event, day) || opened;
   }
   if (settings.autoDownloadIcs) {
-    opened = downloadIcs(event) || opened;
+    opened = downloadIcs(event, day) || opened;
   }
-  if (!opened) return { event, opened: false };
+  if (!opened) return { day, opened: false };
   return {
-    event: { ...event, calendarSyncedAt: new Date().toISOString() },
+    day: { ...day, calendarSyncedAt: new Date().toISOString() },
     opened: true,
+  };
+}
+
+function patchDay(
+  event: HourEvent,
+  dayId: string,
+  patch: Partial<EventDay>,
+): HourEvent {
+  return {
+    ...event,
+    days: event.days.map((d) => (d.id === dayId ? { ...d, ...patch } : d)),
   };
 }
 
@@ -51,10 +66,10 @@ export function useTonyHours() {
   const [status, setStatus] = useState<TrackerStatus>("idle");
   const [fix, setFix] = useState<GeoFix | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [pendingCalendarId, setPendingCalendarId] = useState<string | null>(
-    null,
-  );
-  /** Event page currently open — geo only acts on this event */
+  const [pendingCalendar, setPendingCalendar] = useState<{
+    eventId: string;
+    dayId: string;
+  } | null>(null);
   const [geoFocusEventId, setGeoFocusEventId] = useState<string | null>(null);
 
   const insideSinceRef = useRef<number | null>(null);
@@ -71,85 +86,148 @@ export function useTonyHours() {
     [state.events, state.activeEventId],
   );
 
+  const activeDay = useMemo(() => {
+    if (!activeEvent || !state.activeDayId) return null;
+    return activeEvent.days.find((d) => d.id === state.activeDayId) ?? null;
+  }, [activeEvent, state.activeDayId]);
+
   const weekEvents = useMemo(() => {
     const now = new Date();
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
     start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
-    return state.events.filter(
-      (e) => e.startedAt && new Date(e.startedAt) >= start,
+    return state.events.filter((e) =>
+      e.days.some((d) => d.startedAt && new Date(d.startedAt) >= start),
     );
   }, [state.events]);
 
   const createEvent = useCallback((name: string): HourEvent => {
     const prev = stateRef.current;
+    const days = makeDays(1);
     const event: HourEvent = {
       id: newEventId(),
       name: name.trim() || "Untitled event",
       workplaceName: prev.settings.workplace.name,
-      startedAt: null,
-      endedAt: null,
-      scheduledStartAt: null,
-      scheduledEndAt: null,
-      source: "manual",
+      days,
+      activeDayId: days[0]!.id,
     };
     setState({
       ...prev,
       events: [event, ...prev.events],
     });
-    setMessage(`Created “${event.name}” — open it to start the clock`);
+    setMessage(
+      `Created “${event.name}” — set how many days, then clock each day`,
+    );
     return event;
+  }, []);
+
+  const setEventDayCount = useCallback((eventId: string, count: number) => {
+    setState((prev) => {
+      const event = prev.events.find((e) => e.id === eventId);
+      if (!event) return prev;
+      const days = makeDays(count, event.days);
+      const activeDayId =
+        days.find((d) => d.id === event.activeDayId)?.id ?? days[0]?.id ?? null;
+      return {
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId ? { ...e, days, activeDayId } : e,
+        ),
+        activeDayId:
+          prev.activeEventId === eventId &&
+          prev.activeDayId &&
+          !days.some((d) => d.id === prev.activeDayId)
+            ? null
+            : prev.activeDayId,
+      };
+    });
+  }, []);
+
+  const renameDay = useCallback(
+    (eventId: string, dayId: string, name: string) => {
+      setState((prev) => ({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? patchDay(e, dayId, { name: name.trim() || "Day" })
+            : e,
+        ),
+      }));
+    },
+    [],
+  );
+
+  const selectDay = useCallback((eventId: string, dayId: string) => {
+    setState((prev) => ({
+      ...prev,
+      events: prev.events.map((e) =>
+        e.id === eventId ? { ...e, activeDayId: dayId } : e,
+      ),
+    }));
   }, []);
 
   const startClock = useCallback(
     (
       eventId: string,
+      dayId: string,
       opts: {
         startedAt?: string;
         scheduledEndAt?: string | null;
-        source?: HourEvent["source"];
+        source?: EventDay["source"];
       } = {},
     ) => {
       const prev = stateRef.current;
       const event = prev.events.find((e) => e.id === eventId);
-      if (!event) return;
-      if (eventPhase(event) === "finished") {
-        setMessage("This event already finished");
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day) return;
+      if (dayPhase(day) === "finished") {
+        setMessage("This day already finished");
         return;
       }
-      if (eventPhase(event) === "running") {
-        setMessage("Clock is already running");
+      if (dayPhase(day) === "running") {
+        setMessage("This day is already clocking");
         return;
       }
-      if (prev.activeEventId && prev.activeEventId !== eventId) {
-        setMessage("Stop the other running clock first");
-        return;
+      if (prev.activeEventId && prev.activeDayId) {
+        const otherRunning =
+          prev.activeEventId !== eventId || prev.activeDayId !== dayId;
+        if (otherRunning) {
+          setMessage("Stop the other running day clock first");
+          return;
+        }
       }
 
       const startedAt = opts.startedAt ?? new Date().toISOString();
-      const source = opts.source ?? "manual";
       const scheduledEndAt =
         opts.scheduledEndAt !== undefined
           ? opts.scheduledEndAt
-          : (event.scheduledEndAt ?? null);
-      const next: HourEvent = {
-        ...event,
+          : (day.scheduledEndAt ?? null);
+      const nextDay: EventDay = {
+        ...day,
         startedAt,
         endedAt: null,
         scheduledStartAt: null,
         scheduledEndAt,
-        source,
+        source: opts.source ?? "manual",
       };
 
       setState({
         ...prev,
-        events: prev.events.map((e) => (e.id === eventId ? next : e)),
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? {
+                ...patchDay(e, dayId, nextDay),
+                activeDayId: dayId,
+              }
+            : e,
+        ),
         activeEventId: eventId,
+        activeDayId: dayId,
       });
       const endHint = scheduledEndAt
         ? ` — auto-closes at ${new Date(scheduledEndAt).toLocaleString()}`
-        : " — keep the page open or stop manually";
-      setMessage(`Clock started for “${event.name}”${endHint}`);
+        : "";
+      setMessage(`Clock started for “${event.name} / ${day.name}”${endHint}`);
     },
     [],
   );
@@ -157,64 +235,74 @@ export function useTonyHours() {
   const stopClock = useCallback(
     (
       eventId: string,
+      dayId: string,
       opts: {
         endedAt?: string;
-        source?: HourEvent["source"];
+        source?: EventDay["source"];
         allowPopup?: boolean;
       } = {},
     ) => {
       const prev = stateRef.current;
       const event = prev.events.find((e) => e.id === eventId);
-      if (!event?.startedAt || event.endedAt) return;
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day?.startedAt || day.endedAt) return;
 
-      const finished: HourEvent = {
-        ...event,
+      const finished: EventDay = {
+        ...day,
         endedAt: opts.endedAt ?? new Date().toISOString(),
         scheduledStartAt: null,
         scheduledEndAt: null,
-        source: opts.source ?? event.source,
+        source: opts.source ?? day.source,
       };
 
-      const { event: synced, opened } = applyCalendarSync(
+      const { day: synced, opened } = applyCalendarSync(
+        event,
         finished,
         prev.settings,
         { allowPopup: opts.allowPopup ?? true },
       );
 
       if (!opened && prev.settings.autoAddToCalendar) {
-        setPendingCalendarId(synced.id);
+        setPendingCalendar({ eventId, dayId });
         setMessage(
-          `Stopped “${synced.name}” — tap Add to calendar for counted hours`,
+          `Stopped “${event.name} / ${day.name}” — tap Add to calendar`,
         );
       } else if (opened) {
-        setPendingCalendarId(null);
+        setPendingCalendar(null);
         setMessage(
-          `Stopped “${synced.name}” — hours counted and sent to calendar`,
+          `Stopped “${event.name} / ${day.name}” — hours sent to calendar`,
         );
       } else {
-        setPendingCalendarId(null);
-        setMessage(`Stopped “${synced.name}” — hours counted`);
+        setPendingCalendar(null);
+        setMessage(`Stopped “${event.name} / ${day.name}” — hours counted`);
       }
 
       setState({
         ...prev,
-        events: prev.events.map((e) => (e.id === synced.id ? synced : e)),
+        events: prev.events.map((e) =>
+          e.id === eventId ? patchDay(e, dayId, synced) : e,
+        ),
         activeEventId:
-          prev.activeEventId === eventId ? null : prev.activeEventId,
+          prev.activeEventId === eventId && prev.activeDayId === dayId
+            ? null
+            : prev.activeEventId,
+        activeDayId:
+          prev.activeDayId === dayId ? null : prev.activeDayId,
       });
     },
     [],
   );
 
   const scheduleStart = useCallback(
-    (eventId: string, whenIso: string) => {
+    (eventId: string, dayId: string, whenIso: string) => {
       const prev = stateRef.current;
       const event = prev.events.find((e) => e.id === eventId);
-      if (!event || eventPhase(event) !== "ready") return;
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day || dayPhase(day) !== "ready") return;
       const when = new Date(whenIso);
       if (Number.isNaN(when.getTime())) return;
       if (when.getTime() <= Date.now()) {
-        startClock(eventId, {
+        startClock(eventId, dayId, {
           startedAt: when.toISOString(),
           source: "picked",
         });
@@ -224,35 +312,39 @@ export function useTonyHours() {
         ...prev,
         events: prev.events.map((e) =>
           e.id === eventId
-            ? { ...e, scheduledStartAt: when.toISOString(), source: "picked" }
+            ? patchDay(e, dayId, {
+                scheduledStartAt: when.toISOString(),
+                source: "picked",
+              })
             : e,
         ),
       });
       setMessage(
-        `Will auto-start “${event.name}” at ${when.toLocaleString()}`,
+        `Will auto-start “${event.name} / ${day.name}” at ${when.toLocaleString()}`,
       );
     },
     [startClock],
   );
 
   const scheduleEnd = useCallback(
-    (eventId: string, whenIso: string) => {
+    (eventId: string, dayId: string, whenIso: string) => {
       const prev = stateRef.current;
       const event = prev.events.find((e) => e.id === eventId);
-      if (!event || eventPhase(event) === "finished") return;
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day || dayPhase(day) === "finished") return;
       const when = new Date(whenIso);
       if (Number.isNaN(when.getTime())) return;
 
       if (
-        event.startedAt &&
-        when.getTime() <= new Date(event.startedAt).getTime()
+        day.startedAt &&
+        when.getTime() <= new Date(day.startedAt).getTime()
       ) {
         setMessage("Close time must be after the start time");
         return;
       }
 
-      if (eventPhase(event) === "running" && when.getTime() <= Date.now()) {
-        stopClock(eventId, {
+      if (dayPhase(day) === "running" && when.getTime() <= Date.now()) {
+        stopClock(eventId, dayId, {
           endedAt: when.toISOString(),
           source: "picked",
           allowPopup: true,
@@ -263,54 +355,57 @@ export function useTonyHours() {
       setState({
         ...prev,
         events: prev.events.map((e) =>
-          e.id === eventId ? { ...e, scheduledEndAt: when.toISOString() } : e,
+          e.id === eventId
+            ? patchDay(e, dayId, { scheduledEndAt: when.toISOString() })
+            : e,
         ),
       });
       setMessage(
-        `Will auto-close “${event.name}” at ${when.toLocaleString()}`,
+        `Will auto-close “${event.name} / ${day.name}” at ${when.toLocaleString()}`,
       );
     },
     [stopClock],
   );
 
-  const clearScheduledEnd = useCallback((eventId: string) => {
+  const clearScheduledEnd = useCallback((eventId: string, dayId: string) => {
     setState((prev) => ({
       ...prev,
       events: prev.events.map((e) =>
-        e.id === eventId ? { ...e, scheduledEndAt: null } : e,
+        e.id === eventId ? patchDay(e, dayId, { scheduledEndAt: null }) : e,
       ),
     }));
   }, []);
 
-  // Auto start / auto close when scheduled times are reached (page must stay open)
   useEffect(() => {
     const tick = () => {
       const prev = stateRef.current;
       const nowMs = Date.now();
       for (const event of prev.events) {
-        if (
-          eventPhase(event) === "ready" &&
-          event.scheduledStartAt &&
-          new Date(event.scheduledStartAt).getTime() <= nowMs
-        ) {
-          startClock(event.id, {
-            startedAt: event.scheduledStartAt,
-            source: "picked",
-            scheduledEndAt: event.scheduledEndAt ?? null,
-          });
-          return;
-        }
-        if (
-          eventPhase(event) === "running" &&
-          event.scheduledEndAt &&
-          new Date(event.scheduledEndAt).getTime() <= nowMs
-        ) {
-          stopClock(event.id, {
-            endedAt: event.scheduledEndAt,
-            source: "picked",
-            allowPopup: true,
-          });
-          return;
+        for (const day of event.days) {
+          if (
+            dayPhase(day) === "ready" &&
+            day.scheduledStartAt &&
+            new Date(day.scheduledStartAt).getTime() <= nowMs
+          ) {
+            startClock(event.id, day.id, {
+              startedAt: day.scheduledStartAt,
+              source: "picked",
+              scheduledEndAt: day.scheduledEndAt ?? null,
+            });
+            return;
+          }
+          if (
+            dayPhase(day) === "running" &&
+            day.scheduledEndAt &&
+            new Date(day.scheduledEndAt).getTime() <= nowMs
+          ) {
+            stopClock(event.id, day.id, {
+              endedAt: day.scheduledEndAt,
+              source: "picked",
+              allowPopup: true,
+            });
+            return;
+          }
         }
       }
     };
@@ -357,30 +452,37 @@ export function useTonyHours() {
       ...prev,
       events: prev.events.filter((e) => e.id !== id),
       activeEventId: prev.activeEventId === id ? null : prev.activeEventId,
+      activeDayId: prev.activeEventId === id ? null : prev.activeDayId,
     }));
-    setPendingCalendarId((cur) => (cur === id ? null : cur));
+    setPendingCalendar((cur) => (cur?.eventId === id ? null : cur));
   }, []);
 
-  const pushEventToCalendar = useCallback((id: string) => {
+  const pushDayToCalendar = useCallback((eventId: string, dayId: string) => {
     const prev = stateRef.current;
-    const event = prev.events.find((e) => e.id === id);
-    if (!event?.startedAt || !event.endedAt) return;
+    const event = prev.events.find((e) => e.id === eventId);
+    const day = event?.days.find((d) => d.id === dayId);
+    if (!event || !day?.startedAt || !day.endedAt) return;
 
-    const { event: synced } = applyCalendarSync(
+    const { day: synced } = applyCalendarSync(
       event,
+      day,
       { ...prev.settings, autoAddToCalendar: true },
       { allowPopup: true },
     );
 
     setState({
       ...prev,
-      events: prev.events.map((e) => (e.id === id ? synced : e)),
+      events: prev.events.map((e) =>
+        e.id === eventId ? patchDay(e, dayId, synced) : e,
+      ),
     });
-    setPendingCalendarId((cur) => (cur === id ? null : cur));
-    setMessage("Opened Google Calendar with start, end, and counted hours");
+    setPendingCalendar((cur) =>
+      cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
+    );
+    setMessage("Opened Google Calendar with this day’s counted hours");
   }, []);
 
-  // Geolocation only while an event clock page is focused
+  // Geo acts on focused event's active day
   useEffect(() => {
     if (!state.settings.geoTrackingEnabled || !geoFocusEventId) {
       if (!geoFocusEventId) setStatus("idle");
@@ -409,42 +511,36 @@ export function useTonyHours() {
         const focus = stateRef.current.events.find(
           (e) => e.id === geoFocusEventId,
         );
-        if (!focus) return;
+        const dayId = focus?.activeDayId ?? focus?.days[0]?.id;
+        const day = focus?.days.find((d) => d.id === dayId);
+        if (!focus || !day || !dayId) return;
 
         const now = Date.now();
         const enterMs = stateRef.current.settings.enterGraceMinutes * 60_000;
         const exitMs = stateRef.current.settings.exitGraceMinutes * 60_000;
-        const phase = eventPhase(focus);
+        const phase = dayPhase(day);
 
         if (inside) {
           outsideSinceRef.current = null;
           if (!insideSinceRef.current) insideSinceRef.current = now;
           if (phase === "ready" && now - insideSinceRef.current >= enterMs) {
-            startClock(focus.id, { source: "geo" });
+            startClock(focus.id, dayId, { source: "geo" });
             insideSinceRef.current = now;
           }
         } else {
           insideSinceRef.current = null;
           if (!outsideSinceRef.current) outsideSinceRef.current = now;
           if (phase === "running" && now - outsideSinceRef.current >= exitMs) {
-            // Leaving Tony stops the clock — does NOT stop at midnight by itself
-            stopClock(focus.id, { source: "geo", allowPopup: false });
+            stopClock(focus.id, dayId, { source: "geo", allowPopup: false });
             outsideSinceRef.current = now;
           }
         }
       },
       (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setStatus("denied");
-        } else {
-          setStatus("error");
-        }
+        if (err.code === err.PERMISSION_DENIED) setStatus("denied");
+        else setStatus("error");
       },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 10_000,
-        timeout: 25_000,
-      },
+      { enableHighAccuracy: true, maximumAge: 10_000, timeout: 25_000 },
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
@@ -457,15 +553,13 @@ export function useTonyHours() {
 
   const totals = useMemo(() => sumSplits(weekEvents), [weekEvents]);
 
-  const pendingCalendarEvent = useMemo(
-    () => state.events.find((e) => e.id === pendingCalendarId) ?? null,
-    [state.events, pendingCalendarId],
-  );
-
-  const getEvent = useCallback(
-    (id: string) => state.events.find((e) => e.id === id) ?? null,
-    [state.events],
-  );
+  const pendingCalendarEvent = useMemo(() => {
+    if (!pendingCalendar) return null;
+    const event = state.events.find((e) => e.id === pendingCalendar.eventId);
+    const day = event?.days.find((d) => d.id === pendingCalendar.dayId);
+    if (!event || !day) return null;
+    return { event, day };
+  }, [state.events, pendingCalendar]);
 
   return {
     state,
@@ -473,12 +567,16 @@ export function useTonyHours() {
     events: state.events,
     weekEvents,
     activeEvent,
+    activeDay,
     status,
     fix,
     message,
     totals,
     pendingCalendarEvent,
     createEvent,
+    setEventDayCount,
+    renameDay,
+    selectDay,
     startClock,
     stopClock,
     scheduleStart,
@@ -487,10 +585,9 @@ export function useTonyHours() {
     updateSettings,
     pinWorkplaceHere,
     deleteEvent,
-    pushEventToCalendar,
-    getEvent,
+    pushDayToCalendar,
     setGeoFocusEventId,
     clearMessage: () => setMessage(null),
-    dismissPendingCalendar: () => setPendingCalendarId(null),
+    dismissPendingCalendar: () => setPendingCalendar(null),
   };
 }

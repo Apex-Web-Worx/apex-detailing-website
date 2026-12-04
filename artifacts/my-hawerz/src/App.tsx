@@ -92,8 +92,8 @@ export default function App() {
           My hawerz
         </h1>
         <p className="mt-3 max-w-xl text-base text-[var(--muted)] sm:text-lg">
-          Create an event, open its clock page, start when you begin, and stop
-          when you’re done — even overnight. Then hours go on your calendar.
+          Create an event, set Day 1 / Day 2…, then clock each day. Stop when
+          you’re done — even overnight — and hours go on your calendar.
         </p>
       </header>
 
@@ -106,15 +106,18 @@ export default function App() {
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm">
-              “{tracker.pendingCalendarEvent.name}” stopped with counted hours.
+              “{tracker.pendingCalendarEvent.event.name} /{" "}
+              {tracker.pendingCalendarEvent.day.name}” stopped with counted
+              hours.
             </p>
             <div className="flex gap-2">
               <button
                 type="button"
                 className="rounded-lg bg-[var(--night)] px-3 py-2 text-xs font-bold text-[#1a1200]"
                 onClick={() =>
-                  tracker.pushEventToCalendar(
-                    tracker.pendingCalendarEvent!.id,
+                  tracker.pushDayToCalendar(
+                    tracker.pendingCalendarEvent!.event.id,
+                    tracker.pendingCalendarEvent!.day.id,
                   )
                 }
               >
@@ -162,8 +165,7 @@ export default function App() {
         <div className="mb-4">
           <h2 className="font-display text-2xl">Events</h2>
           <p className="text-sm text-[var(--muted)]">
-            Open an event to clock in/out. Stopping counts day, night, and
-            weekend hours onto your calendar.
+            Open an event to set days and clock each one.
           </p>
         </div>
         <EventList
@@ -171,7 +173,7 @@ export default function App() {
           now={now}
           onOpen={openEvent}
           onDelete={tracker.deleteEvent}
-          onCalendar={tracker.pushEventToCalendar}
+          onCalendarDay={tracker.pushDayToCalendar}
         />
       </section>
 
@@ -182,8 +184,8 @@ export default function App() {
       />
 
       <footer className="mt-10 text-center text-xs text-[var(--muted)]">
-        Hours stay on this device. The clock does not stop at midnight — you
-        stop it. Night = 10:00 PM–6:00 AM. Weekend = Sat–Sun.
+        Hours stay on this device. Name days however you like — Day 1, Day 2,
+        Opening night, etc.
       </footer>
     </div>
   );

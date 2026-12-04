@@ -27,9 +27,8 @@ export function CreateEventForm({
       <div>
         <h2 className="font-display text-xl">Create event</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">
-          Name the job (e.g. “date with Destiny”). You’ll go to its clock page
-          to start and stop time — the clock keeps running overnight until you
-          stop it.
+          Name the job (e.g. “date with Destiny”). On the next page you’ll set
+          how many days (Day 1, Day 2…) and clock each one.
         </p>
       </div>
 

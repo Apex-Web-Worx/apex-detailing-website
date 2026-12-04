@@ -19,29 +19,73 @@ export type HourSplit = {
   weekendNightMs: number;
 };
 
-export type HourEvent = {
+export type EventDay = {
   id: string;
-  /** e.g. "date with Destiny" */
+  /** e.g. "Day 1" */
   name: string;
-  workplaceName: string;
-  /** null until you start the clock on the event page */
   startedAt: string | null;
-  /** null until you stop — clock keeps running past midnight */
   endedAt: string | null;
-  /** Auto-start when this time is reached (future start) */
   scheduledStartAt?: string | null;
-  /** Auto-stop when this time is reached */
   scheduledEndAt?: string | null;
   source: "geo" | "manual" | "picked";
   calendarSyncedAt?: string | null;
 };
 
+export type HourEvent = {
+  id: string;
+  /** e.g. "date with Destiny" */
+  name: string;
+  workplaceName: string;
+  days: EventDay[];
+  /** Which day is selected / being clocked */
+  activeDayId?: string | null;
+};
+
+export function dayPhase(day: EventDay): "ready" | "running" | "finished" {
+  if (!day.startedAt) return "ready";
+  if (!day.endedAt) return "running";
+  return "finished";
+}
+
 export function eventPhase(
   event: HourEvent,
 ): "ready" | "running" | "finished" {
-  if (!event.startedAt) return "ready";
-  if (!event.endedAt) return "running";
-  return "finished";
+  const days = event.days ?? [];
+  if (days.some((d) => dayPhase(d) === "running")) return "running";
+  if (days.length > 0 && days.every((d) => dayPhase(d) === "finished")) {
+    return "finished";
+  }
+  return "ready";
+}
+
+export function newDayId(): string {
+  return `day_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function makeDays(count: number, existing: EventDay[] = []): EventDay[] {
+  const n = Math.max(1, Math.min(60, Math.floor(count)));
+  const days: EventDay[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = existing[i];
+    if (prev) {
+      days.push({
+        ...prev,
+        name: prev.name || `Day ${i + 1}`,
+      });
+    } else {
+      days.push({
+        id: newDayId(),
+        name: `Day ${i + 1}`,
+        startedAt: null,
+        endedAt: null,
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        source: "manual",
+        calendarSyncedAt: null,
+      });
+    }
+  }
+  return days;
 }
 
 /** @deprecated use HourEvent */
@@ -164,11 +208,17 @@ export function formatHoursDecimal(ms: number): string {
   return (ms / 3_600_000).toFixed(2);
 }
 
-export function eventSplit(event: HourEvent, now = new Date()): HourSplit {
-  if (!event.startedAt) return emptySplit();
-  const start = new Date(event.startedAt);
-  const end = event.endedAt ? new Date(event.endedAt) : now;
+export function daySplit(day: EventDay, now = new Date()): HourSplit {
+  if (!day.startedAt) return emptySplit();
+  const start = new Date(day.startedAt);
+  const end = day.endedAt ? new Date(day.endedAt) : now;
   return splitHours(start, end);
+}
+
+export function eventSplit(event: HourEvent, now = new Date()): HourSplit {
+  const days = event.days ?? [];
+  if (days.length === 0) return emptySplit();
+  return days.reduce((acc, d) => addSplits(acc, daySplit(d, now)), emptySplit());
 }
 
 /** @deprecated use eventSplit */
