@@ -12,17 +12,20 @@ export function SettingsPanel({
   onPurgeCalendar,
   onTelegramTest,
   onHourAlertTest,
+  statusMessage,
 }: {
   settings: AppSettings;
   onChange: (patch: Partial<AppSettings>) => void;
   /** TEMP while building — wipe calendar entries created by this app */
   onPurgeCalendar?: () => void;
-  onTelegramTest?: () => void;
+  onTelegramTest?: () => void | Promise<void>;
   onHourAlertTest?: () => void;
+  statusMessage?: string | null;
 }) {
   const [alertsDraft, setAlertsDraft] = useState(() =>
     formatHourAlerts(settings.hourAlertThresholds),
   );
+  const [sending, setSending] = useState(false);
 
   return (
     <div className="glass space-y-4 rounded-2xl p-4">
@@ -202,12 +205,36 @@ export function SettingsPanel({
             {onTelegramTest ? (
               <button
                 type="button"
-                onClick={onTelegramTest}
-                className="tap min-h-11 w-full rounded-xl bg-[var(--live)] text-sm font-bold text-[#062416]"
+                disabled={sending}
+                onClick={() => {
+                  setSending(true);
+                  try {
+                    const result = onTelegramTest();
+                    void Promise.resolve(result).finally(() => {
+                      window.setTimeout(() => setSending(false), 400);
+                    });
+                  } catch {
+                    setSending(false);
+                  }
+                }}
+                className="tap min-h-11 w-full rounded-xl bg-[var(--live)] text-sm font-bold text-[#062416] disabled:opacity-60"
               >
-                Send Yes / No to my Telegram
+                {sending ? "Sending…" : "Send Yes / No to my Telegram"}
               </button>
             ) : null}
+            {statusMessage ? (
+              <p
+                className="rounded-lg border border-[var(--live)]/30 bg-[var(--live)]/10 px-3 py-2 text-xs leading-snug"
+                role="status"
+              >
+                {statusMessage}
+              </p>
+            ) : (
+              <p className="text-[11px] leading-snug text-[var(--muted)]">
+                Needs sync key + chat id. After you tap Send, a status line
+                appears here (and above Settings).
+              </p>
+            )}
           </div>
         ) : null}
 

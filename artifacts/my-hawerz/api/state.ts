@@ -1,17 +1,15 @@
 /**
  * Per-sync-key tracker state (Postgres).
- * Requires HAWERZ_SYNC_KEY match + browser Origin/Referer + rate limit.
+ * Helpers live under ../server so api/ only contains route modules.
  */
 import {
   corsHeaders,
   gateApi,
   readSyncKey,
   stateRowIdForKey,
-} from "./auth";
-import { sql } from "./db";
-import { buildDestinySeed, scrubSecrets } from "./seedState";
-
-export const runtime = "nodejs";
+} from "../server/auth";
+import { sql } from "../server/db";
+import { buildDestinySeed, scrubSecrets } from "../server/seedState";
 
 const MAX_STATE_BYTES = 400_000;
 
@@ -83,15 +81,18 @@ export async function OPTIONS(request: Request): Promise<Response> {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  const denied = gateApi(request, { bucket: "state-get", limit: 60 });
-  if (denied) {
-    return new Response(denied.body, {
-      status: denied.status,
-      headers: { ...corsHeaders(request), ...Object.fromEntries(denied.headers) },
-    });
-  }
-
   try {
+    const denied = gateApi(request, { bucket: "state-get", limit: 60 });
+    if (denied) {
+      return new Response(denied.body, {
+        status: denied.status,
+        headers: {
+          ...corsHeaders(request),
+          ...Object.fromEntries(denied.headers),
+        },
+      });
+    }
+
     const rowId = rowIdFromRequest(request);
     const row = await ensureSeeded(rowId);
     return Response.json(
@@ -115,62 +116,65 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function PUT(request: Request): Promise<Response> {
-  const denied = gateApi(request, { bucket: "state-put", limit: 60 });
-  if (denied) {
-    return new Response(denied.body, {
-      status: denied.status,
-      headers: { ...corsHeaders(request), ...Object.fromEntries(denied.headers) },
-    });
-  }
-
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > MAX_STATE_BYTES) {
-    return Response.json(
-      { ok: false, error: "payload_too_large" },
-      { status: 413, headers: corsHeaders(request) },
-    );
-  }
-
-  let rawText: string;
   try {
-    rawText = await request.text();
-  } catch {
-    return Response.json(
-      { ok: false, error: "invalid_body" },
-      { status: 400, headers: corsHeaders(request) },
-    );
-  }
-  if (rawText.length > MAX_STATE_BYTES) {
-    return Response.json(
-      { ok: false, error: "payload_too_large" },
-      { status: 413, headers: corsHeaders(request) },
-    );
-  }
+    const denied = gateApi(request, { bucket: "state-put", limit: 60 });
+    if (denied) {
+      return new Response(denied.body, {
+        status: denied.status,
+        headers: {
+          ...corsHeaders(request),
+          ...Object.fromEntries(denied.headers),
+        },
+      });
+    }
 
-  let body: { state?: Record<string, unknown>; version?: number };
-  try {
-    body = JSON.parse(rawText) as typeof body;
-  } catch {
-    return Response.json(
-      { ok: false, error: "invalid_json" },
-      { status: 400, headers: corsHeaders(request) },
-    );
-  }
+    const contentLength = Number(request.headers.get("content-length") || 0);
+    if (contentLength > MAX_STATE_BYTES) {
+      return Response.json(
+        { ok: false, error: "payload_too_large" },
+        { status: 413, headers: corsHeaders(request) },
+      );
+    }
 
-  if (!body.state || typeof body.state !== "object") {
-    return Response.json(
-      { ok: false, error: "missing_state" },
-      { status: 400, headers: corsHeaders(request) },
-    );
-  }
+    let rawText: string;
+    try {
+      rawText = await request.text();
+    } catch {
+      return Response.json(
+        { ok: false, error: "invalid_body" },
+        { status: 400, headers: corsHeaders(request) },
+      );
+    }
+    if (rawText.length > MAX_STATE_BYTES) {
+      return Response.json(
+        { ok: false, error: "payload_too_large" },
+        { status: 413, headers: corsHeaders(request) },
+      );
+    }
 
-  const scrubbed = scrubSecrets(body.state);
-  const clientVersion =
-    typeof body.version === "number" && Number.isFinite(body.version)
-      ? body.version
-      : 0;
+    let body: { state?: Record<string, unknown>; version?: number };
+    try {
+      body = JSON.parse(rawText) as typeof body;
+    } catch {
+      return Response.json(
+        { ok: false, error: "invalid_json" },
+        { status: 400, headers: corsHeaders(request) },
+      );
+    }
 
-  try {
+    if (!body.state || typeof body.state !== "object") {
+      return Response.json(
+        { ok: false, error: "missing_state" },
+        { status: 400, headers: corsHeaders(request) },
+      );
+    }
+
+    const scrubbed = scrubSecrets(body.state);
+    const clientVersion =
+      typeof body.version === "number" && Number.isFinite(body.version)
+        ? body.version
+        : 0;
+
     const rowId = rowIdFromRequest(request);
     await ensureSeeded(rowId);
     const current = await readRow(rowId);

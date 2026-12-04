@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildDestinySeed } from "../../api/seedState.ts";
+import { buildDestinySeed } from "../../server/seedState.ts";
 
 describe("buildDestinySeed", () => {
   it("creates date with Destiny with a running day", () => {

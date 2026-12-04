@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { createHash, timingSafeEqual } from "node:crypto";
 import path from "path";
-import { buildDestinySeed, scrubSecrets } from "./api/seedState";
+import { buildDestinySeed, scrubSecrets } from "./server/seedState";
 
 const port = Number(process.env.PORT || 4177);
 const basePath = process.env.BASE_PATH || "/";

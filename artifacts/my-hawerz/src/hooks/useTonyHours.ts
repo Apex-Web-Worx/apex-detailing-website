@@ -1214,7 +1214,7 @@ export function useTonyHours() {
     }
 
     setMessage("Sending Telegram test…");
-    void sendTelegramMessage(token, chatId, text, {
+    return sendTelegramMessage(token, chatId, text, {
       syncKey,
       ...(keepUrl && stopUrl ? { keepUrl, stopUrl } : {}),
     }).then((result) => {
