@@ -1194,8 +1194,8 @@ export function useTonyHours() {
     let keepUrl: string | undefined;
     let stopUrl: string | undefined;
     let text =
-      "🧪 hawerz · test alert\n\n" +
-      "You’ll get ✅ Yes / 🛑 No 1 minute before 10h and 14h.";
+      "🧪 hawerz · 10h test\n\n" +
+      "Real alerts fire 1 minute before 10h (and 14h) with ✅ Yes / 🛑 No.";
 
     let prompt: {
       eventId: string;
