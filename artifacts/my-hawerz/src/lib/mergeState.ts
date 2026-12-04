@@ -58,13 +58,27 @@ function withoutDemoDestiny(events: HourEvent[]): HourEvent[] {
 /** Union of events/days — never drop hours that exist on only one device. */
 export function mergeAppStates(local: AppState, cloud: AppState): AppState {
   const byId = new Map<string, HourEvent>();
-  for (const event of cloud.events || []) byId.set(event.id, event);
+  const localOrder: string[] = [];
+
+  // Keep local order first so newly-created events stay visible at the top.
   for (const event of local.events || []) {
+    if (!byId.has(event.id)) localOrder.push(event.id);
+    byId.set(event.id, event);
+  }
+  for (const event of cloud.events || []) {
     const prev = byId.get(event.id);
-    byId.set(event.id, prev ? mergeEvent(event, prev) : event);
+    byId.set(event.id, prev ? mergeEvent(prev, event) : event);
   }
 
-  const events = withoutDemoDestiny([...byId.values()]);
+  const cloudOnlyIds = (cloud.events || [])
+    .map((e) => e.id)
+    .filter((id) => !localOrder.includes(id));
+  const orderedIds = [...localOrder, ...cloudOnlyIds];
+  const events = withoutDemoDestiny(
+    orderedIds
+      .map((id) => byId.get(id))
+      .filter((e): e is HourEvent => Boolean(e)),
+  );
   let activeEventId =
     local.activeEventId || cloud.activeEventId || events[0]?.id || null;
   if (activeEventId === "ev_destiny" && events[0]?.id) {

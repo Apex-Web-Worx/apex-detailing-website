@@ -449,7 +449,7 @@ export default function App() {
           </span>
         </div>
         <EventList
-          events={tracker.events.slice(0, 40)}
+          events={tracker.events}
           now={now}
           onOpen={openEvent}
           onDelete={tracker.deleteEvent}
