@@ -16,6 +16,12 @@ function toLocalInputValue(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function defaultCloseLocal(): string {
+  const d = new Date();
+  d.setHours(d.getHours() + 8);
+  return toLocalInputValue(d);
+}
+
 export function EventClockPage({
   event,
   tracker,
@@ -32,6 +38,7 @@ export function EventClockPage({
   const [pickedStart, setPickedStart] = useState(() =>
     toLocalInputValue(new Date()),
   );
+  const [pickedEnd, setPickedEnd] = useState(defaultCloseLocal);
 
   const setGeoFocus = tracker.setGeoFocusEventId;
   useEffect(() => {
@@ -48,34 +55,39 @@ export function EventClockPage({
 
   const statusLine =
     phase === "running"
-      ? "Clock running — keeps going past midnight until you stop"
+      ? event.scheduledEndAt
+        ? `Clock running — auto-closes ${new Date(event.scheduledEndAt).toLocaleString()}`
+        : "Clock running — keeps going until you stop or set a close time"
       : phase === "finished"
         ? "Finished — hours counted"
-        : tracker.status === "inside"
-          ? "At Tony — auto-start available"
-          : tracker.status === "outside"
-            ? "Away from Tony"
-            : tracker.status === "denied"
-              ? "Location off — start manually or pick a time"
-              : "Ready to start the clock";
+        : event.scheduledStartAt
+          ? `Scheduled — auto-starts ${new Date(event.scheduledStartAt).toLocaleString()}`
+          : tracker.status === "inside"
+            ? "At Tony — auto-start available"
+            : tracker.status === "outside"
+              ? "Away from Tony"
+              : tracker.status === "denied"
+                ? "Location off — start manually or pick a time"
+                : "Ready to start the clock";
 
   function startNow() {
-    tracker.startClock(event.id, { source: "manual" });
+    tracker.startClock(event.id, {
+      source: "manual",
+      scheduledEndAt: event.scheduledEndAt ?? null,
+    });
   }
 
   function startPicked() {
     const d = new Date(pickedStart);
-    if (Number.isNaN(d.getTime())) {
-      tracker.clearMessage();
-      return;
-    }
-    if (d.getTime() > Date.now()) {
-      // Allow future? Better require past or now
-    }
-    tracker.startClock(event.id, {
-      startedAt: d.toISOString(),
-      source: "picked",
-    });
+    if (Number.isNaN(d.getTime())) return;
+    // Past/now → start counting from that time. Future → auto-start when reached.
+    tracker.scheduleStart(event.id, d.toISOString());
+  }
+
+  function setCloseTime() {
+    const d = new Date(pickedEnd);
+    if (Number.isNaN(d.getTime())) return;
+    tracker.scheduleEnd(event.id, d.toISOString());
   }
 
   function stopNow() {
@@ -101,8 +113,8 @@ export function EventClockPage({
           {event.name}
         </h1>
         <p className="mt-3 text-sm text-[var(--muted)]">
-          Start when you begin. Stop when the day (or night) is done. Overnight
-          is fine — night hours 10pm–6am are counted when you stop.
+          Start now, or pick a start time (auto-starts). Set a close time to
+          auto-stop. Overnight is fine — night hours count when it closes.
         </p>
       </header>
 
@@ -167,7 +179,31 @@ export function EventClockPage({
                     hour: "numeric",
                     minute: "2-digit",
                   })}`
-                : " → still running"}
+                : event.scheduledEndAt
+                  ? ` → closes ${new Date(event.scheduledEndAt).toLocaleString(undefined, {
+                      weekday: "short",
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}`
+                  : " → still running"}
+            </p>
+          ) : event.scheduledStartAt ? (
+            <p className="mt-3 font-mono-num text-sm text-[var(--muted)]">
+              Starts{" "}
+              {new Date(event.scheduledStartAt).toLocaleString(undefined, {
+                weekday: "short",
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              })}
+              {event.scheduledEndAt
+                ? ` · closes ${new Date(event.scheduledEndAt).toLocaleString(undefined, {
+                    weekday: "short",
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}`
+                : ""}
             </p>
           ) : null}
         </div>
@@ -193,7 +229,11 @@ export function EventClockPage({
 
           <div className="border-t border-[var(--line)] pt-4">
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-              Or pick date & time
+              Start at this time
+            </p>
+            <p className="mb-2 text-sm text-[var(--muted)]">
+              Past time = start counting from then. Future time = auto-start
+              when it arrives (keep the page open).
             </p>
             <div className="flex flex-col gap-3 sm:flex-row">
               <input
@@ -212,17 +252,49 @@ export function EventClockPage({
             </div>
           </div>
 
-          {tracker.settings.geoTrackingEnabled ? (
-            <p className="text-sm text-[var(--muted)]">
-              Phone location: if you’re at Tony, the clock can start
-              automatically. It will not stop at midnight by itself.
+          <div className="border-t border-[var(--line)] pt-4">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+              Close at this time
             </p>
-          ) : null}
+            <p className="mb-2 text-sm text-[var(--muted)]">
+              Optional. When the clock reaches this time it stops, counts hours,
+              and can add them to your calendar.
+            </p>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <input
+                type="datetime-local"
+                className="flex-1 rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+                value={pickedEnd}
+                onChange={(e) => setPickedEnd(e.target.value)}
+              />
+              <button
+                type="button"
+                onClick={setCloseTime}
+                className="rounded-xl border border-[var(--night)]/50 px-4 py-2.5 text-sm font-semibold text-[var(--night)] transition hover:bg-[var(--night)]/10"
+              >
+                Set close time
+              </button>
+            </div>
+            {event.scheduledEndAt ? (
+              <p className="mt-2 text-sm text-[var(--night)]">
+                Close set for{" "}
+                {new Date(event.scheduledEndAt).toLocaleString()}
+                {" · "}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => tracker.clearScheduledEnd(event.id)}
+                >
+                  Clear
+                </button>
+              </p>
+            ) : null}
+          </div>
         </section>
       ) : null}
 
       {phase === "running" ? (
-        <section className="mb-6">
+        <section className="mb-6 space-y-4">
           <button
             type="button"
             onClick={stopNow}
@@ -231,10 +303,44 @@ export function EventClockPage({
             <Square className="h-4 w-4 fill-current" />
             Stop clock & count hours ({formatDuration(split.totalMs)})
           </button>
-          <p className="mt-3 text-center text-sm text-[var(--muted)]">
-            Stopping adds start → end to your calendar with day, night, and
-            weekend totals.
-          </p>
+
+          <div className="glass space-y-3 rounded-2xl p-5">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+              Or close at this time
+            </p>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <input
+                type="datetime-local"
+                className="flex-1 rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+                value={pickedEnd}
+                onChange={(e) => setPickedEnd(e.target.value)}
+              />
+              <button
+                type="button"
+                onClick={setCloseTime}
+                className="rounded-xl border border-[var(--night)]/50 px-4 py-2.5 text-sm font-semibold text-[var(--night)] transition hover:bg-[var(--night)]/10"
+              >
+                Auto-close then
+              </button>
+            </div>
+            {event.scheduledEndAt ? (
+              <p className="text-sm text-[var(--night)]">
+                Will close at {new Date(event.scheduledEndAt).toLocaleString()}
+                {" · "}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => tracker.clearScheduledEnd(event.id)}
+                >
+                  Clear
+                </button>
+              </p>
+            ) : (
+              <p className="text-sm text-[var(--muted)]">
+                Keep this page open so the auto-close can fire.
+              </p>
+            )}
+          </div>
         </section>
       ) : null}
 

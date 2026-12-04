@@ -89,6 +89,8 @@ export function useTonyHours() {
       workplaceName: prev.settings.workplace.name,
       startedAt: null,
       endedAt: null,
+      scheduledStartAt: null,
+      scheduledEndAt: null,
       source: "manual",
     };
     setState({
@@ -104,6 +106,7 @@ export function useTonyHours() {
       eventId: string,
       opts: {
         startedAt?: string;
+        scheduledEndAt?: string | null;
         source?: HourEvent["source"];
       } = {},
     ) => {
@@ -125,10 +128,16 @@ export function useTonyHours() {
 
       const startedAt = opts.startedAt ?? new Date().toISOString();
       const source = opts.source ?? "manual";
+      const scheduledEndAt =
+        opts.scheduledEndAt !== undefined
+          ? opts.scheduledEndAt
+          : (event.scheduledEndAt ?? null);
       const next: HourEvent = {
         ...event,
         startedAt,
         endedAt: null,
+        scheduledStartAt: null,
+        scheduledEndAt,
         source,
       };
 
@@ -137,9 +146,10 @@ export function useTonyHours() {
         events: prev.events.map((e) => (e.id === eventId ? next : e)),
         activeEventId: eventId,
       });
-      setMessage(
-        `Clock started for “${event.name}” — it keeps running until you stop it`,
-      );
+      const endHint = scheduledEndAt
+        ? ` — auto-closes at ${new Date(scheduledEndAt).toLocaleString()}`
+        : " — keep the page open or stop manually";
+      setMessage(`Clock started for “${event.name}”${endHint}`);
     },
     [],
   );
@@ -160,6 +170,8 @@ export function useTonyHours() {
       const finished: HourEvent = {
         ...event,
         endedAt: opts.endedAt ?? new Date().toISOString(),
+        scheduledStartAt: null,
+        scheduledEndAt: null,
         source: opts.source ?? event.source,
       };
 
@@ -193,6 +205,119 @@ export function useTonyHours() {
     },
     [],
   );
+
+  const scheduleStart = useCallback(
+    (eventId: string, whenIso: string) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      if (!event || eventPhase(event) !== "ready") return;
+      const when = new Date(whenIso);
+      if (Number.isNaN(when.getTime())) return;
+      if (when.getTime() <= Date.now()) {
+        startClock(eventId, {
+          startedAt: when.toISOString(),
+          source: "picked",
+        });
+        return;
+      }
+      setState({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? { ...e, scheduledStartAt: when.toISOString(), source: "picked" }
+            : e,
+        ),
+      });
+      setMessage(
+        `Will auto-start “${event.name}” at ${when.toLocaleString()}`,
+      );
+    },
+    [startClock],
+  );
+
+  const scheduleEnd = useCallback(
+    (eventId: string, whenIso: string) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      if (!event || eventPhase(event) === "finished") return;
+      const when = new Date(whenIso);
+      if (Number.isNaN(when.getTime())) return;
+
+      if (
+        event.startedAt &&
+        when.getTime() <= new Date(event.startedAt).getTime()
+      ) {
+        setMessage("Close time must be after the start time");
+        return;
+      }
+
+      if (eventPhase(event) === "running" && when.getTime() <= Date.now()) {
+        stopClock(eventId, {
+          endedAt: when.toISOString(),
+          source: "picked",
+          allowPopup: true,
+        });
+        return;
+      }
+
+      setState({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId ? { ...e, scheduledEndAt: when.toISOString() } : e,
+        ),
+      });
+      setMessage(
+        `Will auto-close “${event.name}” at ${when.toLocaleString()}`,
+      );
+    },
+    [stopClock],
+  );
+
+  const clearScheduledEnd = useCallback((eventId: string) => {
+    setState((prev) => ({
+      ...prev,
+      events: prev.events.map((e) =>
+        e.id === eventId ? { ...e, scheduledEndAt: null } : e,
+      ),
+    }));
+  }, []);
+
+  // Auto start / auto close when scheduled times are reached (page must stay open)
+  useEffect(() => {
+    const tick = () => {
+      const prev = stateRef.current;
+      const nowMs = Date.now();
+      for (const event of prev.events) {
+        if (
+          eventPhase(event) === "ready" &&
+          event.scheduledStartAt &&
+          new Date(event.scheduledStartAt).getTime() <= nowMs
+        ) {
+          startClock(event.id, {
+            startedAt: event.scheduledStartAt,
+            source: "picked",
+            scheduledEndAt: event.scheduledEndAt ?? null,
+          });
+          return;
+        }
+        if (
+          eventPhase(event) === "running" &&
+          event.scheduledEndAt &&
+          new Date(event.scheduledEndAt).getTime() <= nowMs
+        ) {
+          stopClock(event.id, {
+            endedAt: event.scheduledEndAt,
+            source: "picked",
+            allowPopup: true,
+          });
+          return;
+        }
+      }
+    };
+    const id = window.setInterval(tick, 1000);
+    tick();
+    return () => window.clearInterval(id);
+  }, [startClock, stopClock]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setState((prev) => ({
@@ -356,6 +481,9 @@ export function useTonyHours() {
     createEvent,
     startClock,
     stopClock,
+    scheduleStart,
+    scheduleEnd,
+    clearScheduledEnd,
     updateSettings,
     pinWorkplaceHere,
     deleteEvent,

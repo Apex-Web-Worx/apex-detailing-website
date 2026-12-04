@@ -28,6 +28,10 @@ export type HourEvent = {
   startedAt: string | null;
   /** null until you stop — clock keeps running past midnight */
   endedAt: string | null;
+  /** Auto-start when this time is reached (future start) */
+  scheduledStartAt?: string | null;
+  /** Auto-stop when this time is reached */
+  scheduledEndAt?: string | null;
   source: "geo" | "manual" | "picked";
   calendarSyncedAt?: string | null;
 };

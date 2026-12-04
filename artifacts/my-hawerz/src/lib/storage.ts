@@ -51,6 +51,8 @@ function normalizeEvent(raw: Partial<HourEvent> & { workplaceName?: string }): H
     workplaceName: raw.workplaceName || "Tony",
     startedAt: raw.startedAt ?? null,
     endedAt: raw.endedAt ?? null,
+    scheduledStartAt: raw.scheduledStartAt ?? null,
+    scheduledEndAt: raw.scheduledEndAt ?? null,
     source: (raw.source as HourEvent["source"]) || "manual",
     calendarSyncedAt: raw.calendarSyncedAt ?? null,
   };
