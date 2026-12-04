@@ -1,7 +1,8 @@
-import { Loader2, MapPin, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Loader2, MapPin } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { searchAddress, type GeocodeHit } from "@/lib/geocode";
 import type { AppSettings } from "@/lib/storage";
+import { shortTimeZoneLabel } from "@/lib/tz";
 
 export function SettingsPanel({
   settings,
@@ -13,51 +14,83 @@ export function SettingsPanel({
   onPinHere: () => void;
 }) {
   const w = settings.workplace;
+  const [nameDraft, setNameDraft] = useState(w.name);
   const [query, setQuery] = useState(w.address || "");
   const [hits, setHits] = useState<GeocodeHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const searchSeq = useRef(0);
+
+  useEffect(() => {
+    setNameDraft(w.name);
+  }, [w.name]);
 
   useEffect(() => {
     setQuery(w.address || "");
   }, [w.address]);
 
-  async function runSearch(e?: React.FormEvent) {
-    e?.preventDefault();
+  // Live suggestions while typing
+  useEffect(() => {
     const q = query.trim();
     if (q.length < 2) {
-      setError("Enter a city, street, or workplace");
+      setHits([]);
+      setSearching(false);
       return;
     }
+    // Don't re-search the already-pinned full address
+    if (w.address && q === w.address.trim()) {
+      setHits([]);
+      return;
+    }
+
+    const seq = ++searchSeq.current;
     setSearching(true);
     setError(null);
-    setHits([]);
-    try {
-      const results = await searchAddress(q);
-      if (results.length === 0) {
-        setError("No places found — try city + street");
+    const timer = window.setTimeout(async () => {
+      try {
+        const results = await searchAddress(q);
+        if (seq !== searchSeq.current) return;
+        setHits(results);
+        if (results.length === 0) {
+          setError("No places found — try city or street");
+        }
+      } catch (err) {
+        if (seq !== searchSeq.current) return;
+        setError(err instanceof Error ? err.message : "Search failed");
+        setHits([]);
+      } finally {
+        if (seq === searchSeq.current) setSearching(false);
       }
-      setHits(results);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Search failed");
-    } finally {
-      setSearching(false);
-    }
-  }
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [query, w.address]);
 
   function pickHit(hit: GeocodeHit) {
+    const nextName = nameDraft.trim() || hit.label.split(",")[0] || "Workplace";
     onChange({
       workplace: {
         ...w,
+        name: nextName,
         address: hit.label,
         lat: hit.lat,
         lng: hit.lng,
-        name: w.name?.trim() ? w.name : hit.label.split(",")[0] || "Workplace",
+        timeZone: hit.timeZone || w.timeZone,
       },
     });
+    setNameDraft(nextName);
     setQuery(hit.label);
     setHits([]);
     setError(null);
+  }
+
+  function commitName() {
+    onChange({
+      workplace: {
+        ...w,
+        name: nameDraft.trim(),
+      },
+    });
   }
 
   return (
@@ -65,7 +98,8 @@ export function SettingsPanel({
       <div>
         <h2 className="font-display text-xl">Workplace</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">
-          Search an address or city to pin the spot.
+          Type a city or address, then pick from the list. Hours use that
+          place’s timezone.
         </p>
       </div>
 
@@ -75,43 +109,35 @@ export function SettingsPanel({
         </span>
         <input
           className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-          value={w.name}
-          onChange={(e) =>
-            onChange({
-              workplace: { ...w, name: e.target.value || "Workplace" },
-            })
-          }
-          placeholder="Tony"
+          value={nameDraft}
+          onChange={(e) => setNameDraft(e.target.value)}
+          onBlur={commitName}
+          placeholder="Workplace name"
         />
       </label>
 
-      <form onSubmit={runSearch} className="space-y-2">
+      <div className="space-y-2">
         <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
           Address or city
         </span>
-        <div className="flex gap-2">
+        <div className="relative">
           <input
-            className="tap min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 pr-10 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="123 Main St, Springfield"
+            placeholder="Start typing a city or street…"
+            autoComplete="off"
             enterKeyHint="search"
-            autoComplete="street-address"
           />
-          <button
-            type="submit"
-            disabled={searching}
-            className="tap inline-flex min-h-12 min-w-12 items-center justify-center rounded-xl bg-[var(--day)] text-[#041018] disabled:opacity-50"
-            aria-label="Search address"
-          >
-            {searching ? (
-              <Loader2 className="h-5 w-5 animate-spin" />
-            ) : (
-              <Search className="h-5 w-5" />
-            )}
-          </button>
+          {searching ? (
+            <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-[var(--muted)]" />
+          ) : null}
         </div>
-      </form>
+        <p className="text-[11px] leading-snug text-[var(--muted)]">
+          Search uses Photon (Komoot) and Open-Meteo to look up places and
+          timezones you type or pin.
+        </p>
+      </div>
 
       {error ? <p className="text-sm text-[var(--danger)]">{error}</p> : null}
 
@@ -125,7 +151,14 @@ export function SettingsPanel({
                 className="tap flex w-full items-start gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/5"
               >
                 <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--day)]" />
-                <span>{hit.label}</span>
+                <span className="min-w-0">
+                  <span className="block">{hit.label}</span>
+                  {hit.timeZone ? (
+                    <span className="text-[11px] text-[var(--muted)]">
+                      {hit.timeZone} · {shortTimeZoneLabel(hit.timeZone)}
+                    </span>
+                  ) : null}
+                </span>
               </button>
             </li>
           ))}
@@ -136,6 +169,13 @@ export function SettingsPanel({
         <p className="rounded-xl bg-[var(--bg-0)]/60 px-3 py-2 text-xs text-[var(--muted)]">
           <span className="font-semibold text-[var(--ink)]">Pinned: </span>
           {w.address}
+          {w.timeZone ? (
+            <>
+              <br />
+              <span className="font-semibold text-[var(--ink)]">Timezone: </span>
+              {w.timeZone} ({shortTimeZoneLabel(w.timeZone)})
+            </>
+          ) : null}
         </p>
       ) : null}
 

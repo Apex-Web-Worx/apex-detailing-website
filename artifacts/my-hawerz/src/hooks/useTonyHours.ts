@@ -647,12 +647,17 @@ export function useTonyHours() {
       const here = await readCurrentPosition();
       setFix(here);
       let address = "Current location";
+      let timeZone = stateRef.current.settings.workplace.timeZone;
       try {
-        const { reverseAddress } = await import("@/lib/geocode");
-        const label = await reverseAddress(here.lat, here.lng);
+        const { reverseAddress, lookupTimeZone } = await import("@/lib/geocode");
+        const [label, tz] = await Promise.all([
+          reverseAddress(here.lat, here.lng),
+          lookupTimeZone(here.lat, here.lng),
+        ]);
         if (label) address = label;
+        if (tz) timeZone = tz;
       } catch {
-        /* keep fallback label */
+        /* keep fallbacks */
       }
       updateSettings({
         workplace: {
@@ -660,10 +665,15 @@ export function useTonyHours() {
           lat: here.lat,
           lng: here.lng,
           address,
+          timeZone,
         },
       });
       setStatus("inside");
-      setMessage("Workplace pinned to your current location");
+      setMessage(
+        timeZone
+          ? `Workplace pinned — times use ${timeZone}`
+          : "Workplace pinned to your current location",
+      );
     } catch (err) {
       setStatus("error");
       setMessage(err instanceof Error ? err.message : "Location failed");

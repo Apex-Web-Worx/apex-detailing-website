@@ -1,4 +1,6 @@
-/** Night window: 10:00 PM → 6:00 AM (local time). Weekend = Saturday + Sunday. */
+/** Night window: 10:00 PM → 6:00 AM (workplace timezone when set). Weekend = Sat–Sun. */
+
+import { zonedParts, zonedWallTimeToUtc } from "./tz";
 
 export const NIGHT_START_HOUR = 22;
 export const NIGHT_END_HOUR = 6;
@@ -193,48 +195,54 @@ function emptySplit(): HourSplit {
   };
 }
 
-function localParts(d: Date) {
+function wallParts(d: Date, timeZone?: string | null) {
+  if (timeZone) {
+    const p = zonedParts(d, timeZone);
+    return { y: p.y, m: p.m, day: p.day, h: p.h, weekday: p.weekday };
+  }
   return {
     y: d.getFullYear(),
     m: d.getMonth(),
     day: d.getDate(),
     h: d.getHours(),
-    min: d.getMinutes(),
-    s: d.getSeconds(),
-    ms: d.getMilliseconds(),
+    weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]!,
   };
 }
 
-/** True when local clock is inside the night band [22:00, 06:00). */
-export function isNightHour(date: Date): boolean {
-  const h = date.getHours();
+/** True when clock is inside the night band [22:00, 06:00) in zone (or browser local). */
+export function isNightHour(date: Date, timeZone?: string | null): boolean {
+  const h = wallParts(date, timeZone).h;
   return h >= NIGHT_START_HOUR || h < NIGHT_END_HOUR;
 }
 
-/** Saturday (6) or Sunday (0). */
-export function isWeekend(date: Date): boolean {
-  const day = date.getDay();
-  return day === 0 || day === 6;
+/** Saturday or Sunday in zone (or browser local). */
+export function isWeekend(date: Date, timeZone?: string | null): boolean {
+  const wd = wallParts(date, timeZone).weekday;
+  return wd === "Sat" || wd === "Sun";
 }
 
 /**
  * Split a continuous interval into day / night / weekend buckets by walking
- * local-time boundaries (midnight, 6am, 10pm).
+ * workplace-timezone boundaries (midnight, 6am, 10pm) when `timeZone` is set.
  *
  * Example: Fri 9:00 AM → Sat 1:00 AM
  *   total 16h · day 13h (9am–10pm) · night 3h (10pm–1am)
  *   weekday 15h · weekend 1h (Sat 12am–1am)
  */
-export function splitHours(start: Date, end: Date): HourSplit {
+export function splitHours(
+  start: Date,
+  end: Date,
+  timeZone?: string | null,
+): HourSplit {
   if (end.getTime() <= start.getTime()) return emptySplit();
 
   let cursor = new Date(start.getTime());
   const acc = emptySplit();
 
   while (cursor.getTime() < end.getTime()) {
-    const night = isNightHour(cursor);
-    const weekend = isWeekend(cursor);
-    const nextBoundary = nextSplitBoundary(cursor);
+    const night = isNightHour(cursor, timeZone);
+    const weekend = isWeekend(cursor, timeZone);
+    const nextBoundary = nextSplitBoundary(cursor, timeZone);
     const sliceEnd = Math.min(nextBoundary.getTime(), end.getTime());
     const slice = sliceEnd - cursor.getTime();
 
@@ -258,14 +266,19 @@ export function splitHours(start: Date, end: Date): HourSplit {
   return acc;
 }
 
-/** Next local midnight, 06:00, or 22:00 strictly after `from`. */
-export function nextSplitBoundary(from: Date): Date {
-  const p = localParts(from);
+/** Next midnight, 06:00, or 22:00 strictly after `from` in zone (or browser local). */
+export function nextSplitBoundary(
+  from: Date,
+  timeZone?: string | null,
+): Date {
+  const p = wallParts(from, timeZone);
   const candidates: Date[] = [];
 
   for (const dayOffset of [0, 1]) {
     for (const hour of [0, NIGHT_END_HOUR, NIGHT_START_HOUR]) {
-      const d = new Date(p.y, p.m, p.day + dayOffset, hour, 0, 0, 0);
+      const d = timeZone
+        ? zonedWallTimeToUtc(p.y, p.m, p.day + dayOffset, hour, 0, 0, timeZone)
+        : new Date(p.y, p.m, p.day + dayOffset, hour, 0, 0, 0);
       if (d.getTime() > from.getTime()) candidates.push(d);
     }
   }
@@ -296,17 +309,28 @@ export function formatHoursDecimal(ms: number): string {
   return (ms / 3_600_000).toFixed(2);
 }
 
-export function daySplit(day: EventDay, now = new Date()): HourSplit {
+export function daySplit(
+  day: EventDay,
+  now = new Date(),
+  timeZone?: string | null,
+): HourSplit {
   if (!day.startedAt) return emptySplit();
   const start = new Date(day.startedAt);
   const end = day.endedAt ? new Date(day.endedAt) : now;
-  return splitHours(start, end);
+  return splitHours(start, end, timeZone);
 }
 
-export function eventSplit(event: HourEvent, now = new Date()): HourSplit {
+export function eventSplit(
+  event: HourEvent,
+  now = new Date(),
+  timeZone?: string | null,
+): HourSplit {
   const days = event.days ?? [];
   if (days.length === 0) return emptySplit();
-  return days.reduce((acc, d) => addSplits(acc, daySplit(d, now)), emptySplit());
+  return days.reduce(
+    (acc, d) => addSplits(acc, daySplit(d, now, timeZone)),
+    emptySplit(),
+  );
 }
 
 /** @deprecated use eventSplit */
@@ -314,8 +338,15 @@ export function sessionSplit(session: HourEvent, now = new Date()): HourSplit {
   return eventSplit(session, now);
 }
 
-export function sumSplits(events: HourEvent[], now = new Date()): HourSplit {
-  return events.reduce((acc, e) => addSplits(acc, eventSplit(e, now)), emptySplit());
+export function sumSplits(
+  events: HourEvent[],
+  now = new Date(),
+  timeZone?: string | null,
+): HourSplit {
+  return events.reduce(
+    (acc, e) => addSplits(acc, eventSplit(e, now, timeZone)),
+    emptySplit(),
+  );
 }
 
 export function addSplits(a: HourSplit, b: HourSplit): HourSplit {

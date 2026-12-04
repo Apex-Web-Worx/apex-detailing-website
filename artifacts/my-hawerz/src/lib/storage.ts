@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     lat: 37.0742,
     lng: -93.2941,
     radiusMeters: 120,
+    timeZone: "America/Chicago",
   },
   geoTrackingEnabled: true,
   autoAddToCalendar: true,
@@ -121,6 +122,9 @@ function migrateRaw(raw: string): AppState | null {
               ?.address ??
             DEFAULT_SETTINGS.workplace.address ??
             "",
+          timeZone:
+            (parsed.settings?.workplace as { timeZone?: string } | undefined)
+              ?.timeZone ?? DEFAULT_SETTINGS.workplace.timeZone,
         },
       },
       events,

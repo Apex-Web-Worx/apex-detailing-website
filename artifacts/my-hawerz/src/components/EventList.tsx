@@ -11,11 +11,13 @@ import {
 export function EventList({
   events,
   now,
+  timeZone,
   onOpen,
   onDelete,
 }: {
   events: HourEvent[];
   now: Date;
+  timeZone?: string | null;
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
   onCalendarDay?: (eventId: string, dayId: string) => void;
@@ -32,7 +34,7 @@ export function EventList({
     <ul className="space-y-2">
       {events.map((event) => {
         const phase = eventPhase(event);
-        const split = eventSplit(event, now);
+        const split = eventSplit(event, now, timeZone);
         const travelBits = event.days.flatMap((d) => flyTags(d));
         const done = event.days.filter((d) => dayPhase(d) === "finished").length;
 

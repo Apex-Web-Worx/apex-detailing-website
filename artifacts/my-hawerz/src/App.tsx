@@ -51,9 +51,10 @@ export default function App() {
     [tracker.events, routeEventId],
   );
 
+  const workTz = tracker.settings.workplace.timeZone;
   const weekSplit = useMemo(
-    () => sumSplits(tracker.weekEvents, now),
-    [tracker.weekEvents, now],
+    () => sumSplits(tracker.weekEvents, now, workTz),
+    [tracker.weekEvents, now, workTz],
   );
 
   if (routeEventId && routeEvent) {
@@ -204,6 +205,7 @@ export default function App() {
         <EventList
           events={tracker.events.slice(0, 40)}
           now={now}
+          timeZone={workTz}
           onOpen={openEvent}
           onDelete={tracker.deleteEvent}
         />

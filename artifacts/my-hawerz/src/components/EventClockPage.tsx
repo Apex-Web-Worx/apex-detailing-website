@@ -15,11 +15,13 @@ import {
   type EventDay,
   type HourEvent,
 } from "@/lib/hours";
-
-function toLocalInputValue(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+import {
+  browserTimeZone,
+  fromZonedInputValue,
+  shortTimeZoneLabel,
+  toZonedInputValue,
+  zonedWallTimeToUtc,
+} from "@/lib/tz";
 
 function defaultRangeStart(): string {
   return formatLocalDate(new Date());
@@ -31,14 +33,27 @@ function defaultRangeEnd(): string {
   return formatLocalDate(d);
 }
 
-function defaultsForDay(day: EventDay): { start: string; end: string } {
-  const base =
-    (day.calendarDate && parseLocalDate(day.calendarDate)) || new Date();
-  const start = new Date(base);
-  start.setHours(9, 0, 0, 0);
-  const end = new Date(base);
-  end.setHours(17, 0, 0, 0);
-  return { start: toLocalInputValue(start), end: toLocalInputValue(end) };
+function defaultsForDay(
+  day: EventDay,
+  timeZone?: string | null,
+): { start: string; end: string } {
+  const dateIso =
+    day.calendarDate ||
+    formatLocalDate(new Date());
+  const [y, mo, d] = dateIso.split("-").map(Number);
+  const tz = timeZone || browserTimeZone();
+  const start = zonedWallTimeToUtc(y!, mo! - 1, d!, 9, 0, 0, tz);
+  const end = zonedWallTimeToUtc(y!, mo! - 1, d!, 17, 0, 0, tz);
+  return {
+    start: toZonedInputValue(start, tz),
+    end: toZonedInputValue(end, tz),
+  };
+}
+
+function parsePicker(value: string, timeZone?: string | null): Date | null {
+  if (timeZone) return fromZonedInputValue(value, timeZone);
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 function isPastCalendarDay(day: EventDay, now: Date): boolean {
@@ -66,11 +81,15 @@ export function EventClockPage({
   onBack: () => void;
 }) {
   const now = useNow(1000);
+  const workTz = tracker.settings.workplace.timeZone || null;
   const activeDayId =
     event.activeDayId && event.days.some((d) => d.id === event.activeDayId)
       ? event.activeDayId
       : event.days[0]?.id ?? null;
-  const eventHours = useMemo(() => eventSplit(event, now), [event, now]);
+  const eventHours = useMemo(
+    () => eventSplit(event, now, workTz),
+    [event, now, workTz],
+  );
 
   const [rangeStart, setRangeStart] = useState(
     () => event.rangeStart || defaultRangeStart(),
@@ -113,9 +132,16 @@ export function EventClockPage({
         <h1 className="font-display text-[1.85rem] leading-[1.05] tracking-tight">
           {event.name}
         </h1>
-        {distanceLabel ? (
-          <p className="mt-1 text-xs text-[var(--muted)]">{distanceLabel} away</p>
-        ) : null}
+        <p className="mt-1 text-xs text-[var(--muted)]">
+          {[
+            distanceLabel ? `${distanceLabel} away` : null,
+            workTz
+              ? `Times in ${workTz} (${shortTimeZoneLabel(workTz)})`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
       </header>
 
       {tracker.message ? (
@@ -199,6 +225,7 @@ export function EventClockPage({
               day={day}
               open={open}
               now={now}
+              timeZone={workTz}
               tracker={tracker}
               onToggle={() => {
                 if (!open) tracker.selectDay(event.id, day.id);
@@ -221,6 +248,7 @@ function DayCard({
   day,
   open,
   now,
+  timeZone,
   tracker,
   onToggle,
   pendingCalendar,
@@ -229,23 +257,31 @@ function DayCard({
   day: EventDay;
   open: boolean;
   now: Date;
+  timeZone?: string | null;
   tracker: ReturnType<typeof useTonyHours>;
   onToggle: () => void;
   pendingCalendar: boolean;
 }) {
   const phase = dayPhase(day);
-  const hours = useMemo(() => daySplit(day, now), [day, now]);
+  const hours = useMemo(
+    () => daySplit(day, now, timeZone),
+    [day, now, timeZone],
+  );
   const past = isPastCalendarDay(day, now);
-  const defaults = useMemo(() => defaultsForDay(day), [day.calendarDate, day.id]);
+  const defaults = useMemo(
+    () => defaultsForDay(day, timeZone),
+    [day.calendarDate, day.id, timeZone],
+  );
   const [pickedStart, setPickedStart] = useState(defaults.start);
   const [pickedEnd, setPickedEnd] = useState(defaults.end);
   const [showTimes, setShowTimes] = useState(past);
   const [editing, setEditing] = useState(false);
+  const tz = timeZone || browserTimeZone();
 
   useEffect(() => {
     if (phase === "finished" && day.startedAt && day.endedAt) {
-      setPickedStart(toLocalInputValue(new Date(day.startedAt)));
-      setPickedEnd(toLocalInputValue(new Date(day.endedAt)));
+      setPickedStart(toZonedInputValue(new Date(day.startedAt), tz));
+      setPickedEnd(toZonedInputValue(new Date(day.endedAt), tz));
     } else {
       setPickedStart(defaults.start);
       setPickedEnd(defaults.end);
@@ -259,6 +295,7 @@ function DayCard({
     phase,
     day.startedAt,
     day.endedAt,
+    tz,
   ]);
 
   return (
@@ -398,14 +435,9 @@ function DayCard({
                   <button
                     type="button"
                     onClick={() => {
-                      const start = new Date(pickedStart);
-                      const end = new Date(pickedEnd);
-                      if (
-                        Number.isNaN(start.getTime()) ||
-                        Number.isNaN(end.getTime())
-                      ) {
-                        return;
-                      }
+                      const start = parsePicker(pickedStart, timeZone);
+                      const end = parsePicker(pickedEnd, timeZone);
+                      if (!start || !end) return;
                       tracker.logManualHours(
                         event.id,
                         day.id,
@@ -471,14 +503,9 @@ function DayCard({
                   <button
                     type="button"
                     onClick={() => {
-                      const start = new Date(pickedStart);
-                      const end = new Date(pickedEnd);
-                      if (
-                        Number.isNaN(start.getTime()) ||
-                        Number.isNaN(end.getTime())
-                      ) {
-                        return;
-                      }
+                      const start = parsePicker(pickedStart, timeZone);
+                      const end = parsePicker(pickedEnd, timeZone);
+                      if (!start || !end) return;
                       // Both in the past → log finished shift
                       if (
                         end.getTime() <= Date.now() &&
@@ -534,8 +561,8 @@ function DayCard({
                   <button
                     type="button"
                     onClick={() => {
-                      const d = new Date(pickedEnd);
-                      if (!Number.isNaN(d.getTime())) {
+                      const d = parsePicker(pickedEnd, timeZone);
+                      if (d) {
                         tracker.scheduleEnd(
                           event.id,
                           day.id,
@@ -590,14 +617,9 @@ function DayCard({
                   <button
                     type="button"
                     onClick={() => {
-                      const start = new Date(pickedStart);
-                      const end = new Date(pickedEnd);
-                      if (
-                        Number.isNaN(start.getTime()) ||
-                        Number.isNaN(end.getTime())
-                      ) {
-                        return;
-                      }
+                      const start = parsePicker(pickedStart, timeZone);
+                      const end = parsePicker(pickedEnd, timeZone);
+                      if (!start || !end) return;
                       tracker.updateFinishedHours(
                         event.id,
                         day.id,

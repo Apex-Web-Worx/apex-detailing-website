@@ -6,6 +6,8 @@ export type Workplace = {
   lng: number;
   /** Geofence radius in meters */
   radiusMeters: number;
+  /** IANA timezone for night/weekend splits and clock pickers */
+  timeZone?: string;
 };
 
 export type GeoFix = {
