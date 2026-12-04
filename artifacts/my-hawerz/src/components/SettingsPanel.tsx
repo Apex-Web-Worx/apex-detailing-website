@@ -136,13 +136,16 @@ export function SettingsPanel({
         {settings.telegramAlertsEnabled ? (
           <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
             <p className="text-xs leading-snug text-[var(--muted)]">
-              Bot token + chat id = Telegram always pings at each alert hour
-              with Yes (keep) / No (clock out). No opens hawerz and stops the
-              timer on this phone. Token stays on-device only.
+              Alerts go through hawerz’s server proxy (token never appears in
+              browser URLs). Prefer the Cursor App secret{" "}
+              <span className="font-mono text-[10px]">TELEGRAM_BOT_TOKEN</span>
+              ; otherwise paste a token here for this browser session only. Chat
+              id stays on this device. No opens hawerz and asks you to confirm
+              before clock-out.
             </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                Bot token
+                Bot token (this session)
               </span>
               <input
                 type="password"
@@ -153,7 +156,7 @@ export function SettingsPanel({
                 onChange={(e) =>
                   onChange({ telegramBotToken: e.target.value.trim() })
                 }
-                placeholder="123456:ABC…"
+                placeholder="Optional if app secret is set"
               />
             </label>
             <label className="block space-y-1">

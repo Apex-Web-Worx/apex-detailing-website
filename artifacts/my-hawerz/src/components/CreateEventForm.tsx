@@ -126,7 +126,9 @@ export function CreateEventForm({
           ) : null}
         </div>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
-          Optional — sets timezone and calendar location for this event.
+          Optional — sets timezone and calendar location. Typing here sends the
+          search text (not your live GPS) to Open-Meteo and Photon map lookup
+          services so we can resolve the place.
         </p>
       </div>
 

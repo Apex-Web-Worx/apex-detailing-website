@@ -1,4 +1,4 @@
-/** Browser + optional Telegram hour-milestone alerts (client-only). */
+/** Browser alerts + Telegram via server proxy (token never in browser URLs). */
 
 export function parseHourAlerts(raw: string | number[] | null | undefined): number[] {
   if (Array.isArray(raw)) {
@@ -57,11 +57,15 @@ export function showBrowserNotification(
   }
 }
 
-/** Always deep-link Telegram buttons to the live hawerz site. */
-export const LIVE_HAWERZ_URL = "https://hawerz.apps.grok.bot";
-
+/** Deep-link base: current origin when available, else the live hawerz host. */
 export function appBaseUrl(): string {
-  return LIVE_HAWERZ_URL;
+  if (typeof window !== "undefined" && window.location?.origin) {
+    const { protocol, hostname, origin } = window.location;
+    if (protocol === "https:" || hostname === "localhost" || hostname === "127.0.0.1") {
+      return origin.replace(/\/$/, "");
+    }
+  }
+  return "https://hawerz.apps.grok.bot";
 }
 
 export function telegramDecisionUrl(
@@ -77,7 +81,7 @@ export function telegramDecisionUrl(
     h: String(hours),
     n: nonce,
   });
-  return `${LIVE_HAWERZ_URL}/#/telegram/${action}?${q.toString()}`;
+  return `${appBaseUrl()}/#/telegram/${action}?${q.toString()}`;
 }
 
 export type TelegramAction = {
@@ -120,111 +124,40 @@ export function newAlertNonce(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function buildSendMessageUrl(
-  token: string,
-  fields: Record<string, string>,
-): string {
-  const q = new URLSearchParams(fields);
-  return `https://api.telegram.org/bot${token}/sendMessage?${q.toString()}`;
-}
-
 /**
- * Fire sendMessage several ways — browsers block CORS reads, but the request
- * can still reach Telegram (GET worked for earlier hawerz tests).
+ * Send Telegram via same-origin POST /api/telegram so the bot token is never
+ * placed in a browser navigation URL, query string, or image beacon.
  */
-function fireTelegramSend(
-  token: string,
-  fields: Record<string, string>,
-): boolean {
-  const url = buildSendMessageUrl(token, fields);
-  let fired = false;
-
-  try {
-    void fetch(url, { mode: "no-cors", keepalive: true, method: "GET" }).catch(
-      () => {
-        /* opaque */
-      },
-    );
-    fired = true;
-  } catch {
-    /* ignore */
-  }
-
-  if (typeof document !== "undefined") {
-    try {
-      const iframeName = "hawerz-tg-frame";
-      let iframe = document.getElementById(
-        iframeName,
-      ) as HTMLIFrameElement | null;
-      if (!iframe) {
-        iframe = document.createElement("iframe");
-        iframe.id = iframeName;
-        iframe.name = iframeName;
-        iframe.title = "Telegram";
-        iframe.setAttribute("aria-hidden", "true");
-        iframe.style.display = "none";
-        document.body.appendChild(iframe);
-      }
-      const form = document.createElement("form");
-      form.method = "POST";
-      form.action = `https://api.telegram.org/bot${token}/sendMessage`;
-      form.target = iframeName;
-      form.style.display = "none";
-      for (const [key, value] of Object.entries(fields)) {
-        const input = document.createElement("input");
-        input.type = "hidden";
-        input.name = key;
-        input.value = value;
-        form.appendChild(input);
-      }
-      document.body.appendChild(form);
-      form.submit();
-      window.setTimeout(() => form.remove(), 2_000);
-      fired = true;
-    } catch {
-      /* ignore */
-    }
-
-    try {
-      const img = new Image();
-      img.referrerPolicy = "no-referrer";
-      img.src = url;
-      fired = true;
-    } catch {
-      /* ignore */
-    }
-  }
-
-  return fired;
-}
-
-export function sendTelegramMessage(
+export async function sendTelegramMessage(
   botToken: string,
   chatId: string,
   text: string,
   opts?: { keepUrl?: string; stopUrl?: string },
-): boolean {
+): Promise<boolean> {
   const token = botToken.trim();
   const chat = chatId.trim();
-  if (!token || !chat || !text.trim()) return false;
+  // Token may be empty when the published host has TELEGRAM_BOT_TOKEN set.
+  if (!chat || !text.trim()) return false;
 
-  const fields: Record<string, string> = {
-    chat_id: chat,
-    text,
-  };
-
-  if (opts?.keepUrl && opts?.stopUrl) {
-    fields.reply_markup = JSON.stringify({
-      inline_keyboard: [
-        [
-          { text: "Yes — keep going", url: opts.keepUrl },
-          { text: "No — clock out", url: opts.stopUrl },
-        ],
-      ],
+  try {
+    const res = await fetch("/api/telegram", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...(token ? { botToken: token } : {}),
+        chatId: chat,
+        text,
+        keepUrl: opts?.keepUrl,
+        stopUrl: opts?.stopUrl,
+      }),
+      keepalive: true,
     });
+    if (!res.ok) return false;
+    const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+    return Boolean(data?.ok);
+  } catch {
+    return false;
   }
-
-  return fireTelegramSend(token, fields);
 }
 
 export function milestoneMessage(

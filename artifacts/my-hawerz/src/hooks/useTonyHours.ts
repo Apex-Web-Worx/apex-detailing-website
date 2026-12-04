@@ -937,7 +937,10 @@ export function useTonyHours() {
 
     const token = prev.settings.telegramBotToken.trim();
     const chatId = prev.settings.telegramChatId.trim();
-    const telegramReady = Boolean(token && chatId);
+    // Chat id required; token optional when the published app has TELEGRAM_BOT_TOKEN set.
+    const canTelegram = Boolean(
+      prev.settings.telegramAlertsEnabled && chatId,
+    );
     const nonce = newAlertNonce();
 
     // One Telegram ping for the highest crossed hour (not every day / every step).
@@ -949,8 +952,8 @@ export function useTonyHours() {
         `${msg.body} Answer Yes or No in Telegram (or here).`,
       );
     }
-    if (telegramReady) {
-      sendTelegramMessage(token, chatId, msg.telegram, {
+    if (canTelegram) {
+      void sendTelegramMessage(token, chatId, msg.telegram, {
         keepUrl: telegramDecisionUrl("keep", event.id, day.id, hours, nonce),
         stopUrl: telegramDecisionUrl("stop", event.id, day.id, hours, nonce),
       });
@@ -975,7 +978,7 @@ export function useTonyHours() {
       hours,
     });
     setMessage(
-      telegramReady
+      canTelegram
         ? `${hours}h on “${day.name}” — Yes/No in Telegram (No stops this day)`
         : `${hours}h on “${day.name}” — choose Yes (keep) or No (clock out)`,
     );
@@ -1024,12 +1027,12 @@ export function useTonyHours() {
     });
   }, []);
 
-  /** In-app Yes/No + Telegram message (when token/chat are set). */
+  /** In-app Yes/No + Telegram message (when chat id is set). */
   const sendTelegramTest = useCallback(() => {
     const s = stateRef.current.settings;
-    const hasTg = Boolean(
-      s.telegramBotToken.trim() && s.telegramChatId.trim(),
-    );
+    const chatId = s.telegramChatId.trim();
+    const token = s.telegramBotToken.trim();
+    const hasTg = Boolean(chatId);
 
     let keepUrl: string | undefined;
     let stopUrl: string | undefined;
@@ -1084,25 +1087,26 @@ export function useTonyHours() {
     if (!hasTg) {
       setMessage(
         prompt
-          ? "On-screen Yes/No ready — add bot token + chat id to also ping Telegram"
-          : "Add Telegram bot token + chat id in Settings (and clock in a day for Yes/No)",
+          ? "On-screen Yes/No ready — add chat id (and bot token if no app secret) to also ping Telegram"
+          : "Add Telegram chat id in Settings (and clock in a day for Yes/No)",
       );
       return;
     }
 
-    const ok = sendTelegramMessage(
-      s.telegramBotToken,
-      s.telegramChatId,
+    void sendTelegramMessage(
+      token,
+      chatId,
       text,
       keepUrl && stopUrl ? { keepUrl, stopUrl } : undefined,
-    );
-    setMessage(
-      ok
-        ? prompt
-          ? "Sent to Telegram — check your bot chat for Yes/No (also on screen)"
-          : "Sent to Telegram — clock in a day, then test again for Yes/No buttons"
-        : "Telegram send failed — check token / chat id, and that you pressed Start on the bot",
-    );
+    ).then((ok) => {
+      setMessage(
+        ok
+          ? prompt
+            ? "Sent to Telegram — check your bot chat for Yes/No (also on screen)"
+            : "Sent to Telegram — clock in a day, then test again for Yes/No buttons"
+          : "Telegram send failed — check token / chat id (or app secret), and that you pressed Start on the bot",
+      );
+    });
   }, []);
 
   /** Same as Telegram test: show Yes/No and message the chat. */
@@ -1127,7 +1131,9 @@ export function useTonyHours() {
       const chatId = prev.settings.telegramChatId.trim();
 
       const replyTg = (text: string) => {
-        if (token && chatId) sendTelegramMessage(token, chatId, text);
+        if (chatId && prev.settings.telegramAlertsEnabled) {
+          void sendTelegramMessage(token, chatId, text);
+        }
       };
 
       setPendingHourAlert((cur) =>

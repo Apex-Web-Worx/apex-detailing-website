@@ -14,8 +14,9 @@ export type AppSettings = {
   hourAlertThresholds: number[];
   /** Phone / browser notification for hour milestones. */
   browserNotifications: boolean;
-  /** Optional Telegram Bot API alerts (token + chat stay on-device). */
+  /** Optional Telegram Bot API alerts (chat id on-device; token session-only or app secret). */
   telegramAlertsEnabled: boolean;
+  /** In-memory / session only — never persisted to localStorage. */
   telegramBotToken: string;
   telegramChatId: string;
 };
@@ -30,6 +31,26 @@ export type AppState = {
 const KEY = "my-hawerz.v4";
 const LEGACY_KEYS = ["my-hawerz.v3", "tony-hours.v2", "tony-hours.v1"];
 const LAST_EVENT_KEY = "my-hawerz.last-event";
+/** Bot token stays in sessionStorage only — never written to localStorage. */
+const TOKEN_SESSION_KEY = "my-hawerz.tg-token";
+
+function readSessionToken(): string {
+  try {
+    return sessionStorage.getItem(TOKEN_SESSION_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeSessionToken(token: string): void {
+  try {
+    const t = token.trim();
+    if (t) sessionStorage.setItem(TOKEN_SESSION_KEY, t);
+    else sessionStorage.removeItem(TOKEN_SESSION_KEY);
+  } catch {
+    /* private mode */
+  }
+}
 
 /** Remember which event screen to reopen after leaving the site. */
 export function loadLastEventId(): string | null {
@@ -200,10 +221,8 @@ function migrateRaw(raw: string): AppState | null {
           hourAlertThresholds.length > 0
             ? hourAlertThresholds
             : DEFAULT_SETTINGS.hourAlertThresholds,
-        telegramBotToken:
-          typeof rawSettings.telegramBotToken === "string"
-            ? rawSettings.telegramBotToken
-            : "",
+        // Never load a token from localStorage — migrate any legacy value to session once.
+        telegramBotToken: "",
         telegramChatId:
           typeof rawSettings.telegramChatId === "string"
             ? rawSettings.telegramChatId
@@ -232,28 +251,67 @@ function migrateRaw(raw: string): AppState | null {
   }
 }
 
+function attachSessionToken(state: AppState): AppState {
+  const session = readSessionToken();
+  if (!session) return state;
+  return {
+    ...state,
+    settings: { ...state.settings, telegramBotToken: session },
+  };
+}
+
+/** Pull any legacy token out of localStorage into sessionStorage, then wipe it. */
+function migrateLegacyTokenOutOfDisk(rawJson: string): void {
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      settings?: { telegramBotToken?: string };
+    };
+    const legacy = parsed.settings?.telegramBotToken?.trim();
+    if (legacy && !readSessionToken()) {
+      writeSessionToken(legacy);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function loadState(): AppState {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
+      migrateLegacyTokenOutOfDisk(raw);
       const migrated = migrateRaw(raw);
-      if (migrated) return migrated;
+      if (migrated) {
+        // Rewrite disk without token if an older build left one there.
+        saveState(migrated);
+        return attachSessionToken(migrated);
+      }
     }
     for (const legacy of LEGACY_KEYS) {
       const old = localStorage.getItem(legacy);
       if (!old) continue;
+      migrateLegacyTokenOutOfDisk(old);
       const migrated = migrateRaw(old);
       if (migrated) {
         saveState(migrated);
-        return migrated;
+        return attachSessionToken(migrated);
       }
     }
-    return blankState();
+    return attachSessionToken(blankState());
   } catch {
     return blankState();
   }
 }
 
 export function saveState(state: AppState): void {
-  localStorage.setItem(KEY, JSON.stringify(state));
+  writeSessionToken(state.settings.telegramBotToken || "");
+  // Persist everything except the bot token.
+  const durable: AppState = {
+    ...state,
+    settings: {
+      ...state.settings,
+      telegramBotToken: "",
+    },
+  };
+  localStorage.setItem(KEY, JSON.stringify(durable));
 }

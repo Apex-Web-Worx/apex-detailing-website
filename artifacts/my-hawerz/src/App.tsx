@@ -15,7 +15,10 @@ import {
   sumSplits,
   type EventPlaceInput,
 } from "@/lib/hours";
-import { readTelegramActionFromHash } from "@/lib/notify";
+import {
+  readTelegramActionFromHash,
+  type TelegramAction,
+} from "@/lib/notify";
 import { loadLastEventId, saveLastEventId } from "@/lib/storage";
 import { browserTimeZone } from "@/lib/tz";
 
@@ -52,6 +55,8 @@ export default function App() {
   const [route, setRoute] = useState(initialRoute);
   const routeEventId = route.eventId;
   const showSettings = route.settings;
+  const [pendingTelegramStop, setPendingTelegramStop] =
+    useState<TelegramAction | null>(null);
 
   useEffect(() => {
     const onHash = () => setRoute(readRoute());
@@ -62,11 +67,22 @@ export default function App() {
   const handleTelegramDecisionRef = useRef(tracker.handleTelegramDecision);
   handleTelegramDecisionRef.current = tracker.handleTelegramDecision;
 
-  // Yes/No from Telegram opens this app and applies keep or clock-out.
+  const clearTelegramHash = useCallback((eventId: string) => {
+    saveLastEventId(eventId);
+    window.location.replace(
+      `${window.location.pathname}${window.location.search}#/event/${eventId}`,
+    );
+  }, []);
+
+  // Yes from Telegram applies immediately; No asks for an on-screen confirm first.
   useEffect(() => {
     const applyTelegram = () => {
       const decision = readTelegramActionFromHash();
       if (!decision) return;
+      if (decision.action === "stop") {
+        setPendingTelegramStop(decision);
+        return;
+      }
       handleTelegramDecisionRef.current(
         decision.action,
         decision.eventId,
@@ -74,27 +90,24 @@ export default function App() {
         decision.hours,
         decision.nonce,
       );
-      saveLastEventId(decision.eventId);
-      window.location.replace(
-        `${window.location.pathname}${window.location.search}#/event/${decision.eventId}`,
-      );
+      clearTelegramHash(decision.eventId);
     };
     applyTelegram();
     window.addEventListener("hashchange", applyTelegram);
     return () => window.removeEventListener("hashchange", applyTelegram);
-  }, []);
+  }, [clearTelegramHash]);
 
   // Reopen the same event after leaving the site (no hash → restore last event).
   useEffect(() => {
     if (showSettings) return;
-    if (readTelegramActionFromHash()) return;
+    if (readTelegramActionFromHash() || pendingTelegramStop) return;
     if (!routeEventId) return;
     saveLastEventId(routeEventId);
     const current = readRoute();
     if (!current.eventId && !current.settings) {
       window.location.hash = `/event/${routeEventId}`;
     }
-  }, [routeEventId, showSettings]);
+  }, [routeEventId, showSettings, pendingTelegramStop]);
 
   const openEvent = useCallback((id: string) => {
     saveLastEventId(id);
@@ -129,6 +142,26 @@ export default function App() {
     [tracker, openEvent],
   );
 
+  const confirmTelegramStop = useCallback(() => {
+    const decision = pendingTelegramStop;
+    if (!decision) return;
+    setPendingTelegramStop(null);
+    handleTelegramDecisionRef.current(
+      "stop",
+      decision.eventId,
+      decision.dayId,
+      decision.hours,
+      decision.nonce,
+    );
+    clearTelegramHash(decision.eventId);
+  }, [pendingTelegramStop, clearTelegramHash]);
+
+  const cancelTelegramStop = useCallback(() => {
+    const decision = pendingTelegramStop;
+    setPendingTelegramStop(null);
+    if (decision) clearTelegramHash(decision.eventId);
+  }, [pendingTelegramStop, clearTelegramHash]);
+
   const routeEvent = useMemo(
     () =>
       routeEventId
@@ -156,6 +189,43 @@ export default function App() {
     [tracker.weekEvents, now, homeTz],
   );
 
+  const stopConfirm = pendingTelegramStop ? (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-4 sm:items-center">
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-md rounded-2xl border border-[var(--line)] bg-[var(--bg-1)] p-4 shadow-xl"
+        role="alertdialog"
+        aria-labelledby="tg-stop-title"
+        aria-describedby="tg-stop-desc"
+      >
+        <h2 id="tg-stop-title" className="font-display text-xl tracking-tight">
+          Clock out from Telegram?
+        </h2>
+        <p id="tg-stop-desc" className="mt-2 text-sm text-[var(--muted)]">
+          A Telegram “No” link asked hawerz to stop the live day. Confirm only if
+          you tapped that button yourself.
+        </p>
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            className="tap min-h-11 flex-1 rounded-xl bg-[var(--danger)] text-sm font-bold text-white"
+            onClick={confirmTelegramStop}
+          >
+            Yes, clock out
+          </button>
+          <button
+            type="button"
+            className="tap min-h-11 flex-1 rounded-xl border border-[var(--line)] text-sm font-semibold"
+            onClick={cancelTelegramStop}
+          >
+            Cancel
+          </button>
+        </div>
+      </motion.div>
+    </div>
+  ) : null;
+
   const hourPrompt = tracker.pendingHourAlert ? (
     <HourAlertPrompt
       alert={tracker.pendingHourAlert}
@@ -181,6 +251,7 @@ export default function App() {
   if (showSettings) {
     return (
       <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
+        {stopConfirm}
         {hourPrompt}
         <div className="mb-4 flex items-center justify-between gap-3">
           <BrandMark size="md" />
@@ -206,6 +277,7 @@ export default function App() {
   if (routeEventId && routeEvent) {
     return (
       <>
+        {stopConfirm}
         {hourPrompt}
         <EventClockPage
           event={routeEvent}
@@ -223,6 +295,7 @@ export default function App() {
 
   return (
     <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
+      {stopConfirm}
       {hourPrompt}
       <div className="mb-3 flex justify-end">
         <button
