@@ -74,9 +74,11 @@ describe("nextBandBoundary", () => {
 });
 
 describe("formatDuration", () => {
-  it("formats hours and minutes", () => {
+  it("formats hours, minutes, and short seconds", () => {
     assert.equal(formatDuration(90 * 60_000), "1h 30m");
     assert.equal(formatDuration(60 * 60_000), "1h");
     assert.equal(formatDuration(45 * 60_000), "45m");
+    assert.equal(formatDuration(45_000), "45s");
+    assert.equal(formatDuration(65_000), "1m 5s");
   });
 });

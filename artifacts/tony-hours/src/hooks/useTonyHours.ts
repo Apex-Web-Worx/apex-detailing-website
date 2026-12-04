@@ -25,11 +25,11 @@ export type TrackerStatus =
   | "denied"
   | "error";
 
-function syncCalendar(
+function applyCalendarSync(
   session: WorkSession,
   settings: AppSettings,
   opts: { allowPopup: boolean },
-) {
+): { session: WorkSession; opened: boolean } {
   if (!session.endedAt) return { session, opened: false };
   let opened = false;
   if (settings.autoAddToCalendar && opts.allowPopup) {
@@ -46,11 +46,7 @@ function syncCalendar(
 }
 
 export function useTonyHours() {
-  const [state, setState] = useState<AppState>(() =>
-    typeof window === "undefined"
-      ? { settings: loadState().settings, sessions: [], activeSessionId: null }
-      : loadState(),
-  );
+  const [state, setState] = useState<AppState>(() => loadState());
   const [status, setStatus] = useState<TrackerStatus>("idle");
   const [fix, setFix] = useState<GeoFix | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -80,78 +76,80 @@ export function useTonyHours() {
     return state.sessions.filter((s) => new Date(s.startedAt) >= start);
   }, [state.sessions]);
 
-  const clockIn = useCallback(
-    (source: "geo" | "manual" = "manual") => {
-      setState((prev) => {
-        if (prev.activeSessionId) return prev;
-        const session: WorkSession = {
-          id: newSessionId(),
-          workplaceName: prev.settings.workplace.name,
-          startedAt: new Date().toISOString(),
-          endedAt: null,
-          source,
-        };
-        setMessage(
-          source === "geo"
-            ? `Auto clock-in at ${prev.settings.workplace.name}`
-            : `Clocked in at ${prev.settings.workplace.name}`,
-        );
-        return {
-          ...prev,
-          sessions: [session, ...prev.sessions],
-          activeSessionId: session.id,
-        };
-      });
-    },
-    [],
-  );
+  const clockIn = useCallback((source: "geo" | "manual" = "manual") => {
+    const prev = stateRef.current;
+    if (prev.activeSessionId) return;
+
+    const session: WorkSession = {
+      id: newSessionId(),
+      workplaceName: prev.settings.workplace.name,
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      source,
+    };
+
+    setState({
+      ...prev,
+      sessions: [session, ...prev.sessions],
+      activeSessionId: session.id,
+    });
+    setMessage(
+      source === "geo"
+        ? `Auto clock-in at ${prev.settings.workplace.name}`
+        : `Clocked in at ${prev.settings.workplace.name}`,
+    );
+  }, []);
 
   const clockOut = useCallback((source: "geo" | "manual" = "manual") => {
-    setState((prev) => {
-      if (!prev.activeSessionId) return prev;
-      const endedAt = new Date().toISOString();
-      let finished: WorkSession | null = null;
-      const sessions = prev.sessions.map((s) => {
-        if (s.id !== prev.activeSessionId || s.endedAt) return s;
-        finished = {
-          ...s,
-          endedAt,
-          // Keep original source if the shift was started by geo.
-          source: s.source,
-        };
-        return finished;
-      });
-      if (!finished) {
-        return { ...prev, sessions, activeSessionId: null };
-      }
+    const prev = stateRef.current;
+    if (!prev.activeSessionId) return;
 
-      // Manual clock-out is a user gesture → popup allowed.
-      // Geo auto clock-out queues a one-tap calendar confirm instead.
-      const { session: synced, opened } = syncCalendar(
-        finished,
-        prev.settings,
-        { allowPopup: source === "manual" },
+    const endedAt = new Date().toISOString();
+    const active = prev.sessions.find(
+      (s) => s.id === prev.activeSessionId && !s.endedAt,
+    );
+    if (!active) {
+      setState({ ...prev, activeSessionId: null });
+      return;
+    }
+
+    const finished: WorkSession = {
+      ...active,
+      endedAt,
+      source: active.source,
+    };
+    const sessions = prev.sessions.map((s) =>
+      s.id === finished.id ? finished : s,
+    );
+
+    // Side effects stay outside setState so React Strict Mode cannot
+    // open Google Calendar twice in development.
+    const { session: synced, opened } = applyCalendarSync(
+      finished,
+      prev.settings,
+      { allowPopup: source === "manual" },
+    );
+
+    if (!opened && prev.settings.autoAddToCalendar) {
+      setPendingCalendarId(synced.id);
+      setMessage(
+        source === "geo"
+          ? "Auto clock-out — tap Add to calendar to log hours"
+          : "Clocked out — tap Add to calendar to log hours",
       );
-      if (!opened && prev.settings.autoAddToCalendar) {
-        setPendingCalendarId(synced.id);
-        setMessage(
-          source === "geo"
-            ? "Auto clock-out — tap Add to calendar to log hours"
-            : "Clocked out — tap Add to calendar to log hours",
-        );
-      } else {
-        setPendingCalendarId(null);
-        setMessage(
-          source === "geo"
-            ? "Auto clock-out — shift saved"
-            : "Clocked out — shift saved to calendar",
-        );
-      }
-      return {
-        ...prev,
-        sessions: sessions.map((s) => (s.id === synced.id ? synced : s)),
-        activeSessionId: null,
-      };
+    } else {
+      setPendingCalendarId(null);
+      setMessage(
+        source === "geo"
+          ? "Auto clock-out — shift saved"
+          : "Clocked out — shift saved to calendar",
+      );
+    }
+
+    setState({
+      ...prev,
+      sessions: sessions.map((s) => (s.id === synced.id ? synced : s)),
+      activeSessionId: null,
     });
   }, []);
 
@@ -194,27 +192,26 @@ export function useTonyHours() {
       sessions: prev.sessions.filter((s) => s.id !== id),
       activeSessionId: prev.activeSessionId === id ? null : prev.activeSessionId,
     }));
+    setPendingCalendarId((cur) => (cur === id ? null : cur));
   }, []);
 
   const pushSessionToCalendar = useCallback((id: string) => {
-    setState((prev) => {
-      const session = prev.sessions.find((s) => s.id === id);
-      if (!session?.endedAt) return prev;
-      const { session: synced } = syncCalendar(
-        session,
-        {
-          ...prev.settings,
-          autoAddToCalendar: true,
-        },
-        { allowPopup: true },
-      );
-      setPendingCalendarId((cur) => (cur === id ? null : cur));
-      setMessage("Opened Google Calendar with counted hours");
-      return {
-        ...prev,
-        sessions: prev.sessions.map((s) => (s.id === id ? synced : s)),
-      };
+    const prev = stateRef.current;
+    const session = prev.sessions.find((s) => s.id === id);
+    if (!session?.endedAt) return;
+
+    const { session: synced } = applyCalendarSync(
+      session,
+      { ...prev.settings, autoAddToCalendar: true },
+      { allowPopup: true },
+    );
+
+    setState({
+      ...prev,
+      sessions: prev.sessions.map((s) => (s.id === id ? synced : s)),
     });
+    setPendingCalendarId((cur) => (cur === id ? null : cur));
+    setMessage("Opened Google Calendar with counted hours");
   }, []);
 
   // Geolocation watch + geofence clock in/out
@@ -229,7 +226,7 @@ export function useTonyHours() {
       return;
     }
 
-    setStatus("locating");
+    setStatus((s) => (s === "denied" || s === "error" ? s : "locating"));
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const nextFix: GeoFix = {
@@ -268,7 +265,9 @@ export function useTonyHours() {
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
           setStatus("denied");
-          setMessage("Location permission denied — enable it to auto-track Tony");
+          setMessage(
+            "Location permission denied — enable it to auto-track, or clock in manually",
+          );
         } else {
           setStatus("error");
           setMessage(err.message || "Location error");

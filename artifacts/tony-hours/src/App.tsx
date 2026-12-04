@@ -33,14 +33,16 @@ export default function App() {
     return `${(meters / 1000).toFixed(1)} km away`;
   }, [tracker.fix, tracker.settings.workplace]);
 
-  const statusCopy = {
-    idle: "Location tracking off",
-    locating: "Finding your position…",
-    inside: `Inside ${tracker.settings.workplace.name}`,
-    outside: `Outside ${tracker.settings.workplace.name}`,
-    denied: "Location permission needed",
-    error: "Location unavailable",
-  }[tracker.status];
+  const statusCopy = tracker.activeSession
+    ? `On shift at ${tracker.settings.workplace.name}`
+    : {
+        idle: "Location tracking off",
+        locating: "Finding your position…",
+        inside: `Inside ${tracker.settings.workplace.name}`,
+        outside: `Outside ${tracker.settings.workplace.name}`,
+        denied: "Location off — use Clock in",
+        error: "Location unavailable — use Clock in",
+      }[tracker.status];
 
   return (
     <div className="relative mx-auto min-h-screen max-w-3xl px-4 pb-16 pt-8 sm:px-6">
