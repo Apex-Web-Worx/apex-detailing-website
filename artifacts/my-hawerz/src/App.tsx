@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CreateEventForm } from "@/components/CreateEventForm";
 import { EventClockPage } from "@/components/EventClockPage";
 import { EventList } from "@/components/EventList";
+import { HourAlertPrompt } from "@/components/HourAlertPrompt";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { useNow } from "@/hooks/useNow";
 import { useTonyHours } from "@/hooks/useTonyHours";
@@ -145,9 +146,32 @@ export default function App() {
     [tracker.weekEvents, now, homeTz],
   );
 
+  const hourPrompt = tracker.pendingHourAlert ? (
+    <HourAlertPrompt
+      alert={tracker.pendingHourAlert}
+      onYes={() =>
+        tracker.handleTelegramDecision(
+          "keep",
+          tracker.pendingHourAlert!.eventId,
+          tracker.pendingHourAlert!.dayId,
+          tracker.pendingHourAlert!.hours,
+        )
+      }
+      onNo={() =>
+        tracker.handleTelegramDecision(
+          "stop",
+          tracker.pendingHourAlert!.eventId,
+          tracker.pendingHourAlert!.dayId,
+          tracker.pendingHourAlert!.hours,
+        )
+      }
+    />
+  ) : null;
+
   if (showSettings) {
     return (
       <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
+        {hourPrompt}
         <button
           type="button"
           onClick={leaveSettings}
@@ -160,6 +184,7 @@ export default function App() {
           onChange={tracker.updateSettings}
           onPurgeCalendar={tracker.purgeCalendarEntries}
           onTelegramTest={tracker.sendTelegramTest}
+          onHourAlertTest={tracker.showHourAlertTest}
         />
       </div>
     );
@@ -167,12 +192,15 @@ export default function App() {
 
   if (routeEventId && routeEvent) {
     return (
-      <EventClockPage
-        event={routeEvent}
-        tracker={tracker}
-        onBack={goHome}
-        onOpenSettings={openSettings}
-      />
+      <>
+        {hourPrompt}
+        <EventClockPage
+          event={routeEvent}
+          tracker={tracker}
+          onBack={goHome}
+          onOpenSettings={openSettings}
+        />
+      </>
     );
   }
 
@@ -182,6 +210,7 @@ export default function App() {
 
   return (
     <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
+      {hourPrompt}
       <div className="mb-3 flex items-center justify-end">
         <button
           type="button"

@@ -11,12 +11,14 @@ export function SettingsPanel({
   onChange,
   onPurgeCalendar,
   onTelegramTest,
+  onHourAlertTest,
 }: {
   settings: AppSettings;
   onChange: (patch: Partial<AppSettings>) => void;
   /** TEMP while building — wipe calendar entries created by this app */
   onPurgeCalendar?: () => void;
   onTelegramTest?: () => void;
+  onHourAlertTest?: () => void;
 }) {
   const [alertsDraft, setAlertsDraft] = useState(() =>
     formatHourAlerts(settings.hourAlertThresholds),
@@ -99,10 +101,19 @@ export function SettingsPanel({
             }}
           />
           <p className="text-[11px] text-[var(--muted)]">
-            Example: 8, 10, 12, 14 — fires once each while a day is live (and
-            catches up when you reopen).
+            Example: 8, 10, 12, 14 — at each hour the app asks Yes (keep) or No
+            (clock out). Same choice can come from Telegram.
           </p>
         </label>
+        {onHourAlertTest ? (
+          <button
+            type="button"
+            onClick={onHourAlertTest}
+            className="tap min-h-11 w-full rounded-xl border border-[var(--live)]/40 text-sm font-semibold text-[var(--live)]"
+          >
+            Test Yes / No now
+          </button>
+        ) : null}
         <Toggle
           label="Phone / browser notifications"
           checked={settings.browserNotifications}

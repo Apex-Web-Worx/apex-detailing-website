@@ -106,6 +106,13 @@ export function useTonyHours() {
     eventId: string;
     dayId: string;
   } | null>(null);
+  const [pendingHourAlert, setPendingHourAlert] = useState<{
+    eventId: string;
+    dayId: string;
+    eventName: string;
+    dayName: string;
+    hours: number;
+  } | null>(null);
   const [geoFocusEventId, setGeoFocusEventId] = useState<string | null>(null);
 
   const insideSinceRef = useRef<number | null>(null);
@@ -903,25 +910,21 @@ export function useTonyHours() {
     [],
   );
 
-  /** Fire due hour milestones (browser + optional Telegram) once each. */
+  /** Fire due hour milestones once each — in-app Yes/No + optional Telegram. */
   const flushHourAlerts = useCallback(() => {
     const prev = stateRef.current;
     const thresholds = prev.settings.hourAlertThresholds ?? [];
     if (!thresholds.length) return;
-    if (
-      !prev.settings.browserNotifications &&
-      !(
-        prev.settings.telegramAlertsEnabled &&
-        prev.settings.telegramBotToken.trim() &&
-        prev.settings.telegramChatId.trim()
-      )
-    ) {
-      return;
-    }
 
     const nowMs = Date.now();
     let next: AppState | null = null;
-    const firedNotes: string[] = [];
+    let latestPrompt: {
+      eventId: string;
+      dayId: string;
+      eventName: string;
+      dayName: string;
+      hours: number;
+    } | null = null;
 
     for (const event of prev.events) {
       for (const day of event.days) {
@@ -934,7 +937,7 @@ export function useTonyHours() {
           if (prev.settings.browserNotifications) {
             showBrowserNotification(
               msg.title,
-              `${msg.body} Reply Yes/No in Telegram.`,
+              `${msg.body} Tap Yes or No in the app.`,
             );
           }
           if (
@@ -962,7 +965,13 @@ export function useTonyHours() {
               },
             );
           }
-          firedNotes.push(msg.body);
+          latestPrompt = {
+            eventId: event.id,
+            dayId: day.id,
+            eventName: event.name,
+            dayName: day.name,
+            hours,
+          };
         }
 
         const base: AppState = next ?? prev;
@@ -985,7 +994,12 @@ export function useTonyHours() {
     if (next) {
       stateRef.current = next;
       setState(next);
-      if (firedNotes.length) setMessage(firedNotes[firedNotes.length - 1]!);
+    }
+    if (latestPrompt) {
+      setPendingHourAlert(latestPrompt);
+      setMessage(
+        `${latestPrompt.hours}h — choose Yes (keep going) or No (clock out)`,
+      );
     }
   }, []);
 
@@ -1044,6 +1058,14 @@ export function useTonyHours() {
     let text =
       "My hawerz — test alert.\n\nAt 10h / 14h you’ll get Yes (keep going) / No (clock out) buttons.";
 
+    let prompt: {
+      eventId: string;
+      dayId: string;
+      eventName: string;
+      dayName: string;
+      hours: number;
+    } | null = null;
+
     outer: for (const event of stateRef.current.events) {
       for (const day of event.days) {
         if (dayPhase(day) !== "running") continue;
@@ -1053,9 +1075,18 @@ export function useTonyHours() {
           `My hawerz — test for “${event.name} / ${day.name}”.\n\n` +
           `Yes = keep the clock running.\n` +
           `No = clock out now.`;
+        prompt = {
+          eventId: event.id,
+          dayId: day.id,
+          eventName: event.name,
+          dayName: day.name,
+          hours: 10,
+        };
         break outer;
       }
     }
+
+    if (prompt) setPendingHourAlert(prompt);
 
     const ok = sendTelegramMessage(
       s.telegramBotToken,
@@ -1065,14 +1096,35 @@ export function useTonyHours() {
     );
     setMessage(
       ok
-        ? keepUrl
-          ? "Telegram test sent with Yes/No — try the buttons"
-          : "Telegram test sent — start a live day, then test again for Yes/No buttons"
-        : "Could not reach Telegram — check token / chat id",
+        ? prompt
+          ? "Choose Yes or No on screen (and in Telegram)"
+          : "Telegram test sent — start a live day, then test again for Yes/No"
+        : prompt
+          ? "Choose Yes or No on screen"
+          : "Could not reach Telegram — check token / chat id",
     );
   }, []);
 
-  /** Apply Yes/No from a Telegram deep link (opens this app). */
+  /** Show the Yes/No sheet for the current live day (manual test). */
+  const showHourAlertTest = useCallback(() => {
+    for (const event of stateRef.current.events) {
+      for (const day of event.days) {
+        if (dayPhase(day) !== "running") continue;
+        setPendingHourAlert({
+          eventId: event.id,
+          dayId: day.id,
+          eventName: event.name,
+          dayName: day.name,
+          hours: 10,
+        });
+        setMessage("Test — pick Yes (keep going) or No (clock out)");
+        return;
+      }
+    }
+    setMessage("Clock in a day first, then try the Yes/No test");
+  }, []);
+
+  /** Apply Yes/No from the in-app prompt or a Telegram deep link. */
   const handleTelegramDecision = useCallback(
     (
       action: "keep" | "stop",
@@ -1084,6 +1136,10 @@ export function useTonyHours() {
       const event = prev.events.find((e) => e.id === eventId);
       const day = event?.days.find((d) => d.id === dayId);
       const label = Number.isInteger(hours) ? `${hours}` : String(hours);
+
+      setPendingHourAlert((cur) =>
+        cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
+      );
 
       if (!event || !day) {
         setMessage("Couldn’t find that day on this phone");
@@ -1097,17 +1153,21 @@ export function useTonyHours() {
         }
         stopClock(eventId, dayId, { allowPopup: true });
         setMessage(
-          `Clocked out from Telegram (${label}h check) — “${event.name} / ${day.name}”`,
+          `Clocked out (${label}h check) — “${event.name} / ${day.name}”`,
         );
         return;
       }
 
       setMessage(
-        `Continuing past ${label}h — “${event.name} / ${day.name}” keeps running`,
+        `Yes — continuing past ${label}h (“${event.name} / ${day.name}”)`,
       );
     },
     [stopClock],
   );
+
+  const clearPendingHourAlert = useCallback(() => {
+    setPendingHourAlert(null);
+  }, []);
 
   /** Pin the focused event’s place to the current GPS fix. */
   const pinEventPlaceHere = useCallback(async (eventId: string) => {
@@ -1474,6 +1534,7 @@ export function useTonyHours() {
     message,
     totals,
     pendingCalendarEvent,
+    pendingHourAlert,
     createEvent,
     setEventDayCount,
     setEventDateRange,
@@ -1491,7 +1552,9 @@ export function useTonyHours() {
     adjustRunningStart,
     updateSettings,
     sendTelegramTest,
+    showHourAlertTest,
     handleTelegramDecision,
+    clearPendingHourAlert,
     pinEventPlaceHere,
     deleteEvent,
     pushDayToCalendar,
