@@ -1,5 +1,7 @@
 export type Workplace = {
   name: string;
+  /** Human address / city used to set lat/lng */
+  address?: string;
   lat: number;
   lng: number;
   /** Geofence radius in meters */

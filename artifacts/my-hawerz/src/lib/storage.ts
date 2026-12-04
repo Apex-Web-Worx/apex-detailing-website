@@ -23,6 +23,7 @@ const LEGACY_KEYS = ["my-hawerz.v3", "tony-hours.v2", "tony-hours.v1"];
 export const DEFAULT_SETTINGS: AppSettings = {
   workplace: {
     name: "Tony",
+    address: "",
     lat: 37.0742,
     lng: -93.2941,
     radiusMeters: 120,
@@ -114,6 +115,11 @@ function migrateRaw(raw: string): AppState | null {
         workplace: {
           ...DEFAULT_SETTINGS.workplace,
           ...parsed.settings?.workplace,
+          address:
+            (parsed.settings?.workplace as { address?: string } | undefined)
+              ?.address ??
+            DEFAULT_SETTINGS.workplace.address ??
+            "",
         },
       },
       events,

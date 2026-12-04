@@ -487,15 +487,24 @@ export function useTonyHours() {
     try {
       const here = await readCurrentPosition();
       setFix(here);
+      let address = "Current location";
+      try {
+        const { reverseAddress } = await import("@/lib/geocode");
+        const label = await reverseAddress(here.lat, here.lng);
+        if (label) address = label;
+      } catch {
+        /* keep fallback label */
+      }
       updateSettings({
         workplace: {
           ...stateRef.current.settings.workplace,
           lat: here.lat,
           lng: here.lng,
+          address,
         },
       });
       setStatus("inside");
-      setMessage("Tony pin set to your current location");
+      setMessage("Workplace pinned to your current location");
     } catch (err) {
       setStatus("error");
       setMessage(err instanceof Error ? err.message : "Location failed");

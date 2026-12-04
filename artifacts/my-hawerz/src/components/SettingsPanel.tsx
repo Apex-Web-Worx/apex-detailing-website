@@ -1,3 +1,6 @@
+import { Loader2, MapPin, Search } from "lucide-react";
+import { useEffect, useState } from "react";
+import { searchAddress, type GeocodeHit } from "@/lib/geocode";
 import type { AppSettings } from "@/lib/storage";
 
 export function SettingsPanel({
@@ -10,13 +13,59 @@ export function SettingsPanel({
   onPinHere: () => void;
 }) {
   const w = settings.workplace;
+  const [query, setQuery] = useState(w.address || "");
+  const [hits, setHits] = useState<GeocodeHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQuery(w.address || "");
+  }, [w.address]);
+
+  async function runSearch(e?: React.FormEvent) {
+    e?.preventDefault();
+    const q = query.trim();
+    if (q.length < 2) {
+      setError("Enter a city, street, or workplace");
+      return;
+    }
+    setSearching(true);
+    setError(null);
+    setHits([]);
+    try {
+      const results = await searchAddress(q);
+      if (results.length === 0) {
+        setError("No places found — try city + street");
+      }
+      setHits(results);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Search failed");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  function pickHit(hit: GeocodeHit) {
+    onChange({
+      workplace: {
+        ...w,
+        address: hit.label,
+        lat: hit.lat,
+        lng: hit.lng,
+        name: w.name?.trim() ? w.name : hit.label.split(",")[0] || "Workplace",
+      },
+    });
+    setQuery(hit.label);
+    setHits([]);
+    setError(null);
+  }
 
   return (
-    <div className="glass animate-rise space-y-4 rounded-2xl p-4">
+    <div className="glass space-y-4 rounded-2xl p-4">
       <div>
         <h2 className="font-display text-xl">Workplace</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">
-          Pin Tony’s spot for auto clock-in nearby.
+          Search an address or city to pin the spot.
         </p>
       </div>
 
@@ -25,58 +74,80 @@ export function SettingsPanel({
           Name
         </span>
         <input
-          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none ring-[var(--day)] focus:ring-2"
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
           value={w.name}
           onChange={(e) =>
-            onChange({ workplace: { ...w, name: e.target.value || "Tony" } })
+            onChange({
+              workplace: { ...w, name: e.target.value || "Workplace" },
+            })
           }
+          placeholder="Tony"
         />
       </label>
 
-      <div className="grid grid-cols-2 gap-3">
-        <label className="block space-y-1.5">
-          <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-            Latitude
-          </span>
+      <form onSubmit={runSearch} className="space-y-2">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Address or city
+        </span>
+        <div className="flex gap-2">
           <input
-            type="number"
-            step="0.000001"
-            className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
-            value={w.lat}
-            onChange={(e) =>
-              onChange({
-                workplace: { ...w, lat: Number(e.target.value) || 0 },
-              })
-            }
+            className="tap min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="123 Main St, Springfield"
+            enterKeyHint="search"
+            autoComplete="street-address"
           />
-        </label>
-        <label className="block space-y-1.5">
-          <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-            Longitude
-          </span>
-          <input
-            type="number"
-            step="0.000001"
-            className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
-            value={w.lng}
-            onChange={(e) =>
-              onChange({
-                workplace: { ...w, lng: Number(e.target.value) || 0 },
-              })
-            }
-          />
-        </label>
-      </div>
+          <button
+            type="submit"
+            disabled={searching}
+            className="tap inline-flex min-h-12 min-w-12 items-center justify-center rounded-xl bg-[var(--day)] text-[#041018] disabled:opacity-50"
+            aria-label="Search address"
+          >
+            {searching ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : (
+              <Search className="h-5 w-5" />
+            )}
+          </button>
+        </div>
+      </form>
 
-      <label className="block space-y-1.5">
-        <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-          Geofence radius (meters)
+      {error ? <p className="text-sm text-[var(--danger)]">{error}</p> : null}
+
+      {hits.length > 0 ? (
+        <ul className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/70 p-1">
+          {hits.map((hit) => (
+            <li key={hit.id}>
+              <button
+                type="button"
+                onClick={() => pickHit(hit)}
+                className="tap flex w-full items-start gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/5"
+              >
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--day)]" />
+                <span>{hit.label}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {w.address ? (
+        <p className="rounded-xl bg-[var(--bg-0)]/60 px-3 py-2 text-xs text-[var(--muted)]">
+          <span className="font-semibold text-[var(--ink)]">Pinned: </span>
+          {w.address}
+        </p>
+      ) : null}
+
+      <label className="block space-y-1">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Geofence radius (m)
         </span>
         <input
           type="number"
           min={30}
-          max={1000}
-          className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+          max={2000}
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
           value={w.radiusMeters}
           onChange={(e) =>
             onChange({
@@ -92,39 +163,79 @@ export function SettingsPanel({
       <button
         type="button"
         onClick={onPinHere}
-        className="w-full rounded-xl bg-[var(--bg-2)] px-4 py-3 text-sm font-semibold transition hover:bg-white/10"
+        className="tap min-h-12 w-full rounded-xl bg-[var(--bg-2)] px-4 text-sm font-semibold active:bg-white/10"
       >
-        Use my current location as Tony
+        Use my current location
       </button>
 
-      <div className="space-y-3 border-t border-[var(--line)] pt-5">
+      <details className="rounded-xl border border-[var(--line)] px-3 py-2">
+        <summary className="tap cursor-pointer py-1 text-sm font-semibold text-[var(--muted)]">
+          Coordinates
+        </summary>
+        <div className="mt-2 grid grid-cols-2 gap-2 pb-1">
+          <label className="block space-y-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+              Lat
+            </span>
+            <input
+              type="number"
+              step="0.000001"
+              className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--day)]"
+              value={w.lat}
+              onChange={(e) =>
+                onChange({
+                  workplace: { ...w, lat: Number(e.target.value) || 0 },
+                })
+              }
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+              Lng
+            </span>
+            <input
+              type="number"
+              step="0.000001"
+              className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[var(--day)]"
+              value={w.lng}
+              onChange={(e) =>
+                onChange({
+                  workplace: { ...w, lng: Number(e.target.value) || 0 },
+                })
+              }
+            />
+          </label>
+        </div>
+      </details>
+
+      <div className="space-y-3 border-t border-[var(--line)] pt-4">
         <Toggle
           label="Auto-track by location"
           checked={settings.geoTrackingEnabled}
           onChange={(geoTrackingEnabled) => onChange({ geoTrackingEnabled })}
         />
         <Toggle
-          label="Auto-add to Google Calendar when you stop the clock"
+          label="Auto-add to Google Calendar when you stop"
           checked={settings.autoAddToCalendar}
           onChange={(autoAddToCalendar) => onChange({ autoAddToCalendar })}
         />
         <Toggle
-          label="Also download .ics when you stop the clock"
+          label="Also download .ics when you stop"
           checked={settings.autoDownloadIcs}
           onChange={(autoDownloadIcs) => onChange({ autoDownloadIcs })}
         />
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <label className="block space-y-1.5">
-          <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+        <label className="block space-y-1">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
             Enter grace (min)
           </span>
           <input
             type="number"
             min={0}
             max={30}
-            className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
             value={settings.enterGraceMinutes}
             onChange={(e) =>
               onChange({
@@ -133,15 +244,15 @@ export function SettingsPanel({
             }
           />
         </label>
-        <label className="block space-y-1.5">
-          <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+        <label className="block space-y-1">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
             Exit grace (min)
           </span>
           <input
             type="number"
             min={0}
             max={60}
-            className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 outline-none ring-[var(--day)] focus:ring-2"
+            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
             value={settings.exitGraceMinutes}
             onChange={(e) =>
               onChange({
