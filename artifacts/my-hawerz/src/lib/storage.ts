@@ -28,6 +28,8 @@ export type AppState = {
   events: HourEvent[];
   activeEventId: string | null;
   activeDayId: string | null;
+  /** Event ids removed on any device — blocks sync from resurrecting them. */
+  deletedEventIds: Record<string, string>;
 };
 
 const KEY = "my-hawerz.v4";
@@ -121,7 +123,21 @@ function blankState(): AppState {
     events: [],
     activeEventId: null,
     activeDayId: null,
+    deletedEventIds: {},
   };
+}
+
+function normalizeDeletedEventIds(
+  raw: unknown,
+): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [id, at] of Object.entries(raw as Record<string, unknown>)) {
+    if (!id || id === "ev_destiny") continue;
+    if (typeof at === "string" && at) out[id] = at;
+    else out[id] = new Date(0).toISOString();
+  }
+  return out;
 }
 
 /**
@@ -221,10 +237,14 @@ export function normalizeStatePayload(parsed: {
   activeEventId?: string | null;
   activeSessionId?: string | null;
   activeDayId?: string | null;
+  deletedEventIds?: Record<string, string>;
 }): AppState | null {
   try {
     const list = parsed.events ?? parsed.sessions ?? [];
-    const events = list.map(normalizeEvent);
+    const deletedEventIds = normalizeDeletedEventIds(parsed.deletedEventIds);
+    const events = list
+      .map(normalizeEvent)
+      .filter((e) => !deletedEventIds[e.id]);
     const rawSettings = { ...(parsed.settings || {}) } as Partial<AppSettings> &
       Record<string, unknown>;
     // Drop removed settings keys from older builds.
@@ -235,6 +255,11 @@ export function normalizeStatePayload(parsed: {
           (h) => typeof h === "number" && h > 0 && h <= 48,
         )
       : DEFAULT_SETTINGS.hourAlertThresholds;
+    let activeEventId = parsed.activeEventId ?? parsed.activeSessionId ?? null;
+    if (activeEventId && deletedEventIds[activeEventId]) activeEventId = null;
+    if (activeEventId && !events.some((e) => e.id === activeEventId)) {
+      activeEventId = events[0]?.id ?? null;
+    }
     return {
       settings: {
         ...DEFAULT_SETTINGS,
@@ -266,8 +291,12 @@ export function normalizeStatePayload(parsed: {
         },
       },
       events,
-      activeEventId: parsed.activeEventId ?? parsed.activeSessionId ?? null,
-      activeDayId: parsed.activeDayId ?? null,
+      activeEventId,
+      activeDayId:
+        activeEventId === (parsed.activeEventId ?? parsed.activeSessionId)
+          ? parsed.activeDayId ?? null
+          : null,
+      deletedEventIds,
     };
   } catch {
     return null;
@@ -284,6 +313,7 @@ function migrateRaw(raw: string): AppState | null {
         activeEventId?: string | null;
         activeSessionId?: string | null;
         activeDayId?: string | null;
+        deletedEventIds?: Record<string, string>;
       },
     );
   } catch {

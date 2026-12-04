@@ -55,6 +55,7 @@ function emptyVaultPayload(): Record<string, unknown> {
     events: [],
     activeEventId: null,
     activeDayId: null,
+    deletedEventIds: {},
   });
 }
 

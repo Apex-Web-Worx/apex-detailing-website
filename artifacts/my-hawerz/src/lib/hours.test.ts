@@ -526,16 +526,74 @@ describe("mergeStateNonDestructive server guard parity", () => {
       events: [mk("ev_new", "new")],
       activeEventId: "ev_new",
       activeDayId: null,
+      deletedEventIds: {},
     };
     const cloud = {
       settings: baseSettings,
       events: [mk("ev_old", "old")],
       activeEventId: "ev_old",
       activeDayId: null,
+      deletedEventIds: {},
     };
 
     const merged = mergeAppStates(local as any, cloud as any);
     assert(merged.events.some((e) => e.id === "ev_new"));
     assert(merged.events.some((e) => e.id === "ev_old"));
+  });
+
+  it("tombstones stop deleted events from coming back on merge", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const { makeDays } = await import("./hours");
+
+    const mk = (id: string, name: string) => ({
+      id,
+      name,
+      workplaceName: "Workplace",
+      workplaceAddress: null,
+      workplaceLat: null,
+      workplaceLng: null,
+      workplaceTimeZone: null,
+      workplaceRadiusMeters: null,
+      days: makeDays(1),
+      rangeStart: null,
+      rangeEnd: null,
+      activeDayId: null,
+      placeholderSyncedAt: null,
+    });
+
+    const baseSettings = {
+      workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "",
+      cloudSyncKey: "",
+    };
+
+    const local = {
+      settings: baseSettings,
+      events: [],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: { ev_gone: "2026-04-01T12:00:00.000Z" },
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mk("ev_gone", "should not return"), mk("ev_keep", "keep")],
+      activeEventId: "ev_gone",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert(!merged.events.some((e) => e.id === "ev_gone"));
+    assert(merged.events.some((e) => e.id === "ev_keep"));
+    assert.equal(merged.deletedEventIds.ev_gone, "2026-04-01T12:00:00.000Z");
   });
 });

@@ -295,9 +295,12 @@ export function useTonyHours() {
         activeDayId: days[0]!.id,
         placeholderSyncedAt: null,
       };
+      const deletedEventIds = { ...(prev.deletedEventIds || {}) };
+      delete deletedEventIds[event.id];
       setState({
         ...prev,
         events: [event, ...prev.events],
+        deletedEventIds,
       });
       setMessage(
         place?.address
@@ -1380,7 +1383,7 @@ export function useTonyHours() {
     if (loadLastEventId() === id) saveLastEventId(null);
     setPendingCalendar((cur) => (cur?.eventId === id ? null : cur));
     // Block background pulls while we flush the delete to cloud.
-    suppressPullUntilRef.current = Date.now() + 8_000;
+    suppressPullUntilRef.current = Date.now() + 15_000;
     if (pushTimerRef.current) {
       window.clearTimeout(pushTimerRef.current);
       pushTimerRef.current = null;
@@ -1391,13 +1394,18 @@ export function useTonyHours() {
         events: prev.events.filter((e) => e.id !== id),
         activeEventId: prev.activeEventId === id ? null : prev.activeEventId,
         activeDayId: prev.activeEventId === id ? null : prev.activeDayId,
+        deletedEventIds: {
+          ...(prev.deletedEventIds || {}),
+          [id]: new Date().toISOString(),
+        },
       };
-      // Push immediately so cloud matches before the next poll.
+      // Push immediately so cloud + tombstone land before the next poll.
       void (async () => {
         const pushed = await pushCloudState(next, cloudVersionRef.current);
         if (pushed.ok) {
           cloudVersionRef.current = pushed.version;
-          setMessage("Event deleted and synced");
+          suppressPullUntilRef.current = Date.now() + 5_000;
+          setMessage("Event deleted — gone on phone and desktop");
         } else {
           setMessage(
             `Deleted locally — cloud upload failed (${pushed.error}). Will retry automatically.`,

@@ -57,24 +57,50 @@ function withoutDemoDestiny(events: HourEvent[]): HourEvent[] {
   return events.filter((e) => e.id !== "ev_destiny");
 }
 
-/** Union of events/days — never drop hours that exist on only one device. */
+/** Union of delete tombstones (latest timestamp wins). Cap size for payload. */
+export function mergeDeletedEventIds(
+  a: Record<string, string> | undefined,
+  b: Record<string, string> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = { ...(a || {}) };
+  for (const [id, at] of Object.entries(b || {})) {
+    if (!id) continue;
+    const prev = out[id];
+    if (!prev || Date.parse(at) >= Date.parse(prev)) out[id] = at;
+  }
+  const entries = Object.entries(out).sort(
+    (x, y) => Date.parse(y[1]) - Date.parse(x[1]),
+  );
+  return Object.fromEntries(entries.slice(0, 200));
+}
+
+/**
+ * Union of events/days — never drop hours that exist on only one device,
+ * unless that event id is tombstoned (deleted on either side).
+ */
 export function mergeAppStates(local: AppState, cloud: AppState): AppState {
+  const deletedEventIds = mergeDeletedEventIds(
+    local.deletedEventIds,
+    cloud.deletedEventIds,
+  );
   const byId = new Map<string, HourEvent>();
   const localOrder: string[] = [];
 
   // Keep local order first so newly-created events stay visible at the top.
   for (const event of local.events || []) {
+    if (deletedEventIds[event.id]) continue;
     if (!byId.has(event.id)) localOrder.push(event.id);
     byId.set(event.id, event);
   }
   for (const event of cloud.events || []) {
+    if (deletedEventIds[event.id]) continue;
     const prev = byId.get(event.id);
     byId.set(event.id, prev ? mergeEvent(prev, event) : event);
   }
 
   const cloudOnlyIds = (cloud.events || [])
     .map((e) => e.id)
-    .filter((id) => !localOrder.includes(id));
+    .filter((id) => !deletedEventIds[id] && !localOrder.includes(id));
   const orderedIds = [...localOrder, ...cloudOnlyIds];
   const events = withoutDemoDestiny(
     orderedIds
@@ -83,6 +109,9 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
   );
   let activeEventId =
     local.activeEventId || cloud.activeEventId || events[0]?.id || null;
+  if (activeEventId && deletedEventIds[activeEventId]) {
+    activeEventId = events[0]?.id || null;
+  }
   if (activeEventId === "ev_destiny" && events[0]?.id) {
     activeEventId = events[0].id;
   }
@@ -110,6 +139,7 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
     events,
     activeEventId,
     activeDayId,
+    deletedEventIds,
   };
 }
 

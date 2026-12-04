@@ -454,11 +454,35 @@ function scrub(state: Record<string, unknown>): Record<string, unknown> {
 }
 
 
+function mergeDeletedEventIds(
+  a: unknown,
+  b: unknown,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const src of [a, b]) {
+    if (!src || typeof src !== "object" || Array.isArray(src)) continue;
+    for (const [id, at] of Object.entries(src as Record<string, unknown>)) {
+      if (!id || id === "ev_destiny") continue;
+      const stamp =
+        typeof at === "string" && at ? at : new Date(0).toISOString();
+      const prev = out[id];
+      if (!prev || Date.parse(stamp) >= Date.parse(prev)) out[id] = stamp;
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(out)
+      .sort((x, y) => Date.parse(y[1]) - Date.parse(x[1]))
+      .slice(0, 200),
+  );
+}
+
 /**
  * Merge for server writes:
+ * - deletedEventIds tombstones always win (stop lagging devices resurrecting).
  * - Fresh clients (version >= cloud): honor deletes — incoming event/day
  *   membership is authoritative so mobile deletes stick.
- * - Stale clients (version behind cloud): never delete; union only.
+ * - Stale clients (version behind cloud): never delete live events; union only
+ *   for ids that are not tombstoned.
  */
 function mergeStateForWrite(
   current: Record<string, unknown>,
@@ -472,6 +496,10 @@ function mergeStateForWrite(
   const inEvents = Array.isArray(incoming.events)
     ? (incoming.events as Array<Record<string, unknown>>)
     : [];
+  const deletedEventIds = mergeDeletedEventIds(
+    current.deletedEventIds,
+    incoming.deletedEventIds,
+  );
 
   const stale =
     Number.isFinite(clientVersion) &&
@@ -482,17 +510,18 @@ function mergeStateForWrite(
   if (stale) {
     for (const ev of curEvents) {
       const id = typeof ev?.id === "string" ? ev.id : "";
-      if (id) byId.set(id, { ...ev });
+      if (!id || deletedEventIds[id]) continue;
+      byId.set(id, { ...ev });
     }
   }
 
   for (const ev of inEvents) {
     const id = typeof ev?.id === "string" ? ev.id : "";
-    if (!id) continue;
+    if (!id || deletedEventIds[id]) continue;
     const prev = byId.get(id) ||
       (stale
         ? undefined
-        : curEvents.find((e) => e?.id === id));
+        : curEvents.find((e) => e?.id === id && !deletedEventIds[id]));
     if (!prev) {
       byId.set(id, { ...ev });
       continue;
@@ -530,15 +559,17 @@ function mergeStateForWrite(
 
   const incomingOrder = inEvents
     .map((e) => (typeof e?.id === "string" ? e.id : ""))
-    .filter(Boolean);
+    .filter((id): id is string => Boolean(id) && !deletedEventIds[id]);
   const existingOnly = stale
-    ? [...byId.keys()].filter((id) => !incomingOrder.includes(id))
+    ? [...byId.keys()].filter(
+        (id) => !incomingOrder.includes(id) && !deletedEventIds[id],
+      )
     : [];
   const events = [...incomingOrder, ...existingOnly]
     .map((id) => byId.get(id))
     .filter((e): e is Record<string, unknown> => Boolean(e));
 
-  const activeEventId =
+  let activeEventId =
     (typeof incoming.activeEventId === "string" &&
       events.some((e) => e.id === incoming.activeEventId) &&
       incoming.activeEventId) ||
@@ -547,11 +578,18 @@ function mergeStateForWrite(
       current.activeEventId) ||
     (events[0]?.id as string | undefined) ||
     null;
+  if (
+    typeof activeEventId === "string" &&
+    deletedEventIds[activeEventId]
+  ) {
+    activeEventId = (events[0]?.id as string | undefined) || null;
+  }
 
   return {
     ...current,
     ...incoming,
     events,
+    deletedEventIds,
     activeEventId,
     activeDayId:
       incoming.activeDayId ??
@@ -660,6 +698,7 @@ function emptyVaultPayload(): Record<string, unknown> {
     events: [],
     activeEventId: null,
     activeDayId: null,
+    deletedEventIds: {},
   });
 }
 
