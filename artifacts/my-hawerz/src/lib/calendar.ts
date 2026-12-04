@@ -57,6 +57,10 @@ function escapeIcs(s: string): string {
     .replace(/;/g, "\\;");
 }
 
+export function dayCalendarUid(event: HourEvent, day: EventDay): string {
+  return `${event.id}-${day.id}@my-hawerz`;
+}
+
 export function dayTitle(event: HourEvent, day: EventDay): string {
   const split = daySplit(day);
   const tags = flyTags(day);
@@ -213,8 +217,8 @@ export function buildIcsEvent(event: HourEvent, day: EventDay): string | null {
   if (!day.startedAt || !day.endedAt) return null;
   const start = new Date(day.startedAt);
   const end = new Date(day.endedAt);
-  const uid = `${event.id}-${day.id}@my-hawerz`;
   const stamp = toIcsUtc(new Date());
+  const sequence = day.calendarSyncedAt ? "2" : "0";
 
   return [
     "BEGIN:VCALENDAR",
@@ -223,13 +227,14 @@ export function buildIcsEvent(event: HourEvent, day: EventDay): string | null {
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     "BEGIN:VEVENT",
-    `UID:${uid}`,
+    `UID:${dayCalendarUid(event, day)}`,
     `DTSTAMP:${stamp}`,
     `DTSTART:${toIcsUtc(start)}`,
     `DTEND:${toIcsUtc(end)}`,
     `SUMMARY:${escapeIcs(dayTitle(event, day))}`,
     `DESCRIPTION:${escapeIcs(dayDescription(event, day))}`,
     `LOCATION:${escapeIcs(event.workplaceName)}`,
+    `SEQUENCE:${sequence}`,
     "END:VEVENT",
     "END:VCALENDAR",
     "",
@@ -258,6 +263,60 @@ export function downloadIcs(event: HourEvent, day: EventDay): boolean {
 export function openGoogleCalendar(event: HourEvent, day: EventDay): boolean {
   const url = buildGoogleCalendarUrl(event, day);
   if (!url) return false;
+  window.open(url, "_blank", "noopener,noreferrer");
+  return true;
+}
+
+/**
+ * Cancel ICS for a previously imported timed day (same UID).
+ * Works for events added via .ics download — not for Google “TEMPLATE” web creates.
+ */
+export function buildCancelIcs(event: HourEvent, day: EventDay): string | null {
+  if (!day.startedAt || !day.endedAt) return null;
+  const start = new Date(day.startedAt);
+  const end = new Date(day.endedAt);
+  const stamp = toIcsUtc(new Date());
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//My hawerz//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:CANCEL",
+    "BEGIN:VEVENT",
+    `UID:${dayCalendarUid(event, day)}`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART:${toIcsUtc(start)}`,
+    `DTEND:${toIcsUtc(end)}`,
+    `SUMMARY:${escapeIcs(dayTitle(event, day))}`,
+    "STATUS:CANCELLED",
+    "SEQUENCE:1",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+}
+
+export function downloadCancelIcs(event: HourEvent, day: EventDay): boolean {
+  const ics = buildCancelIcs(event, day);
+  if (!ics) return false;
+  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `cancel-${day.id}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return true;
+}
+
+/** Open Google Calendar on that local day so the old entry is easy to remove. */
+export function openGoogleDayView(isoDate: string | null | undefined): boolean {
+  if (!isoDate) return false;
+  const d = parseLocalDate(isoDate);
+  if (!d) return false;
+  const url = `https://calendar.google.com/calendar/u/0/r/day/${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
   window.open(url, "_blank", "noopener,noreferrer");
   return true;
 }

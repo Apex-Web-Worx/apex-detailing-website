@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  downloadCancelIcs,
   downloadIcs,
   downloadPlaceholderIcs,
   openGoogleCalendar,
+  openGoogleDayView,
   openGooglePlaceholder,
 } from "@/lib/calendar";
 import {
@@ -39,14 +41,23 @@ function applyCalendarSync(
   event: HourEvent,
   day: EventDay,
   settings: AppSettings,
-  opts: { allowPopup: boolean },
+  opts: { allowPopup: boolean; replacePrevious?: boolean },
 ): { day: EventDay; opened: boolean } {
   if (!day.startedAt || !day.endedAt) return { day, opened: false };
   let opened = false;
+
+  // Cancel prior .ics import (same UID) before publishing the replacement.
+  if (opts.replacePrevious && day.calendarSyncedAt) {
+    opened = downloadCancelIcs(event, day) || opened;
+    if (opts.allowPopup) {
+      openGoogleDayView(day.calendarDate || day.startedAt?.slice(0, 10));
+    }
+  }
+
   if (settings.autoAddToCalendar && opts.allowPopup) {
     opened = openGoogleCalendar(event, day) || opened;
   }
-  if (settings.autoDownloadIcs) {
+  if (settings.autoDownloadIcs || opts.replacePrevious) {
     opened = downloadIcs(event, day) || opened;
   }
   if (!opened) return { day, opened: false };
@@ -675,11 +686,12 @@ export function useTonyHours() {
     const day = event?.days.find((d) => d.id === dayId);
     if (!event || !day?.startedAt || !day.endedAt) return;
 
+    const replacing = Boolean(day.calendarSyncedAt);
     const { day: synced } = applyCalendarSync(
       event,
       day,
       { ...prev.settings, autoAddToCalendar: true },
-      { allowPopup: true },
+      { allowPopup: true, replacePrevious: replacing },
     );
 
     setState({
@@ -692,7 +704,118 @@ export function useTonyHours() {
       cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
     );
     setMessage(
-      "Opened Google Calendar with this day’s timed hours (day / night / weekend)",
+      replacing
+        ? "Cancelled previous .ics entry and opened updated timed hours — delete any old Google web event on that day if it remains"
+        : "Opened Google Calendar with this day’s timed hours",
+    );
+  }, []);
+
+  /** Edit a finished day’s clock times, recount, and replace calendar entry. */
+  const updateFinishedHours = useCallback(
+    (
+      eventId: string,
+      dayId: string,
+      startIso: string,
+      endIso: string,
+    ) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day || dayPhase(day) !== "finished") {
+        setMessage("Only finished days can be edited this way");
+        return;
+      }
+      const start = new Date(startIso);
+      const end = new Date(endIso);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+        setMessage("Pick valid start and end times");
+        return;
+      }
+      if (end.getTime() <= start.getTime()) {
+        setMessage("End time must be after start time");
+        return;
+      }
+
+      const previousForCancel: EventDay = { ...day };
+      const updated: EventDay = {
+        ...day,
+        startedAt: start.toISOString(),
+        endedAt: end.toISOString(),
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        source: "picked",
+      };
+
+      // Cancel old calendar artifact using previous times/UID.
+      if (previousForCancel.calendarSyncedAt) {
+        downloadCancelIcs(event, previousForCancel);
+        openGoogleDayView(
+          previousForCancel.calendarDate ||
+            previousForCancel.startedAt?.slice(0, 10),
+        );
+      }
+
+      const { day: synced, opened } = applyCalendarSync(
+        event,
+        updated,
+        prev.settings,
+        { allowPopup: true, replacePrevious: false },
+      );
+      // Always offer ICS replace after edit
+      downloadIcs(event, synced);
+
+      setState({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId ? patchDay(e, dayId, synced) : e,
+        ),
+      });
+      setPendingCalendar(
+        !opened && prev.settings.autoAddToCalendar
+          ? { eventId, dayId }
+          : null,
+      );
+      setMessage(
+        opened || prev.settings.autoAddToCalendar
+          ? "Hours updated — previous .ics cancelled; confirm the new timed calendar event (remove any old Google web copy on that day)"
+          : "Hours updated",
+      );
+    },
+    [],
+  );
+
+  /** Wipe finished hours so the day can be clocked again; cancel prior calendar .ics. */
+  const clearFinishedDay = useCallback((eventId: string, dayId: string) => {
+    const prev = stateRef.current;
+    const event = prev.events.find((e) => e.id === eventId);
+    const day = event?.days.find((d) => d.id === dayId);
+    if (!event || !day || dayPhase(day) !== "finished") return;
+
+    if (day.calendarSyncedAt) {
+      downloadCancelIcs(event, day);
+      openGoogleDayView(day.calendarDate || day.startedAt?.slice(0, 10));
+    }
+
+    setState({
+      ...prev,
+      events: prev.events.map((e) =>
+        e.id === eventId
+          ? patchDay(e, dayId, {
+              startedAt: null,
+              endedAt: null,
+              scheduledStartAt: null,
+              scheduledEndAt: null,
+              calendarSyncedAt: null,
+              source: "manual",
+            })
+          : e,
+      ),
+    });
+    setPendingCalendar((cur) =>
+      cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
+    );
+    setMessage(
+      "Day cleared — cancel .ics downloaded; delete any leftover Google web event on that day if needed",
     );
   }, []);
 
@@ -833,6 +956,8 @@ export function useTonyHours() {
     deleteEvent,
     pushDayToCalendar,
     pushEventPlaceholder,
+    updateFinishedHours,
+    clearFinishedDay,
     setGeoFocusEventId,
     clearMessage: () => setMessage(null),
     dismissPendingCalendar: () => setPendingCalendar(null),

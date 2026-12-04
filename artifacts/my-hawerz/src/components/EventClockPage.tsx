@@ -240,12 +240,26 @@ function DayCard({
   const [pickedStart, setPickedStart] = useState(defaults.start);
   const [pickedEnd, setPickedEnd] = useState(defaults.end);
   const [showTimes, setShowTimes] = useState(past);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
-    setPickedStart(defaults.start);
-    setPickedEnd(defaults.end);
+    if (phase === "finished" && day.startedAt && day.endedAt) {
+      setPickedStart(toLocalInputValue(new Date(day.startedAt)));
+      setPickedEnd(toLocalInputValue(new Date(day.endedAt)));
+    } else {
+      setPickedStart(defaults.start);
+      setPickedEnd(defaults.end);
+    }
     if (past && phase === "ready") setShowTimes(true);
-  }, [defaults.start, defaults.end, past, phase]);
+    if (phase !== "finished") setEditing(false);
+  }, [
+    defaults.start,
+    defaults.end,
+    past,
+    phase,
+    day.startedAt,
+    day.endedAt,
+  ]);
 
   return (
     <li
@@ -547,13 +561,111 @@ function DayCard({
                   {formatDuration(hours.nightMs)}
                 </p>
               ) : null}
-              <button
-                type="button"
-                onClick={() => tracker.pushDayToCalendar(event.id, day.id)}
-                className="tap min-h-11 w-full rounded-xl bg-[var(--night)] text-sm font-bold text-[#1a1200]"
-              >
-                Add to calendar
-              </button>
+
+              {phase === "finished" && editing ? (
+                <div className="space-y-3 rounded-xl border border-[var(--day)]/35 bg-[var(--day)]/8 p-3">
+                  <p className="text-sm font-semibold">Edit hours</p>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                      Clock in
+                    </span>
+                    <input
+                      type="datetime-local"
+                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+                      value={pickedStart}
+                      onChange={(e) => setPickedStart(e.target.value)}
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                      Clock out
+                    </span>
+                    <input
+                      type="datetime-local"
+                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+                      value={pickedEnd}
+                      onChange={(e) => setPickedEnd(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const start = new Date(pickedStart);
+                      const end = new Date(pickedEnd);
+                      if (
+                        Number.isNaN(start.getTime()) ||
+                        Number.isNaN(end.getTime())
+                      ) {
+                        return;
+                      }
+                      tracker.updateFinishedHours(
+                        event.id,
+                        day.id,
+                        start.toISOString(),
+                        end.toISOString(),
+                      );
+                      setEditing(false);
+                    }}
+                    className="tap min-h-12 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
+                  >
+                    Save & update calendar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditing(false)}
+                    className="tap min-h-10 w-full rounded-xl border border-[var(--line)] text-sm font-semibold text-[var(--muted)]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : null}
+
+              {!editing ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    {phase === "finished" ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditing(true)}
+                        className="tap min-h-11 rounded-xl border border-[var(--line)] text-sm font-semibold"
+                      >
+                        Edit
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        tracker.pushDayToCalendar(event.id, day.id)
+                      }
+                      className="tap min-h-11 rounded-xl bg-[var(--night)] text-sm font-bold text-[#1a1200]"
+                    >
+                      {day.calendarSyncedAt
+                        ? "Update calendar"
+                        : "Add to calendar"}
+                    </button>
+                  </div>
+                  {phase === "finished" ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        tracker.clearFinishedDay(event.id, day.id)
+                      }
+                      className="tap min-h-10 w-full text-xs font-semibold text-[var(--danger)]"
+                    >
+                      Clear day & cancel calendar entry
+                    </button>
+                  ) : null}
+                  {day.calendarSyncedAt ? (
+                    <p className="text-[11px] leading-snug text-[var(--muted)]">
+                      Edits cancel the previous .ics entry and open a new timed
+                      event. If you added via Google’s web form, delete that old
+                      copy on the day view.
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>
