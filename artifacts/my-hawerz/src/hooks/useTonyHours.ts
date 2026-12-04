@@ -175,7 +175,7 @@ export function useTonyHours() {
     const key = effectiveSyncKey(stateRef.current.settings);
     if (!key || key.length < 16) {
       setMessage(
-        "Add HAWERZ_SYNC_KEY in Settings (16+ mixed chars) to sync phone ↔ desktop",
+        "Add a cloud passphrase in Settings (16+ mixed chars) on phone and desktop",
       );
       return;
     }
@@ -183,7 +183,7 @@ export function useTonyHours() {
     const snap = await pullAndReconcile(true);
     if (!snap) {
       setMessage(
-        "Sync failed — check the sync key matches HAWERZ_SYNC_KEY, then try again",
+        "Sync failed — use the same cloud passphrase on both devices, then try again",
       );
       return;
     }
@@ -1220,7 +1220,7 @@ export function useTonyHours() {
     const syncKey = effectiveSyncKey(s);
     if (!syncKey) {
       setMessage(
-        "Add your cloud sync key in Settings (same as HAWERZ_SYNC_KEY) to send Telegram",
+        "Add your cloud passphrase in Settings, Sync hours, then try Telegram",
       );
       return;
     }
@@ -1236,7 +1236,7 @@ export function useTonyHours() {
             ? "Sent to Telegram — check your bot chat for Yes/No (also on screen)"
             : "Sent to Telegram — clock in a day, then test again for Yes/No buttons"
           : result.error ||
-              "Telegram send failed — check sync key, chat id, and bot Start",
+              "Telegram send failed — check passphrase, chat id, and bot Start",
       );
     });
   }, []);

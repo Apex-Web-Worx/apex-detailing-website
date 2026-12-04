@@ -93,21 +93,19 @@ export function SettingsPanel({
           Cloud sync (phone + desktop)
         </p>
         <label className="block space-y-1">
-          <span className="text-sm">Sync key</span>
+          <span className="text-sm">Cloud passphrase</span>
           <input
             type="password"
-            autoComplete="off"
+            autoComplete="new-password"
             spellCheck={false}
             className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
             value={settings.cloudSyncKey}
             onChange={(e) => onChange({ cloudSyncKey: e.target.value.trim() })}
-            placeholder="Same as HAWERZ_SYNC_KEY"
+            placeholder="Your own 16+ char passphrase"
           />
           <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Enter the same Cursor secret{" "}
-            <span className="font-mono text-[10px]">HAWERZ_SYNC_KEY</span>{" "}
-            (16+ mixed characters) on phone and desktop, then tap Sync. Kept in
-            this browser session only.
+            Pick any strong passphrase and use the same one on phone and
+            desktop — not a Cursor secret. Session-only on this device.
           </p>
         </label>
         {onSyncNow ? (
@@ -186,29 +184,11 @@ export function SettingsPanel({
         {settings.telegramAlertsEnabled ? (
           <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
             <p className="text-xs leading-snug text-[var(--muted)]">
-              Alerts go through hawerz’s server proxy (token never appears in
-              browser URLs). Prefer the Cursor App secret{" "}
-              <span className="font-mono text-[10px]">TELEGRAM_BOT_TOKEN</span>
-              ; otherwise paste a token here for this browser session only. Chat
-              id stays on this device. No opens hawerz and asks you to confirm
-              before clock-out.
+              Alerts use the Cursor secret{" "}
+              <span className="font-mono text-[10px]">TELEGRAM_BOT_TOKEN</span>{" "}
+              on the server only — never typed here. Chat id stays on this
+              device. Sync hours once before testing Telegram.
             </p>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                Bot token (this session)
-              </span>
-              <input
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-                value={settings.telegramBotToken}
-                onChange={(e) =>
-                  onChange({ telegramBotToken: e.target.value.trim() })
-                }
-                placeholder="Optional if app secret is set"
-              />
-            </label>
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
                 Chat id

@@ -1,24 +1,23 @@
 /**
- * Telegram proxy — zero static imports (host crashes on ../cursor and ../server).
- * Auth = HAWERZ_SYNC_KEY + vault_owner (must match /api/state owner).
+ * Telegram proxy — zero static imports.
+ * Auth = user vault passphrase (x-hawerz-vault-pass) + server pepper.
+ * TELEGRAM_BOT_TOKEN must be the server env secret — never accept body tokens.
  */
 
 export const runtime = "nodejs";
 
 type Body = {
-  botToken?: string;
   chatId?: string;
   text?: string;
   keepUrl?: string;
   stopUrl?: string;
 };
 
-const SYNC_HEADER = "x-hawerz-sync-key";
-const MIN_SYNC_KEY_LEN = 16;
-const KEY_OWNER = "sync-key-owner";
+const VAULT_HEADER = "x-hawerz-vault-pass";
+const MIN_PASS_LEN = 16;
 const memRate = new Map<string, number[]>();
 const memChatBind = new Map<string, string>();
-const memOwners = new Map<string, string>();
+const memPassHash = new Map<string, string>();
 
 type SqlFn = {
   query: (
@@ -128,34 +127,35 @@ function sha256Hex(message: string): string {
   return hex;
 }
 
-function readSyncKey(request: Request): string {
-  return (
-    request.headers.get(SYNC_HEADER)?.trim() ||
-    request.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim() ||
-    ""
-  );
+function pepper(): string {
+  return env("HAWERZ_SYNC_KEY");
 }
 
-function syncKeyStrong(key: string): boolean {
-  if (key.length < MIN_SYNC_KEY_LEN) return false;
-  if (/^(.)\1+$/.test(key)) return false;
-  const classes =
-    (/[a-z]/.test(key) ? 1 : 0) +
-    (/[A-Z]/.test(key) ? 1 : 0) +
-    (/\d/.test(key) ? 1 : 0) +
-    (/[^A-Za-z0-9]/.test(key) ? 1 : 0);
-  return classes >= 2;
-}
-
-function syncOk(request: Request): boolean {
-  const expected = env("HAWERZ_SYNC_KEY");
-  const provided = readSyncKey(request);
-  if (!expected || !syncKeyStrong(expected) || !provided) return false;
-  return safeEqual(provided, expected);
+function pepperOk(): boolean {
+  return pepper().length >= 16 && !/^(.)\1+$/.test(pepper());
 }
 
 function vaultId(): string {
-  return sha256Hex(`hawerz-state-v1:${env("HAWERZ_SYNC_KEY")}`).slice(0, 40);
+  return sha256Hex(`hawerz-vault-v2:${pepper()}`).slice(0, 40);
+}
+
+function readVaultPass(request: Request): string {
+  return request.headers.get(VAULT_HEADER)?.trim() || "";
+}
+
+function passStrong(pass: string): boolean {
+  if (pass.length < MIN_PASS_LEN) return false;
+  if (/^(.)\1+$/.test(pass)) return false;
+  const classes =
+    (/[a-z]/.test(pass) ? 1 : 0) +
+    (/[A-Z]/.test(pass) ? 1 : 0) +
+    (/\d/.test(pass) ? 1 : 0) +
+    (/[^A-Za-z0-9]/.test(pass) ? 1 : 0);
+  return classes >= 2;
+}
+
+function passHash(pass: string): string {
+  return sha256Hex(`hawerz-pass-v1:${pepper()}:${pass}`);
 }
 
 function clientIp(request: Request): string {
@@ -318,7 +318,7 @@ function json(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "Cache-Control": "private, no-store",
-    "Access-Control-Allow-Headers": `Content-Type, ${SYNC_HEADER}, Authorization`,
+    "Access-Control-Allow-Headers": `Content-Type, ${VAULT_HEADER}`,
     "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
   };
   const origin = request.headers.get("origin");
@@ -329,15 +329,23 @@ function json(
   return Response.json(body, { status, headers });
 }
 
-/**
- * Telegram may only run after /api/state has claimed vault_owner.
- * Does not first-claim — prevents chat hijack before hours sync.
- */
-async function assertVaultOwner(request: Request): Promise<Response | null> {
+/** Must match vault_owner set by /api/state — Telegram never first-claims. */
+async function assertVaultUnlocked(
+  request: Request,
+): Promise<Response | null> {
+  const pass = readVaultPass(request);
+  if (!passStrong(pass)) {
+    return json(request, 401, {
+      ok: false,
+      error: "unauthorized",
+      hint: "set_cloud_passphrase_16plus",
+    });
+  }
   const id = vaultId();
+  const hash = passHash(pass);
   const ready = await ensureSchema();
   if (!ready) {
-    const existing = memOwners.get(id);
+    const existing = memPassHash.get(id);
     if (!existing) {
       return json(request, 403, {
         ok: false,
@@ -345,8 +353,8 @@ async function assertVaultOwner(request: Request): Promise<Response | null> {
         hint: "sync_hours_first",
       });
     }
-    if (existing !== KEY_OWNER) {
-      return json(request, 403, { ok: false, error: "wrong_owner" });
+    if (!safeEqual(existing, hash)) {
+      return json(request, 401, { ok: false, error: "unauthorized" });
     }
     return null;
   }
@@ -354,23 +362,18 @@ async function assertVaultOwner(request: Request): Promise<Response | null> {
     "select owner_sub from vault_owner where vault_id = $1",
     [id],
   );
-  const owner = rows?.[0]?.owner_sub;
-  if (!owner) {
+  const stored = rows?.[0]?.owner_sub ? String(rows[0].owner_sub) : "";
+  if (!stored || stored.length !== 64) {
     return json(request, 403, {
       ok: false,
       error: "vault_unclaimed",
       hint: "sync_hours_first",
     });
   }
-  if (String(owner) !== KEY_OWNER) {
-    // Accept legacy identity owner only after migration by /api/state.
-    return json(request, 403, {
-      ok: false,
-      error: "vault_unclaimed",
-      hint: "sync_hours_first",
-    });
+  if (!safeEqual(stored, hash)) {
+    return json(request, 401, { ok: false, error: "unauthorized" });
   }
-  memOwners.set(id, KEY_OWNER);
+  memPassHash.set(id, hash);
   return null;
 }
 
@@ -402,7 +405,7 @@ export async function OPTIONS(request: Request): Promise<Response> {
   return new Response(null, {
     status: 204,
     headers: {
-      "Access-Control-Allow-Headers": `Content-Type, ${SYNC_HEADER}, Authorization`,
+      "Access-Control-Allow-Headers": `Content-Type, ${VAULT_HEADER}`,
       "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
       "Cache-Control": "private, no-store",
     },
@@ -418,19 +421,18 @@ export async function POST(request: Request): Promise<Response> {
     if (!originOk(request)) {
       return json(request, 403, { ok: false, error: "forbidden_origin" });
     }
-    const expected = env("HAWERZ_SYNC_KEY");
-    if (!expected || !syncKeyStrong(expected)) {
+    if (!pepperOk()) {
       return json(request, 503, {
         ok: false,
-        error: "sync_key_unset",
-        hint: "use_16plus_mixed_chars",
+        error: "server_pepper_unset",
+        hint: "set_HAWERZ_SYNC_KEY_server_only",
       });
     }
-    if (!syncOk(request)) {
-      return json(request, 401, {
+    if (request.headers.get("x-hawerz-sync-key")) {
+      return json(request, 400, {
         ok: false,
-        error: "unauthorized",
-        hint: "set_sync_key_in_settings",
+        error: "legacy_sync_key_rejected",
+        hint: "use_cloud_passphrase_not_deployment_secret",
       });
     }
     if (!(await rateLimitGlobal(`tg:${ip}`, 10))) {
@@ -440,8 +442,8 @@ export async function POST(request: Request): Promise<Response> {
       return json(request, 429, { ok: false, error: "rate_limited" });
     }
 
-    const ownerDenied = await assertVaultOwner(request);
-    if (ownerDenied) return ownerDenied;
+    const unlocked = await assertVaultUnlocked(request);
+    if (unlocked) return unlocked;
 
     let body: Body;
     try {
@@ -450,16 +452,23 @@ export async function POST(request: Request): Promise<Response> {
       return json(request, 400, { ok: false, error: "invalid_json" });
     }
 
-    const envToken = env("TELEGRAM_BOT_TOKEN");
-    const botToken = envToken || String(body.botToken || "").trim();
-    const chatId = String(body.chatId || "").trim();
-    const text = String(body.text || "").trim();
-
-    if (!botToken || !chatId || !text) {
-      return json(request, 400, { ok: false, error: "missing_fields" });
+    // Bot token is server-only — never accept client-supplied tokens.
+    const botToken = env("TELEGRAM_BOT_TOKEN");
+    if (!botToken) {
+      return json(request, 503, {
+        ok: false,
+        error: "bot_token_unset",
+        hint: "set_TELEGRAM_BOT_TOKEN_server_only",
+      });
     }
     if (!/^\d+:[A-Za-z0-9_-]+$/.test(botToken) || botToken.length > 200) {
-      return json(request, 400, { ok: false, error: "bad_token" });
+      return json(request, 503, { ok: false, error: "bad_server_token" });
+    }
+
+    const chatId = String(body.chatId || "").trim();
+    const text = String(body.text || "").trim();
+    if (!chatId || !text) {
+      return json(request, 400, { ok: false, error: "missing_fields" });
     }
     if (chatId.length > 64 || text.length > 3500) {
       return json(request, 400, { ok: false, error: "bad_payload" });
@@ -500,7 +509,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!tg.ok) {
       return json(request, 502, { ok: false, error: "telegram_failed" });
     }
-    return json(request, 200, { ok: true, usedEnvToken: Boolean(envToken) });
+    return json(request, 200, { ok: true, usedEnvToken: true });
   } catch {
     return Response.json(
       { ok: false, error: "handler_crash" },

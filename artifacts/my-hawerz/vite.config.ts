@@ -7,7 +7,7 @@ import { buildDestinySeed, scrubSecrets } from "./server/seedState";
 
 const port = Number(process.env.PORT || 4177);
 const basePath = process.env.BASE_PATH || "/";
-const SYNC_HEADER = "x-hawerz-sync-key";
+const VAULT_HEADER = "x-hawerz-vault-pass";
 
 type MemRow = {
   payload: Record<string, unknown>;
@@ -16,28 +16,35 @@ type MemRow = {
 };
 
 const memByRow = new Map<string, MemRow>();
+const memPassHash = new Map<string, string>();
 
-function expectedKey(): string {
+function pepper(): string {
   return String(process.env.HAWERZ_SYNC_KEY || "").trim();
 }
 
-function readKey(req: import("http").IncomingMessage): string {
-  return String(
-    req.headers[SYNC_HEADER] ||
-      String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""),
-  ).trim();
+function readVaultPass(req: import("http").IncomingMessage): string {
+  return String(req.headers[VAULT_HEADER] || "").trim();
 }
 
-function keyOk(req: import("http").IncomingMessage): boolean {
-  const provided = readKey(req);
-  const expected = expectedKey();
-  if (!provided || !expected || provided.length !== expected.length) return false;
-  if (expected.length < 16) return false;
+function passHash(pass: string): string {
+  return createHash("sha256")
+    .update(`hawerz-pass-v1:${pepper()}:${pass}`)
+    .digest("hex");
+}
+
+function vaultPassOk(req: import("http").IncomingMessage): boolean {
+  const pass = readVaultPass(req);
+  if (pass.length < 16 || /^(.)\1+$/.test(pass)) return false;
+  if (pepper().length < 16) return false;
+  const id = rowIdForPepper();
+  const hash = passHash(pass);
+  const existing = memPassHash.get(id);
+  if (!existing) {
+    memPassHash.set(id, hash);
+    return true;
+  }
   try {
-    return timingSafeEqual(
-      Buffer.from(provided, "utf8"),
-      Buffer.from(expected, "utf8"),
-    );
+    return timingSafeEqual(Buffer.from(existing, "utf8"), Buffer.from(hash, "utf8"));
   } catch {
     return false;
   }
@@ -64,9 +71,9 @@ function originOk(req: import("http").IncomingMessage): boolean {
   return (origin && check(origin)) || (referer && check(referer)) || false;
 }
 
-function rowIdForKey(key: string): string {
+function rowIdForPepper(): string {
   return createHash("sha256")
-    .update(`hawerz-state-v1:${key}`)
+    .update(`hawerz-vault-v2:${pepper()}`)
     .digest("hex")
     .slice(0, 40);
 }
@@ -121,11 +128,15 @@ function gate(
     sendJson(res, 403, { ok: false, error: "forbidden_origin" });
     return false;
   }
-  if (!expectedKey() || expectedKey().length < 16) {
-    sendJson(res, 503, { ok: false, error: "sync_key_unset" });
+  if (pepper().length < 16) {
+    sendJson(res, 503, { ok: false, error: "server_pepper_unset" });
     return false;
   }
-  if (!keyOk(req)) {
+  if (req.headers["x-hawerz-sync-key"]) {
+    sendJson(res, 400, { ok: false, error: "legacy_sync_key_rejected" });
+    return false;
+  }
+  if (!vaultPassOk(req)) {
     sendJson(res, 401, { ok: false, error: "unauthorized" });
     return false;
   }
@@ -142,7 +153,7 @@ function hawerzApiPlugin(): Plugin {
       res.statusCode = 204;
       res.setHeader(
         "Access-Control-Allow-Headers",
-        `Content-Type, ${SYNC_HEADER}, Authorization`,
+        `Content-Type, ${VAULT_HEADER}`,
       );
       res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
       res.end();
@@ -162,17 +173,19 @@ function hawerzApiPlugin(): Plugin {
       return;
     }
 
-    const botToken = String(
-      body.botToken || process.env.TELEGRAM_BOT_TOKEN || "",
-    ).trim();
+    const botToken = String(process.env.TELEGRAM_BOT_TOKEN || "").trim();
     const chatId = String(body.chatId || "").trim();
     const text = String(body.text || "").trim();
-    if (!botToken || !chatId || !text) {
+    if (!botToken) {
+      sendJson(res, 503, { ok: false, error: "bot_token_unset" });
+      return;
+    }
+    if (!chatId || !text) {
       sendJson(res, 400, { ok: false, error: "missing_fields" });
       return;
     }
     if (!/^\d+:[A-Za-z0-9_-]+$/.test(botToken) || botToken.length > 200) {
-      sendJson(res, 400, { ok: false, error: "bad_token" });
+      sendJson(res, 503, { ok: false, error: "bad_server_token" });
       return;
     }
 
@@ -216,7 +229,7 @@ function hawerzApiPlugin(): Plugin {
       res.statusCode = 204;
       res.setHeader(
         "Access-Control-Allow-Headers",
-        `Content-Type, ${SYNC_HEADER}, Authorization`,
+        `Content-Type, ${VAULT_HEADER}`,
       );
       res.setHeader("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
       res.end();
@@ -224,8 +237,7 @@ function hawerzApiPlugin(): Plugin {
     }
     if (!gate(req, res)) return;
 
-    const provided = readKey(req);
-    const rowId = rowIdForKey(provided);
+    const rowId = rowIdForPepper();
 
     if (req.method === "GET") {
       const row = ensureMem(rowId);

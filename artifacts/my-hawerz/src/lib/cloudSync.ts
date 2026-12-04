@@ -8,8 +8,9 @@ import {
   type AppSettings,
 } from "./storage";
 
-export const SYNC_HEADER = "x-hawerz-sync-key";
-export const MIN_SYNC_KEY_LEN = 16;
+/** User cloud passphrase — never the deployment HAWERZ_SYNC_KEY. */
+export const VAULT_HEADER = "x-hawerz-vault-pass";
+export const MIN_VAULT_PASS_LEN = 16;
 
 export type CloudSnapshot = {
   state: AppState;
@@ -18,29 +19,26 @@ export type CloudSnapshot = {
 };
 
 function authHeaders(settings?: AppSettings | null): HeadersInit {
-  const key = effectiveSyncKey(settings);
+  const pass = effectiveSyncKey(settings);
   const headers: Record<string, string> = {
     Accept: "application/json",
   };
-  if (key) headers[SYNC_HEADER] = key;
+  if (pass) headers[VAULT_HEADER] = pass;
   return headers;
 }
 
 export async function fetchCloudState(
   settings?: AppSettings | null,
 ): Promise<CloudSnapshot | null> {
-  const key = effectiveSyncKey(settings);
-  if (!key || key.length < MIN_SYNC_KEY_LEN) return null;
+  const pass = effectiveSyncKey(settings);
+  if (!pass || pass.length < MIN_VAULT_PASS_LEN) return null;
   try {
     const res = await fetch("/api/state", {
       method: "GET",
       headers: authHeaders(settings),
       cache: "no-store",
     });
-    if (!res.ok) {
-      // identity_required when the live app is still Public — caller shows toast.
-      return null;
-    }
+    if (!res.ok) return null;
     const data = (await res.json()) as {
       ok?: boolean;
       state?: unknown;
@@ -57,9 +55,8 @@ export async function fetchCloudState(
         ...normalized,
         settings: {
           ...normalized.settings,
-          // Keep local secrets that never come from the cloud.
           telegramBotToken: settings?.telegramBotToken || "",
-          cloudSyncKey: settings?.cloudSyncKey || key,
+          cloudSyncKey: settings?.cloudSyncKey || pass,
         },
       },
       version: typeof data.version === "number" ? data.version : 1,
@@ -74,10 +71,9 @@ export async function pushCloudState(
   state: AppState,
   version: number,
 ): Promise<{ version: number } | null> {
-  const key = effectiveSyncKey(state.settings);
-  if (!key || key.length < MIN_SYNC_KEY_LEN) return null;
+  const pass = effectiveSyncKey(state.settings);
+  if (!pass || pass.length < MIN_VAULT_PASS_LEN) return null;
   try {
-    // No keepalive — Safari iOS drops keepalive POSTs with bodies.
     const res = await fetch("/api/state", {
       method: "PUT",
       headers: {

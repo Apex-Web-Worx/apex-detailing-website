@@ -125,9 +125,8 @@ export function newAlertNonce(): string {
 }
 
 /**
- * Send Telegram via same-origin POST /api/telegram so the bot token is never
- * placed in a browser navigation URL, query string, or image beacon.
- * Requires cloud sync key (matches HAWERZ_SYNC_KEY) for authorization.
+ * Send Telegram via same-origin POST /api/telegram.
+ * Auth = user cloud passphrase; bot token is server-only.
  */
 export type TelegramSendResult = {
   ok: boolean;
@@ -136,13 +135,13 @@ export type TelegramSendResult = {
 
 function telegramErrorHint(status: number, error?: string): string {
   if (status === 401 || error === "unauthorized") {
-    return "Sync key must match HAWERZ_SYNC_KEY — check Settings";
+    return "Cloud passphrase doesn’t match — check Settings on both devices";
   }
-  if (status === 503 || error === "sync_key_unset") {
-    return "Server HAWERZ_SYNC_KEY isn’t set in Cursor secrets";
+  if (status === 503 || error === "server_pepper_unset" || error === "bot_token_unset") {
+    return "Server secrets aren’t set — check Cursor app secrets";
   }
-  if (error === "weak_sync_key") {
-    return "Sync key must be at least 12 characters";
+  if (error === "vault_unclaimed") {
+    return "Sync hours once before sending Telegram";
   }
   if (error === "chat_locked") {
     return "This vault is locked to another Telegram chat id";
@@ -151,10 +150,10 @@ function telegramErrorHint(status: number, error?: string): string {
     return "Cloud vault is full — contact support if this persists";
   }
   if (error === "missing_fields") {
-    return "Need chat id (and bot token if TELEGRAM_BOT_TOKEN isn’t set)";
+    return "Need Telegram chat id in Settings";
   }
-  if (error === "bad_token") {
-    return "Bot token looks wrong — paste a fresh token from BotFather";
+  if (error === "bad_server_token") {
+    return "TELEGRAM_BOT_TOKEN on the server looks wrong";
   }
   if (error === "telegram_failed") {
     return "Telegram rejected the send — open your bot, tap Start, check chat id";
@@ -165,38 +164,36 @@ function telegramErrorHint(status: number, error?: string): string {
   if (error === "forbidden_origin") {
     return "Open hawerz from https://hawerz.apps.grok.bot (not a bookmark copy)";
   }
-  return "Telegram send failed — check sync key, chat id, and bot Start";
+  return "Telegram send failed — check cloud passphrase, chat id, and bot Start";
 }
 
 export async function sendTelegramMessage(
-  botToken: string,
+  _botToken: string,
   chatId: string,
   text: string,
   opts?: { keepUrl?: string; stopUrl?: string; syncKey?: string },
 ): Promise<TelegramSendResult> {
-  const token = botToken.trim();
   const chat = chatId.trim();
-  const syncKey = String(opts?.syncKey || "").trim();
-  // Token may be empty when the published host has TELEGRAM_BOT_TOKEN set.
+  const vaultPass = String(opts?.syncKey || "").trim();
   if (!chat) return { ok: false, error: "Add Telegram chat id in Settings" };
   if (!text.trim()) return { ok: false, error: "Nothing to send" };
-  if (!syncKey) {
+  if (!vaultPass || vaultPass.length < 16) {
     return {
       ok: false,
-      error: "Add your cloud sync key in Settings (same as HAWERZ_SYNC_KEY)",
+      error: "Add your cloud passphrase in Settings (16+ chars), then Sync hours",
     };
   }
 
   try {
     // No keepalive — Safari iOS has dropped keepalive POSTs with bodies.
+    // Bot token is server-only (TELEGRAM_BOT_TOKEN); never send it from the browser.
     const res = await fetch("/api/telegram", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-hawerz-sync-key": syncKey,
+        "x-hawerz-vault-pass": vaultPass,
       },
       body: JSON.stringify({
-        ...(token ? { botToken: token } : {}),
         chatId: chat,
         text,
         keepUrl: opts?.keepUrl,
