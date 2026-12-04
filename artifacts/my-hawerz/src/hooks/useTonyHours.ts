@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { downloadIcs, openGoogleCalendar } from "@/lib/calendar";
+import {
+  downloadIcs,
+  downloadPlaceholderIcs,
+  openGoogleCalendar,
+  openGooglePlaceholder,
+} from "@/lib/calendar";
 import {
   isInsideWorkplace,
   readCurrentPosition,
@@ -111,13 +116,14 @@ export function useTonyHours() {
       workplaceName: prev.settings.workplace.name,
       days,
       activeDayId: days[0]!.id,
+      placeholderSyncedAt: null,
     };
     setState({
       ...prev,
       events: [event, ...prev.events],
     });
     setMessage(
-      `Created “${event.name}” — set how many days, then clock each day`,
+      `Created “${event.name}” — pick calendar dates to add a planned block (no times), then clock each day`,
     );
     return event;
   }, []);
@@ -146,37 +152,58 @@ export function useTonyHours() {
 
   const setEventDateRange = useCallback(
     (eventId: string, startIso: string, endIso: string) => {
-      setState((prev) => {
-        const event = prev.events.find((e) => e.id === eventId);
-        if (!event) return prev;
-        const days = makeDaysFromRange(startIso, endIso, event.days);
-        const activeDayId =
-          days.find((d) => d.id === event.activeDayId)?.id ??
-          days[0]?.id ??
-          null;
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      if (!event) return;
+      const days = makeDaysFromRange(startIso, endIso, event.days);
+      const activeDayId =
+        days.find((d) => d.id === event.activeDayId)?.id ??
+        days[0]?.id ??
+        null;
+
+      let nextEvent: HourEvent = {
+        ...event,
+        days,
+        rangeStart: startIso,
+        rangeEnd: endIso,
+        activeDayId,
+      };
+
+      let opened = false;
+      if (prev.settings.autoAddToCalendar) {
+        opened = openGooglePlaceholder(nextEvent) || opened;
+      }
+      if (prev.settings.autoDownloadIcs) {
+        opened = downloadPlaceholderIcs(nextEvent) || opened;
+      }
+      if (opened) {
+        nextEvent = {
+          ...nextEvent,
+          placeholderSyncedAt: new Date().toISOString(),
+        };
+        setMessage(
+          `Built ${days.length} day${days.length === 1 ? "" : "s"} — planned calendar block added (no times). When each day finishes, hours are added.`,
+        );
+      } else if (prev.settings.autoAddToCalendar) {
+        setPendingCalendar(null);
+        setMessage(
+          `Built ${days.length} day${days.length === 1 ? "" : "s"} — allow popups to add the planned calendar block`,
+        );
+      } else {
         setMessage(
           `Built ${days.length} day${days.length === 1 ? "" : "s"} from ${startIso} → ${endIso}`,
         );
-        return {
-          ...prev,
-          events: prev.events.map((e) =>
-            e.id === eventId
-              ? {
-                  ...e,
-                  days,
-                  rangeStart: startIso,
-                  rangeEnd: endIso,
-                  activeDayId,
-                }
-              : e,
-          ),
-          activeDayId:
-            prev.activeEventId === eventId &&
-            prev.activeDayId &&
-            !days.some((d) => d.id === prev.activeDayId)
-              ? null
-              : prev.activeDayId,
-        };
+      }
+
+      setState({
+        ...prev,
+        events: prev.events.map((e) => (e.id === eventId ? nextEvent : e)),
+        activeDayId:
+          prev.activeEventId === eventId &&
+          prev.activeDayId &&
+          !days.some((d) => d.id === prev.activeDayId)
+            ? null
+            : prev.activeDayId,
       });
     },
     [],
@@ -320,12 +347,12 @@ export function useTonyHours() {
       if (!opened && prev.settings.autoAddToCalendar) {
         setPendingCalendar({ eventId, dayId });
         setMessage(
-          `Stopped “${event.name} / ${day.name}” — tap Add to calendar`,
+          `Stopped “${event.name} / ${day.name}” — tap Add to calendar to save timed hours`,
         );
       } else if (opened) {
         setPendingCalendar(null);
         setMessage(
-          `Stopped “${event.name} / ${day.name}” — hours sent to calendar`,
+          `Stopped “${event.name} / ${day.name}” — calendar updated with timed hours`,
         );
       } else {
         setPendingCalendar(null);
@@ -401,12 +428,12 @@ export function useTonyHours() {
       if (!opened && prev.settings.autoAddToCalendar) {
         setPendingCalendar({ eventId, dayId });
         setMessage(
-          `Logged “${event.name} / ${day.name}” — tap Add to calendar`,
+          `Logged “${event.name} / ${day.name}” — tap Add to calendar for timed hours`,
         );
       } else if (opened) {
         setPendingCalendar(null);
         setMessage(
-          `Logged “${event.name} / ${day.name}” — hours sent to calendar`,
+          `Logged “${event.name} / ${day.name}” — calendar updated with timed hours`,
         );
       } else {
         setPendingCalendar(null);
@@ -664,7 +691,38 @@ export function useTonyHours() {
     setPendingCalendar((cur) =>
       cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
     );
-    setMessage("Opened Google Calendar with this day’s counted hours");
+    setMessage(
+      "Opened Google Calendar with this day’s timed hours (day / night / weekend)",
+    );
+  }, []);
+
+  /** All-day planned block for the event date range (no clock times). */
+  const pushEventPlaceholder = useCallback((eventId: string) => {
+    const prev = stateRef.current;
+    const event = prev.events.find((e) => e.id === eventId);
+    if (!event?.rangeStart || !event.rangeEnd) {
+      setMessage("Build calendar dates first");
+      return;
+    }
+    let opened = openGooglePlaceholder(event);
+    if (prev.settings.autoDownloadIcs) {
+      opened = downloadPlaceholderIcs(event) || opened;
+    }
+    if (!opened) {
+      setMessage("Could not open calendar — check pop-up blocker");
+      return;
+    }
+    setState({
+      ...prev,
+      events: prev.events.map((e) =>
+        e.id === eventId
+          ? { ...e, placeholderSyncedAt: new Date().toISOString() }
+          : e,
+      ),
+    });
+    setMessage(
+      "Planned calendar block opened (all-day, no times). Finished days add timed hours later.",
+    );
   }, []);
 
   // Geo acts on focused event's active day
@@ -774,6 +832,7 @@ export function useTonyHours() {
     pinWorkplaceHere,
     deleteEvent,
     pushDayToCalendar,
+    pushEventPlaceholder,
     setGeoFocusEventId,
     clearMessage: () => setMessage(null),
     dismissPendingCalendar: () => setPendingCalendar(null),

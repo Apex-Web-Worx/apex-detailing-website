@@ -46,6 +46,8 @@ export type HourEvent = {
   rangeEnd?: string | null;
   /** Which day is selected / being clocked */
   activeDayId?: string | null;
+  /** When the all-day planned calendar block was opened/synced */
+  placeholderSyncedAt?: string | null;
 };
 
 export function dayPhase(day: EventDay): "ready" | "running" | "finished" {

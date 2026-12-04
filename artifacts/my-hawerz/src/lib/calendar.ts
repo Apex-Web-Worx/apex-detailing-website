@@ -4,6 +4,8 @@ import {
   flyTags,
   formatDuration,
   formatHoursDecimal,
+  formatLocalDate,
+  parseLocalDate,
   summarizeSplit,
 } from "./hours";
 
@@ -24,8 +26,35 @@ export function toIcsUtc(date: Date): string {
   );
 }
 
+/** YYYYMMDD local date for Google all-day / ICS DATE values. */
+export function toGoogleDateOnly(d: Date): string {
+  return (
+    d.getFullYear().toString() +
+    pad(d.getMonth() + 1) +
+    pad(d.getDate())
+  );
+}
+
 export function toGoogleDates(start: Date, end: Date): string {
   return `${toIcsUtc(start)}/${toIcsUtc(end)}`;
+}
+
+/** Google all-day ranges use exclusive end date. */
+export function toGoogleAllDayDates(startIso: string, endIso: string): string | null {
+  const start = parseLocalDate(startIso);
+  const end = parseLocalDate(endIso);
+  if (!start || !end || end < start) return null;
+  const endExclusive = new Date(end.getTime());
+  endExclusive.setDate(endExclusive.getDate() + 1);
+  return `${toGoogleDateOnly(start)}/${toGoogleDateOnly(endExclusive)}`;
+}
+
+function escapeIcs(s: string): string {
+  return s
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/,/g, "\\,")
+    .replace(/;/g, "\\;");
 }
 
 export function dayTitle(event: HourEvent, day: EventDay): string {
@@ -60,10 +89,107 @@ export function dayDescription(event: HourEvent, day: EventDay): string {
     `Ended: ${day.endedAt ? new Date(day.endedAt).toLocaleString() : "in progress"}`,
     `Source: ${day.source}`,
     "",
+    "Tip: If you still have the all-day planned block for this event, you can delete or ignore it — this timed entry has the real hours.",
+    "",
     summarizeSplit(split),
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+export function placeholderTitle(event: HourEvent): string {
+  return `${event.name} (planned)`;
+}
+
+export function placeholderDescription(event: HourEvent): string {
+  const dayLines = event.days
+    .map((d) => {
+      const tags = flyTags(d);
+      return `• ${d.name}${d.calendarDate ? ` — ${d.calendarDate}` : ""}${
+        tags.length ? ` [${tags.join(", ")}]` : ""
+      }`;
+    })
+    .join("\n");
+  return [
+    `Planned event (no clock times yet).`,
+    `Workplace: ${event.workplaceName}`,
+    event.rangeStart && event.rangeEnd
+      ? `Dates: ${event.rangeStart} → ${event.rangeEnd}`
+      : null,
+    "",
+    "Days:",
+    dayLines || "• (set days in My hawerz)",
+    "",
+    "After each day is finished in the app, a timed calendar entry is added with counted day / night / weekend hours.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function buildGooglePlaceholderUrl(event: HourEvent): string | null {
+  if (!event.rangeStart || !event.rangeEnd) return null;
+  const dates = toGoogleAllDayDates(event.rangeStart, event.rangeEnd);
+  if (!dates) return null;
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: placeholderTitle(event),
+    dates,
+    details: placeholderDescription(event),
+    location: event.workplaceName,
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+export function buildIcsPlaceholder(event: HourEvent): string | null {
+  if (!event.rangeStart || !event.rangeEnd) return null;
+  const start = parseLocalDate(event.rangeStart);
+  const end = parseLocalDate(event.rangeEnd);
+  if (!start || !end || end < start) return null;
+  const endExclusive = new Date(end.getTime());
+  endExclusive.setDate(endExclusive.getDate() + 1);
+  const uid = `${event.id}-planned@my-hawerz`;
+  const stamp = toIcsUtc(new Date());
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//My hawerz//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "BEGIN:VEVENT",
+    `UID:${uid}`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${toGoogleDateOnly(start)}`,
+    `DTEND;VALUE=DATE:${toGoogleDateOnly(endExclusive)}`,
+    `SUMMARY:${escapeIcs(placeholderTitle(event))}`,
+    `DESCRIPTION:${escapeIcs(placeholderDescription(event))}`,
+    `LOCATION:${escapeIcs(event.workplaceName)}`,
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+}
+
+export function downloadPlaceholderIcs(event: HourEvent): boolean {
+  const ics = buildIcsPlaceholder(event);
+  if (!ics) return false;
+  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  const slug = event.name.replace(/\s+/g, "-").toLowerCase().slice(0, 40);
+  a.download = `${slug || "event"}-planned.ics`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return true;
+}
+
+export function openGooglePlaceholder(event: HourEvent): boolean {
+  const url = buildGooglePlaceholderUrl(event);
+  if (!url) return false;
+  window.open(url, "_blank", "noopener,noreferrer");
+  return true;
 }
 
 export function buildGoogleCalendarUrl(
@@ -89,12 +215,6 @@ export function buildIcsEvent(event: HourEvent, day: EventDay): string | null {
   const end = new Date(day.endedAt);
   const uid = `${event.id}-${day.id}@my-hawerz`;
   const stamp = toIcsUtc(new Date());
-  const escape = (s: string) =>
-    s
-      .replace(/\\/g, "\\\\")
-      .replace(/\n/g, "\\n")
-      .replace(/,/g, "\\,")
-      .replace(/;/g, "\\;");
 
   return [
     "BEGIN:VCALENDAR",
@@ -107,9 +227,9 @@ export function buildIcsEvent(event: HourEvent, day: EventDay): string | null {
     `DTSTAMP:${stamp}`,
     `DTSTART:${toIcsUtc(start)}`,
     `DTEND:${toIcsUtc(end)}`,
-    `SUMMARY:${escape(dayTitle(event, day))}`,
-    `DESCRIPTION:${escape(dayDescription(event, day))}`,
-    `LOCATION:${escape(event.workplaceName)}`,
+    `SUMMARY:${escapeIcs(dayTitle(event, day))}`,
+    `DESCRIPTION:${escapeIcs(dayDescription(event, day))}`,
+    `LOCATION:${escapeIcs(event.workplaceName)}`,
     "END:VEVENT",
     "END:VCALENDAR",
     "",
@@ -141,3 +261,6 @@ export function openGoogleCalendar(event: HourEvent, day: EventDay): boolean {
   window.open(url, "_blank", "noopener,noreferrer");
   return true;
 }
+
+/** @deprecated kept for callers that imported formatLocalDate via calendar */
+export { formatLocalDate };

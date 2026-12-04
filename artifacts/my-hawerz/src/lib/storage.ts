@@ -93,6 +93,7 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
     rangeStart: (raw.rangeStart as string | null) ?? null,
     rangeEnd: (raw.rangeEnd as string | null) ?? null,
     activeDayId: (raw.activeDayId as string | null) ?? days[0]?.id ?? null,
+    placeholderSyncedAt: (raw.placeholderSyncedAt as string | null) ?? null,
   };
 }
 

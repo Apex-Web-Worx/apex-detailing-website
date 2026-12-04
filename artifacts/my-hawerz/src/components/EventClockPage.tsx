@@ -160,6 +160,17 @@ export function EventClockPage({
             }`}
           />
         </button>
+        {event.rangeStart && event.rangeEnd ? (
+          <button
+            type="button"
+            onClick={() => tracker.pushEventPlaceholder(event.id)}
+            className="tap mt-2 min-h-10 w-full rounded-xl border border-[var(--line)] text-xs font-semibold text-[var(--muted)]"
+          >
+            {event.placeholderSyncedAt
+              ? "Re-add planned calendar block (no times)"
+              : "Add planned calendar block (no times)"}
+          </button>
+        ) : null}
         {showCal ? (
           <div className="mt-3 border-t border-[var(--line)] pt-3">
             <RangeCalendar
