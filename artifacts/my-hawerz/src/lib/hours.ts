@@ -146,6 +146,38 @@ export function dueHourAlerts(
     .sort((a, b) => a - b);
 }
 
+/**
+ * Only the day that is currently clocked in — never every calendar day.
+ * Prefers activeEventId/activeDayId when that day is live.
+ */
+export function liveClockTarget(
+  events: HourEvent[],
+  activeEventId: string | null,
+  activeDayId: string | null,
+): { event: HourEvent; day: EventDay } | null {
+  if (activeEventId && activeDayId) {
+    const event = events.find((e) => e.id === activeEventId);
+    const day = event?.days.find((d) => d.id === activeDayId);
+    if (event && day && dayPhase(day) === "running") {
+      return { event, day };
+    }
+  }
+
+  const running: Array<{ event: HourEvent; day: EventDay }> = [];
+  for (const event of events) {
+    for (const day of event.days) {
+      if (dayPhase(day) === "running") running.push({ event, day });
+    }
+  }
+  // Ambiguous multi-clock state → don't ping every day.
+  return running.length === 1 ? running[0]! : null;
+}
+
+/** True if any event day is currently clocking. */
+export function anyDayRunning(events: HourEvent[]): boolean {
+  return events.some((e) => e.days.some((d) => dayPhase(d) === "running"));
+}
+
 export function eventPhase(
   event: HourEvent,
 ): "ready" | "running" | "finished" {

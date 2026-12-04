@@ -15,10 +15,12 @@ import {
   type GeoFix,
 } from "@/lib/geo";
 import {
+  anyDayRunning,
   autoStopDeadlineMs,
   dayPhase,
   dueHourAlerts,
   eventPhase,
+  liveClockTarget,
   makeDays,
   makeDaysFromRange,
   newEventId,
@@ -819,6 +821,10 @@ export function useTonyHours() {
               day.scheduledStartAt &&
               new Date(day.scheduledStartAt).getTime() <= nowMs
             ) {
+              // Never stack a second live clock — that caused Telegram pings for every day.
+              if (anyDayRunning(prev.events)) {
+                continue;
+              }
               step = {
                 ...prev,
                 events: prev.events.map((e) =>
@@ -911,99 +917,68 @@ export function useTonyHours() {
     [],
   );
 
-  /** Fire due hour milestones once each — in-app Yes/No + Telegram when configured. */
+  /** Fire due hour milestones for the single live clock day only. */
   const flushHourAlerts = useCallback(() => {
     const prev = stateRef.current;
     const thresholds = prev.settings.hourAlertThresholds ?? [];
     if (!thresholds.length) return;
 
+    const live = liveClockTarget(
+      prev.events,
+      prev.activeEventId,
+      prev.activeDayId,
+    );
+    if (!live) return;
+
+    const { event, day } = live;
+    const nowMs = Date.now();
+    const due = dueHourAlerts(day, thresholds, nowMs);
+    if (!due.length) return;
+
     const token = prev.settings.telegramBotToken.trim();
     const chatId = prev.settings.telegramChatId.trim();
-    // Always ping Telegram when bot credentials are saved.
     const telegramReady = Boolean(token && chatId);
+    const nonce = newAlertNonce();
 
-    const nowMs = Date.now();
-    let next: AppState | null = null;
-    let latestPrompt: {
-      eventId: string;
-      dayId: string;
-      eventName: string;
-      dayName: string;
-      hours: number;
-    } | null = null;
-
-    for (const event of prev.events) {
-      for (const day of event.days) {
-        if (dayPhase(day) !== "running") continue;
-        const due = dueHourAlerts(day, thresholds, nowMs);
-        if (!due.length) continue;
-
-        const nonce = newAlertNonce();
-
-        for (const hours of due) {
-          const msg = milestoneMessage(event.name, day.name, hours);
-          if (prev.settings.browserNotifications) {
-            showBrowserNotification(
-              msg.title,
-              `${msg.body} Answer Yes or No in Telegram (or here).`,
-            );
-          }
-          if (telegramReady) {
-            sendTelegramMessage(token, chatId, msg.telegram, {
-              keepUrl: telegramDecisionUrl(
-                "keep",
-                event.id,
-                day.id,
-                hours,
-                nonce,
-              ),
-              stopUrl: telegramDecisionUrl(
-                "stop",
-                event.id,
-                day.id,
-                hours,
-                nonce,
-              ),
-            });
-          }
-          latestPrompt = {
-            eventId: event.id,
-            dayId: day.id,
-            eventName: event.name,
-            dayName: day.name,
-            hours,
-          };
-        }
-
-        const base: AppState = next ?? prev;
-        const currentDay =
-          base.events
-            .find((e) => e.id === event.id)
-            ?.days.find((d) => d.id === day.id) ?? day;
-        const alertedHours = [...(currentDay.alertedHours ?? []), ...due];
-        next = {
-          ...base,
-          events: base.events.map((e: HourEvent) =>
-            e.id === event.id
-              ? patchDay(e, day.id, { alertedHours, alertNonce: nonce })
-              : e,
-          ),
-        };
-      }
-    }
-
-    if (next) {
-      stateRef.current = next;
-      setState(next);
-    }
-    if (latestPrompt) {
-      setPendingHourAlert(latestPrompt);
-      setMessage(
-        telegramReady
-          ? `${latestPrompt.hours}h — answer Yes or No in Telegram (No stops the timer)`
-          : `${latestPrompt.hours}h — choose Yes (keep) or No (clock out)`,
+    // One Telegram ping for the highest crossed hour (not every day / every step).
+    const hours = due[due.length - 1]!;
+    const msg = milestoneMessage(event.name, day.name, hours);
+    if (prev.settings.browserNotifications) {
+      showBrowserNotification(
+        msg.title,
+        `${msg.body} Answer Yes or No in Telegram (or here).`,
       );
     }
+    if (telegramReady) {
+      sendTelegramMessage(token, chatId, msg.telegram, {
+        keepUrl: telegramDecisionUrl("keep", event.id, day.id, hours, nonce),
+        stopUrl: telegramDecisionUrl("stop", event.id, day.id, hours, nonce),
+      });
+    }
+
+    const alertedHours = [...(day.alertedHours ?? []), ...due];
+    const next: AppState = {
+      ...prev,
+      events: prev.events.map((e) =>
+        e.id === event.id
+          ? patchDay(e, day.id, { alertedHours, alertNonce: nonce })
+          : e,
+      ),
+    };
+    stateRef.current = next;
+    setState(next);
+    setPendingHourAlert({
+      eventId: event.id,
+      dayId: day.id,
+      eventName: event.name,
+      dayName: day.name,
+      hours,
+    });
+    setMessage(
+      telegramReady
+        ? `${hours}h on “${day.name}” — Yes/No in Telegram (No stops this day)`
+        : `${hours}h on “${day.name}” — choose Yes (keep) or No (clock out)`,
+    );
   }, []);
 
   useEffect(() => {
@@ -1069,37 +1044,39 @@ export function useTonyHours() {
       hours: number;
     } | null = null;
 
+    const live = liveClockTarget(
+      stateRef.current.events,
+      stateRef.current.activeEventId,
+      stateRef.current.activeDayId,
+    );
     let nonce = "";
-    outer: for (const event of stateRef.current.events) {
-      for (const day of event.days) {
-        if (dayPhase(day) !== "running") continue;
-        nonce = newAlertNonce();
-        keepUrl = telegramDecisionUrl("keep", event.id, day.id, 10, nonce);
-        stopUrl = telegramDecisionUrl("stop", event.id, day.id, 10, nonce);
-        text =
-          `hawerz — test for “${event.name} / ${day.name}”.\n\n` +
-          `Tap Yes to keep going, or No to clock out now.`;
-        prompt = {
-          eventId: event.id,
-          dayId: day.id,
-          eventName: event.name,
-          dayName: day.name,
-          hours: 10,
-        };
-        setState((prev) => ({
-          ...prev,
-          events: prev.events.map((e) =>
-            e.id === event.id
-              ? patchDay(e, day.id, { alertNonce: nonce })
-              : e,
-          ),
-          settings: {
-            ...prev.settings,
-            telegramAlertsEnabled: true,
-          },
-        }));
-        break outer;
-      }
+    if (live) {
+      const { event, day } = live;
+      nonce = newAlertNonce();
+      keepUrl = telegramDecisionUrl("keep", event.id, day.id, 10, nonce);
+      stopUrl = telegramDecisionUrl("stop", event.id, day.id, 10, nonce);
+      text =
+        `hawerz — test for live day “${event.name} / ${day.name}” only.\n\n` +
+        `Tap Yes to keep going, or No to clock out now.`;
+      prompt = {
+        eventId: event.id,
+        dayId: day.id,
+        eventName: event.name,
+        dayName: day.name,
+        hours: 10,
+      };
+      setState((prev) => ({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === event.id
+            ? patchDay(e, day.id, { alertNonce: nonce })
+            : e,
+        ),
+        settings: {
+          ...prev.settings,
+          telegramAlertsEnabled: true,
+        },
+      }));
     }
 
     if (prompt) setPendingHourAlert(prompt);

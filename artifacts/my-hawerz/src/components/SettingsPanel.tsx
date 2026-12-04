@@ -102,8 +102,9 @@ export function SettingsPanel({
             }}
           />
           <p className="text-[11px] text-[var(--muted)]">
-            Example: 10, 14 — Telegram always gets Yes / No. Tap No in Telegram
-            to stop the timer. Keep hawerz open (or reopen) so pings can send.
+            Example: 10, 14 — Telegram pings only the day you’re clocked into
+            (not every calendar day). No stops that day’s timer. Keep hawerz
+            open (or reopen) so pings can send.
           </p>
         </label>
         {onHourAlertTest ? (

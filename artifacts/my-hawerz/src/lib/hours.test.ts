@@ -6,6 +6,7 @@ import {
   formatDuration,
   isNightHour,
   isWeekend,
+  liveClockTarget,
   nextSplitBoundary,
   splitHours,
   type EventDay,
@@ -193,6 +194,60 @@ describe("dueHourAlerts", () => {
       dueHourAlerts(day, [10], Date.parse("2026-12-04T22:00:00.000Z")),
       [],
     );
+  });
+});
+
+describe("liveClockTarget", () => {
+  const ready = (id: string, name: string): EventDay => ({
+    id,
+    name,
+    startedAt: null,
+    endedAt: null,
+    source: "manual",
+  });
+  const running = (id: string, name: string): EventDay => ({
+    id,
+    name,
+    startedAt: "2026-12-04T10:00:00.000Z",
+    endedAt: null,
+    source: "manual",
+  });
+
+  it("returns only the active live day, not every calendar day", () => {
+    const event: HourEvent = {
+      id: "e1",
+      name: "Show",
+      workplaceName: "Place",
+      days: [
+        ready("d1", "Day 1"),
+        running("d2", "Day 2"),
+        ready("d3", "Day 3"),
+      ],
+    };
+    const hit = liveClockTarget([event], "e1", "d2");
+    assert.ok(hit);
+    assert.equal(hit!.day.id, "d2");
+    assert.equal(hit!.day.name, "Day 2");
+  });
+
+  it("returns null when the active day is not running", () => {
+    const event: HourEvent = {
+      id: "e1",
+      name: "Show",
+      workplaceName: "Place",
+      days: [ready("d1", "Day 1"), ready("d2", "Day 2")],
+    };
+    assert.equal(liveClockTarget([event], "e1", "d1"), null);
+  });
+
+  it("does not pick every running day when several are live", () => {
+    const event: HourEvent = {
+      id: "e1",
+      name: "Show",
+      workplaceName: "Place",
+      days: [running("d1", "Day 1"), running("d2", "Day 2")],
+    };
+    assert.equal(liveClockTarget([event], null, null), null);
   });
 });
 
