@@ -498,7 +498,8 @@ function DayCard({
                         </p>
                       ) : null}
                       <p className="mt-1 text-[11px] text-[var(--muted)]">
-                        Keep the app open (or reopen it) before those times.
+                        Live clocks keep counting while you’re away. Auto
+                        start/end apply as soon as you reopen the site.
                       </p>
                       <button
                         type="button"

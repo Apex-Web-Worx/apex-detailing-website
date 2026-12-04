@@ -634,7 +634,7 @@ export function useTonyHours() {
         ),
       });
       setMessage(
-        `Auto start ${start.toLocaleString()} · auto close ${end.toLocaleString()} (keep the app open or reopen it before then)`,
+        `Auto start ${start.toLocaleString()} · auto close ${end.toLocaleString()} — applies even if you leave; reopen to catch up`,
       );
     },
     [logManualHours, startClock],
@@ -664,61 +664,178 @@ export function useTonyHours() {
     }));
   }, []);
 
-  useEffect(() => {
-    const tick = () => {
-      const prev = stateRef.current;
+  /**
+   * Apply every due auto-start / auto-end, including ones that passed while
+   * the tab was backgrounded or the site was closed. Running clocks already
+   * keep time via startedAt wall-clock — this just catches schedule edges.
+   */
+  const flushDueSchedules = useCallback(
+    (opts: { allowPopup: boolean } = { allowPopup: false }) => {
       const nowMs = Date.now();
-      for (const event of prev.events) {
-        for (const day of event.days) {
-          // Past range fully set while still ready → log in one shot
-          if (
-            dayPhase(day) === "ready" &&
-            day.scheduledStartAt &&
-            day.scheduledEndAt &&
-            new Date(day.scheduledStartAt).getTime() <= nowMs &&
-            new Date(day.scheduledEndAt).getTime() <= nowMs &&
-            new Date(day.scheduledEndAt).getTime() >
-              new Date(day.scheduledStartAt).getTime()
-          ) {
-            logManualHours(
-              event.id,
-              day.id,
-              day.scheduledStartAt,
-              day.scheduledEndAt,
-            );
-            return;
-          }
-          if (
-            dayPhase(day) === "ready" &&
-            day.scheduledStartAt &&
-            new Date(day.scheduledStartAt).getTime() <= nowMs
-          ) {
-            startClock(event.id, day.id, {
-              startedAt: day.scheduledStartAt,
-              source: "picked",
-              scheduledEndAt: day.scheduledEndAt ?? null,
-            });
-            return;
-          }
-          if (
-            dayPhase(day) === "running" &&
-            day.scheduledEndAt &&
-            new Date(day.scheduledEndAt).getTime() <= nowMs
-          ) {
-            stopClock(event.id, day.id, {
-              endedAt: day.scheduledEndAt,
-              source: "picked",
-              allowPopup: true,
-            });
-            return;
+      let prev = stateRef.current;
+      let acted = false;
+      const notes: string[] = [];
+
+      // Multi-pass: each start/stop mutates one day; keep going until quiet.
+      for (let pass = 0; pass < 40; pass++) {
+        let step: AppState | null = null;
+
+        outer: for (const event of prev.events) {
+          for (const day of event.days) {
+            const phase = dayPhase(day);
+
+            if (
+              phase === "ready" &&
+              day.scheduledStartAt &&
+              day.scheduledEndAt &&
+              new Date(day.scheduledStartAt).getTime() <= nowMs &&
+              new Date(day.scheduledEndAt).getTime() <= nowMs &&
+              new Date(day.scheduledEndAt).getTime() >
+                new Date(day.scheduledStartAt).getTime()
+            ) {
+              const finished: EventDay = {
+                ...day,
+                startedAt: day.scheduledStartAt,
+                endedAt: day.scheduledEndAt,
+                scheduledStartAt: null,
+                scheduledEndAt: null,
+                source: "picked",
+              };
+              const { day: synced, opened } = applyCalendarSync(
+                event,
+                finished,
+                prev.settings,
+                { allowPopup: opts.allowPopup },
+              );
+              step = {
+                ...prev,
+                events: prev.events.map((e) =>
+                  e.id === event.id ? patchDay(e, day.id, synced) : e,
+                ),
+                activeEventId:
+                  prev.activeEventId === event.id ? null : prev.activeEventId,
+                activeDayId:
+                  prev.activeEventId === event.id &&
+                  prev.activeDayId === day.id
+                    ? null
+                    : prev.activeDayId,
+              };
+              if (!opened && prev.settings.autoAddToCalendar) {
+                setPendingCalendar({ eventId: event.id, dayId: day.id });
+              }
+              notes.push(
+                `Caught up “${event.name} / ${day.name}” (ran while you were away)`,
+              );
+              break outer;
+            }
+
+            if (
+              phase === "ready" &&
+              day.scheduledStartAt &&
+              new Date(day.scheduledStartAt).getTime() <= nowMs
+            ) {
+              step = {
+                ...prev,
+                events: prev.events.map((e) =>
+                  e.id === event.id
+                    ? {
+                        ...patchDay(e, day.id, {
+                          startedAt: day.scheduledStartAt,
+                          endedAt: null,
+                          scheduledStartAt: null,
+                          scheduledEndAt: day.scheduledEndAt ?? null,
+                          source: "picked",
+                        }),
+                        activeDayId: day.id,
+                      }
+                    : e,
+                ),
+                activeEventId: event.id,
+                activeDayId: day.id,
+              };
+              notes.push(
+                `Auto-started “${event.name} / ${day.name}” (schedule while away)`,
+              );
+              break outer;
+            }
+
+            if (
+              phase === "running" &&
+              day.scheduledEndAt &&
+              new Date(day.scheduledEndAt).getTime() <= nowMs
+            ) {
+              const finished: EventDay = {
+                ...day,
+                endedAt: day.scheduledEndAt,
+                scheduledStartAt: null,
+                scheduledEndAt: null,
+                source: "picked",
+              };
+              const { day: synced, opened } = applyCalendarSync(
+                event,
+                finished,
+                prev.settings,
+                { allowPopup: opts.allowPopup },
+              );
+              step = {
+                ...prev,
+                events: prev.events.map((e) =>
+                  e.id === event.id ? patchDay(e, day.id, synced) : e,
+                ),
+                activeEventId:
+                  prev.activeEventId === event.id ? null : prev.activeEventId,
+                activeDayId:
+                  prev.activeEventId === event.id &&
+                  prev.activeDayId === day.id
+                    ? null
+                    : prev.activeDayId,
+              };
+              if (!opened && prev.settings.autoAddToCalendar) {
+                setPendingCalendar({ eventId: event.id, dayId: day.id });
+              }
+              notes.push(
+                `Auto-closed “${event.name} / ${day.name}” (schedule while away)`,
+              );
+              break outer;
+            }
           }
         }
+
+        if (!step) break;
+        prev = step;
+        stateRef.current = step;
+        acted = true;
+      }
+
+      if (acted) {
+        setState(prev);
+        if (notes.length) setMessage(notes[notes.length - 1]!);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        flushDueSchedules({ allowPopup: false });
       }
     };
-    const id = window.setInterval(tick, 1000);
-    tick();
-    return () => window.clearInterval(id);
-  }, [startClock, stopClock, logManualHours]);
+    const id = window.setInterval(
+      () => flushDueSchedules({ allowPopup: false }),
+      1000,
+    );
+    flushDueSchedules({ allowPopup: false });
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    window.addEventListener("pageshow", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+      window.removeEventListener("pageshow", onVisible);
+    };
+  }, [flushDueSchedules]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setState((prev) => ({
