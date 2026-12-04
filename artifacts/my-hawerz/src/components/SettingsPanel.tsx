@@ -98,12 +98,13 @@ export function SettingsPanel({
             className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
             value={settings.cloudSyncKey}
             onChange={(e) => onChange({ cloudSyncKey: e.target.value.trim() })}
-            placeholder="e.g. my-hawerz-phone-desk"
+            placeholder="Same as HAWERZ_SYNC_KEY"
           />
           <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Same passphrase on phone and desktop (12+ characters) so both show
-            the same events, days, and clocked hours. Also required for
-            Telegram sends.
+            Enter the same value as your Cursor secret{" "}
+            <span className="font-mono text-[10px]">HAWERZ_SYNC_KEY</span>{" "}
+            (12+ characters) on phone and desktop so both share the same hours
+            and Telegram.
           </p>
         </label>
       </div>

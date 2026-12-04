@@ -1,18 +1,17 @@
 /**
- * Telegram send proxy.
- * Auth: personal sync passphrase (vault) + origin + rate limits.
- * Bot token from TELEGRAM_BOT_TOKEN only after vault auth.
+ * Telegram send proxy for the single hawerz vault.
+ * Auth = HAWERZ_SYNC_KEY; chat id bound in Postgres; global rate limits.
  */
 import {
   SYNC_HEADER,
   browserOriginOk,
+  canonicalVaultId,
   clientIp,
   corsHeaders,
   gateApi,
   hostAllowedForUrl,
-  rateLimitOk,
-  readSyncKey,
-  stateRowIdForKey,
+  rateLimitGlobal,
+  syncKeyOk,
   tooMany,
 } from "../server/auth";
 
@@ -24,9 +23,6 @@ type Body = {
   stopUrl?: string;
 };
 
-/** First successful chat id per vault — later sends must match. */
-const vaultChat = new Map<string, string>();
-
 function envBotToken(): string {
   try {
     return String(
@@ -35,6 +31,30 @@ function envBotToken(): string {
   } catch {
     return "";
   }
+}
+
+async function boundChatId(vaultId: string): Promise<string | null> {
+  try {
+    const { sql } = await import("../server/db");
+    const rows = await sql<{ chat_id: string }>(
+      "select chat_id from telegram_chat_bind where vault_id = $1",
+      [vaultId],
+    );
+    return rows[0]?.chat_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function bindChatId(vaultId: string, chatId: string): Promise<void> {
+  const { sql } = await import("../server/db");
+  await sql(
+    `insert into telegram_chat_bind (vault_id, chat_id, updated_at)
+     values ($1, $2, now())
+     on conflict (vault_id) do update
+       set chat_id = excluded.chat_id, updated_at = now()`,
+    [vaultId, chatId],
+  );
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
@@ -49,7 +69,7 @@ export async function OPTIONS(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    const denied = gateApi(request, { bucket: "telegram", limit: 12 });
+    const denied = await gateApi(request, { bucket: "telegram", limit: 10 });
     if (denied) {
       return new Response(denied.body, {
         status: denied.status,
@@ -59,9 +79,18 @@ export async function POST(request: Request): Promise<Response> {
         },
       });
     }
+    if (!syncKeyOk(request)) {
+      return Response.json(
+        { ok: false, error: "unauthorized" },
+        { status: 401, headers: corsHeaders(request) },
+      );
+    }
 
     const ip = clientIp(request);
-    if (!rateLimitOk(`telegram-send:${ip}`, 12)) {
+    if (!(await rateLimitGlobal(`telegram-send:${ip}`, 10))) {
+      return tooMany();
+    }
+    if (!(await rateLimitGlobal("telegram-send:vault", 10))) {
       return tooMany();
     }
 
@@ -106,16 +135,21 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
-    // Bind chat id to this vault so a stolen passphrase cannot spam arbitrary chats.
-    const vault = stateRowIdForKey(readSyncKey(request));
-    const bound = vaultChat.get(vault);
+    const vault = canonicalVaultId();
+    const bound = await boundChatId(vault);
     if (bound && bound !== chatId) {
       return Response.json(
         { ok: false, error: "chat_locked", hint: "chat_id_bound_to_vault" },
         { status: 403, headers: corsHeaders(request) },
       );
     }
-    if (!bound) vaultChat.set(vault, chatId);
+    if (!bound) {
+      try {
+        await bindChatId(vault, chatId);
+      } catch {
+        /* table may not exist yet on first local boot without migrate */
+      }
+    }
 
     const payload: Record<string, unknown> = { chat_id: chatId, text };
     const keepUrl = String(body.keepUrl || "").trim();

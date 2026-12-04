@@ -1,17 +1,20 @@
 /**
- * Per-sync-key tracker state (Postgres).
- * Helpers live under ../server so api/ only contains route modules.
+ * Single-owner tracker state (Postgres).
+ * Only HAWERZ_SYNC_KEY unlocks the one vault; row count is capped at 1.
  */
 import {
+  MAX_APP_STATE_ROWS,
+  canonicalVaultId,
   corsHeaders,
   gateApi,
   readSyncKey,
   stateRowIdForKey,
+  syncKeyOk,
 } from "../server/auth";
 import { sql } from "../server/db";
 import { buildDestinySeed, scrubSecrets } from "../server/seedState";
 
-const MAX_STATE_BYTES = 400_000;
+const MAX_STATE_BYTES = 200_000;
 
 type Row = {
   payload: Record<string, unknown>;
@@ -31,14 +34,27 @@ async function readRow(rowId: string): Promise<Row | null> {
   return rows[0] ?? null;
 }
 
+async function appStateCount(): Promise<number> {
+  const rows = await sql<{ n: string | number }>(
+    "select count(*)::text as n from app_state",
+  );
+  return Number(rows[0]?.n || 0);
+}
+
 function payloadHasEvents(payload: Record<string, unknown>): boolean {
   const events = payload.events;
   return Array.isArray(events) && events.length > 0;
 }
 
 async function ensureSeeded(rowId: string): Promise<Row> {
+  // Enforce single-vault cap: never create a second row id.
   const existing = await readRow(rowId);
-  if (existing && payloadHasEvents(existing.payload)) {
+  if (!existing) {
+    const count = await appStateCount();
+    if (count >= MAX_APP_STATE_ROWS) {
+      throw new Error("vault_cap");
+    }
+  } else if (payloadHasEvents(existing.payload)) {
     return existing;
   }
 
@@ -70,7 +86,10 @@ async function ensureSeeded(rowId: string): Promise<Row> {
 function rowIdFromRequest(request: Request): string {
   const key = readSyncKey(request);
   if (!key) throw new Error("missing_sync_key");
-  return stateRowIdForKey(key);
+  // Only the canonical vault id is ever used once the host secret is set.
+  const id = stateRowIdForKey(key);
+  if (id !== canonicalVaultId()) throw new Error("bad_vault");
+  return id;
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
@@ -82,7 +101,7 @@ export async function OPTIONS(request: Request): Promise<Response> {
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    const denied = gateApi(request, { bucket: "state-get", limit: 60 });
+    const denied = await gateApi(request, { bucket: "state-get", limit: 60 });
     if (denied) {
       return new Response(denied.body, {
         status: denied.status,
@@ -91,6 +110,12 @@ export async function GET(request: Request): Promise<Response> {
           ...Object.fromEntries(denied.headers),
         },
       });
+    }
+    if (!syncKeyOk(request)) {
+      return Response.json(
+        { ok: false, error: "unauthorized" },
+        { status: 401, headers: corsHeaders(request) },
+      );
     }
 
     const rowId = rowIdFromRequest(request);
@@ -107,7 +132,14 @@ export async function GET(request: Request): Promise<Response> {
       },
       { headers: corsHeaders(request) },
     );
-  } catch {
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "";
+    if (msg === "vault_cap") {
+      return Response.json(
+        { ok: false, error: "vault_cap" },
+        { status: 403, headers: corsHeaders(request) },
+      );
+    }
     return Response.json(
       { ok: false, error: "read_failed" },
       { status: 500, headers: corsHeaders(request) },
@@ -117,7 +149,7 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function PUT(request: Request): Promise<Response> {
   try {
-    const denied = gateApi(request, { bucket: "state-put", limit: 60 });
+    const denied = await gateApi(request, { bucket: "state-put", limit: 40 });
     if (denied) {
       return new Response(denied.body, {
         status: denied.status,
@@ -202,7 +234,14 @@ export async function PUT(request: Request): Promise<Response> {
       },
       { headers: corsHeaders(request) },
     );
-  } catch {
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "";
+    if (msg === "vault_cap") {
+      return Response.json(
+        { ok: false, error: "vault_cap" },
+        { status: 403, headers: corsHeaders(request) },
+      );
+    }
     return Response.json(
       { ok: false, error: "write_failed" },
       { status: 500, headers: corsHeaders(request) },

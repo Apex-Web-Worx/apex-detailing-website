@@ -20,8 +20,8 @@ export type AppSettings = {
   telegramBotToken: string;
   telegramChatId: string;
   /**
-   * Personal cloud vault passphrase (same on phone + desktop).
-   * Isolates your hours from other visitors; 12+ characters.
+   * Must match HAWERZ_SYNC_KEY (same on phone + desktop).
+   * Unlocks the single personal cloud vault for shared hours.
    */
   cloudSyncKey: string;
 };

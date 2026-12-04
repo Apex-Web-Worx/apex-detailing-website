@@ -136,13 +136,19 @@ export type TelegramSendResult = {
 
 function telegramErrorHint(status: number, error?: string): string {
   if (status === 401 || error === "unauthorized") {
-    return "Add your sync passphrase in Settings (same on phone + desktop)";
+    return "Sync key must match HAWERZ_SYNC_KEY — check Settings";
+  }
+  if (status === 503 || error === "sync_key_unset") {
+    return "Server HAWERZ_SYNC_KEY isn’t set in Cursor secrets";
   }
   if (error === "weak_sync_key") {
-    return "Sync passphrase must be at least 12 characters";
+    return "Sync key must be at least 12 characters";
   }
   if (error === "chat_locked") {
-    return "This sync vault is locked to another Telegram chat id";
+    return "This vault is locked to another Telegram chat id";
+  }
+  if (error === "vault_cap") {
+    return "Cloud vault is full — contact support if this persists";
   }
   if (error === "missing_fields") {
     return "Need chat id (and bot token if TELEGRAM_BOT_TOKEN isn’t set)";

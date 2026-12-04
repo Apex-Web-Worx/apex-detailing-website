@@ -1,14 +1,17 @@
 /**
- * Shared guards for hawerz server routes.
- * Each client passphrase is its own private vault (row). There is no single
- * deployment-wide accepted secret — that blocked public publish.
- * Optional HAWERZ_SYNC_KEY is only a server-side pepper in the row id.
+ * Auth for a single-owner hawerz deployment.
+ * - Only HAWERZ_SYNC_KEY unlocks cloud APIs (one personal vault).
+ * - Rate limits prefer Postgres so they hold across instances.
+ * - Origin/Referer is defense-in-depth only, not the real credential.
+ * Does not statically import db (keeps telegram route load light).
  */
 
 export const SYNC_HEADER = "x-hawerz-sync-key";
 export const MIN_SYNC_KEY_LEN = 12;
+/** Public hawerz is single-owner: one vault total. */
+export const MAX_APP_STATE_ROWS = 1;
 
-const rateBuckets = new Map<string, number[]>();
+const memoryBuckets = new Map<string, number[]>();
 
 function safeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -19,7 +22,6 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** Portable SHA-256 (no Node deps). */
 export function sha256HexPortable(message: string): string {
   const K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
@@ -103,7 +105,7 @@ export function sha256HexPortable(message: string): string {
   return hex;
 }
 
-export function envPepper(): string {
+export function envSyncKey(): string {
   try {
     return String(
       (typeof process !== "undefined" && process.env?.HAWERZ_SYNC_KEY) || "",
@@ -111,6 +113,11 @@ export function envPepper(): string {
   } catch {
     return "";
   }
+}
+
+export function syncKeyConfigured(): boolean {
+  const key = envSyncKey();
+  return key.length >= MIN_SYNC_KEY_LEN;
 }
 
 export function readSyncKey(request: Request): string {
@@ -121,28 +128,22 @@ export function readSyncKey(request: Request): string {
   );
 }
 
-/** Personal vault passphrase — long enough to resist casual guessing. */
-export function syncKeyStrong(key: string): boolean {
-  return key.length >= MIN_SYNC_KEY_LEN && key.length <= 200;
+/** Only the host secret unlocks the single personal vault. */
+export function syncKeyOk(request: Request): boolean {
+  const provided = readSyncKey(request);
+  const expected = envSyncKey();
+  if (!provided || !expected) return false;
+  if (expected.length < MIN_SYNC_KEY_LEN) return false;
+  return safeEqual(provided, expected);
 }
 
-/**
- * Stable private row id for this passphrase.
- * Keeps legacy `hawerz-state-v1:` ids when no pepper is set so existing
- * phone/desktop vaults stay reachable. With a pepper, vaults are
- * pepper-scoped (server secret alone never unlocks a row).
- */
+/** Stable row id for the deployment vault (deterministic from host secret). */
 export function stateRowIdForKey(key: string): string {
-  const pepper = envPepper();
-  if (pepper) {
-    // Prefer legacy id when the client key IS the old shared secret so
-    // existing Destiny / hours data still loads after this auth change.
-    if (safeEqual(key, pepper)) {
-      return sha256HexPortable(`hawerz-state-v1:${key}`).slice(0, 40);
-    }
-    return sha256HexPortable(`hawerz-vault-v2:${pepper}:${key}`).slice(0, 40);
-  }
   return sha256HexPortable(`hawerz-state-v1:${key}`).slice(0, 40);
+}
+
+export function canonicalVaultId(): string {
+  return stateRowIdForKey(envSyncKey());
 }
 
 export function clientIp(request: Request): string {
@@ -151,6 +152,7 @@ export function clientIp(request: Request): string {
   return "unknown";
 }
 
+/** Defense-in-depth only — not treated as proof of a browser session. */
 export function browserOriginOk(request: Request): boolean {
   const origin = request.headers.get("origin");
   const referer = request.headers.get("referer");
@@ -197,21 +199,71 @@ export function hostAllowedForUrl(url: string, request: Request): boolean {
   }
 }
 
-export function rateLimitOk(
+function rateLimitMemory(
   key: string,
   limit: number,
-  windowMs = 60_000,
+  windowMs: number,
 ): boolean {
   const now = Date.now();
-  const prev = rateBuckets.get(key) || [];
+  const prev = memoryBuckets.get(key) || [];
   const next = prev.filter((t) => now - t < windowMs);
   if (next.length >= limit) {
-    rateBuckets.set(key, next);
+    memoryBuckets.set(key, next);
     return false;
   }
   next.push(now);
-  rateBuckets.set(key, next);
+  memoryBuckets.set(key, next);
   return true;
+}
+
+/** Global fixed window stored in Postgres when available. */
+export async function rateLimitGlobal(
+  id: string,
+  limit: number,
+  windowMs = 60_000,
+): Promise<boolean> {
+  try {
+    const { sql } = await import("./db");
+    const rows = await sql<{
+      hit_count: number | string;
+      window_start: string | Date;
+    }>("select hit_count, window_start from api_rate_limits where id = $1", [
+      id,
+    ]);
+    const now = Date.now();
+    const row = rows[0];
+    if (!row) {
+      await sql(
+        `insert into api_rate_limits (id, hit_count, window_start)
+         values ($1, 1, now())
+         on conflict (id) do nothing`,
+        [id],
+      );
+      return true;
+    }
+    const start =
+      row.window_start instanceof Date
+        ? row.window_start.getTime()
+        : Date.parse(String(row.window_start));
+    const count = Number(row.hit_count) || 0;
+    if (!Number.isFinite(start) || now - start >= windowMs) {
+      await sql(
+        `update api_rate_limits
+         set hit_count = 1, window_start = now()
+         where id = $1`,
+        [id],
+      );
+      return true;
+    }
+    if (count >= limit) return false;
+    await sql(
+      `update api_rate_limits set hit_count = hit_count + 1 where id = $1`,
+      [id],
+    );
+    return true;
+  } catch {
+    return rateLimitMemory(id, limit, windowMs);
+  }
 }
 
 export function unauthorized(extra?: Record<string, unknown>): Response {
@@ -235,45 +287,39 @@ export function tooMany(): Response {
   );
 }
 
-export function weakKey(): Response {
+export function misconfigured(): Response {
   return Response.json(
-    {
-      ok: false,
-      error: "weak_sync_key",
-      hint: `use_at_least_${MIN_SYNC_KEY_LEN}_chars`,
-    },
-    { status: 400, headers: { "Cache-Control": "no-store" } },
+    { ok: false, error: "sync_key_unset" },
+    { status: 503, headers: { "Cache-Control": "no-store" } },
   );
 }
 
 /**
- * Gate: browser origin + strong personal passphrase + rate limits.
- * Each passphrase maps to its own Postgres row (no shared global unlock).
+ * Real credential = HAWERZ_SYNC_KEY. Origin is checked but not trusted alone.
+ * Rate limits are global (Postgres) with memory fallback.
  */
-export function gateApi(
+export async function gateApi(
   request: Request,
   opts: { bucket: string; limit: number },
-): Response | null {
+): Promise<Response | null> {
   const ip = clientIp(request);
-  if (!rateLimitOk(`preauth:${opts.bucket}:${ip}`, Math.max(opts.limit * 3, 40))) {
+  if (!(await rateLimitGlobal(`preauth:${opts.bucket}:${ip}`, Math.max(opts.limit * 4, 40)))) {
     return tooMany();
   }
+  // Soft browser hint — credential check below is authoritative.
   if (!browserOriginOk(request)) {
     return forbidden("forbidden_origin");
   }
-  const provided = readSyncKey(request);
-  if (!provided) {
+  if (!syncKeyConfigured()) {
+    return misconfigured();
+  }
+  if (!syncKeyOk(request)) {
     return unauthorized({ hint: "set_sync_key_in_settings" });
   }
-  if (!syncKeyStrong(provided)) {
-    return weakKey();
-  }
-  if (!rateLimitOk(`${opts.bucket}:${ip}`, opts.limit)) {
+  if (!(await rateLimitGlobal(`${opts.bucket}:${ip}`, opts.limit))) {
     return tooMany();
   }
-  // Per-vault throttle so one stolen passphrase cannot spam endlessly.
-  const vault = stateRowIdForKey(provided).slice(0, 16);
-  if (!rateLimitOk(`${opts.bucket}:vault:${vault}`, opts.limit)) {
+  if (!(await rateLimitGlobal(`${opts.bucket}:vault`, opts.limit))) {
     return tooMany();
   }
   return null;

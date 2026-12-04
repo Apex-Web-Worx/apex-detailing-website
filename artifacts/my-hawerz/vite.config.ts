@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import path from "path";
 import { buildDestinySeed, scrubSecrets } from "./server/seedState";
 
@@ -17,6 +17,10 @@ type MemRow = {
 
 const memByRow = new Map<string, MemRow>();
 
+function expectedKey(): string {
+  return String(process.env.HAWERZ_SYNC_KEY || "").trim();
+}
+
 function readKey(req: import("http").IncomingMessage): string {
   return String(
     req.headers[SYNC_HEADER] ||
@@ -25,9 +29,18 @@ function readKey(req: import("http").IncomingMessage): string {
 }
 
 function keyOk(req: import("http").IncomingMessage): boolean {
-  // Local vite mirrors production: any strong personal passphrase is a vault.
   const provided = readKey(req);
-  return provided.length >= 12 && provided.length <= 200;
+  const expected = expectedKey();
+  if (!provided || !expected || provided.length !== expected.length) return false;
+  if (expected.length < 12) return false;
+  try {
+    return timingSafeEqual(
+      Buffer.from(provided, "utf8"),
+      Buffer.from(expected, "utf8"),
+    );
+  } catch {
+    return false;
+  }
 }
 
 function originOk(req: import("http").IncomingMessage): boolean {
@@ -52,19 +65,19 @@ function originOk(req: import("http").IncomingMessage): boolean {
 }
 
 function rowIdForKey(key: string): string {
-  const pepper = String(process.env.HAWERZ_SYNC_KEY || "").trim();
-  const material =
-    pepper && key === pepper
-      ? `hawerz-state-v1:${key}`
-      : pepper
-        ? `hawerz-vault-v2:${pepper}:${key}`
-        : `hawerz-state-v1:${key}`;
-  return createHash("sha256").update(material).digest("hex").slice(0, 40);
+  return createHash("sha256")
+    .update(`hawerz-state-v1:${key}`)
+    .digest("hex")
+    .slice(0, 40);
 }
 
 function ensureMem(rowId: string): MemRow {
   const existing = memByRow.get(rowId);
   if (existing) return existing;
+  if (memByRow.size >= 1) {
+    const only = [...memByRow.values()][0]!;
+    return only;
+  }
   const row: MemRow = {
     payload: scrubSecrets(
       buildDestinySeed() as unknown as Record<string, unknown>,
@@ -108,13 +121,12 @@ function gate(
     sendJson(res, 403, { ok: false, error: "forbidden_origin" });
     return false;
   }
-  const provided = readKey(req);
-  if (!provided) {
-    sendJson(res, 401, { ok: false, error: "unauthorized" });
+  if (!expectedKey() || expectedKey().length < 12) {
+    sendJson(res, 503, { ok: false, error: "sync_key_unset" });
     return false;
   }
   if (!keyOk(req)) {
-    sendJson(res, 400, { ok: false, error: "weak_sync_key" });
+    sendJson(res, 401, { ok: false, error: "unauthorized" });
     return false;
   }
   return true;
@@ -212,11 +224,7 @@ function hawerzApiPlugin(): Plugin {
     }
     if (!gate(req, res)) return;
 
-    const provided = String(req.headers[SYNC_HEADER] || "").trim();
-    if (!provided) {
-      sendJson(res, 401, { ok: false, error: "unauthorized" });
-      return;
-    }
+    const provided = readKey(req);
     const rowId = rowIdForKey(provided);
 
     if (req.method === "GET") {
@@ -229,6 +237,7 @@ function hawerzApiPlugin(): Plugin {
       });
       return;
     }
+
     if (req.method === "PUT") {
       let body: Record<string, unknown> = {};
       try {
@@ -250,6 +259,7 @@ function hawerzApiPlugin(): Plugin {
         version: nextVersion,
         updatedAt: new Date().toISOString(),
       };
+      memByRow.clear();
       memByRow.set(rowId, next);
       sendJson(res, 200, {
         ok: true,
