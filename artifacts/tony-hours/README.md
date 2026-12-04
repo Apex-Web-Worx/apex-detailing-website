@@ -1,4 +1,4 @@
-# Tony Hours
+# My hawerz
 
 Location-based + named-event work hour tracker for shifts at **Tony**.
 

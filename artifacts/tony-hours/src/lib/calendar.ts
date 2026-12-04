@@ -95,7 +95,7 @@ export function buildIcsEvent(event: HourEvent): string | null {
   return [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Tony Hours//EN",
+    "PRODID:-//My hawerz//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     "BEGIN:VEVENT",

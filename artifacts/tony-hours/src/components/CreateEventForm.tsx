@@ -87,7 +87,7 @@ export function CreateEventForm({
       <div>
         <h2 className="font-display text-xl">Create event</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">
-          Name a job or date range. When it ends, Tony Hours totals day, night
+          Name a job or date range. When it ends, My hawerz totals day, night
           (10pm–6am), and weekend hours, then adds them to your calendar.
         </p>
       </div>

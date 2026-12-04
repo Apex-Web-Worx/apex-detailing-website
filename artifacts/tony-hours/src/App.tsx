@@ -52,7 +52,7 @@ export default function App() {
           Night 10:00 PM – 6:00 AM · Weekend Sat–Sun
         </p>
         <h1 className="font-display mt-3 text-5xl leading-none text-[var(--brand)] sm:text-6xl">
-          Tony Hours
+          My hawerz
         </h1>
         <p className="mt-3 max-w-xl text-base text-[var(--muted)] sm:text-lg">
           Create named events (e.g. “date with Destiny”), count every hour from
