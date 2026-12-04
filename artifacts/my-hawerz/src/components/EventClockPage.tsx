@@ -18,6 +18,7 @@ import {
 } from "@/lib/hours";
 import {
   effectiveTimeZone,
+  formatZonedDateTime,
   fromZonedInputValue,
   shortTimeZoneLabel,
   toZonedInputValue,
@@ -473,6 +474,44 @@ function DayCard({
                 </div>
               ) : (
                 <>
+                  {day.scheduledStartAt || day.scheduledEndAt ? (
+                    <div className="rounded-xl border border-[var(--live)]/35 bg-[var(--live)]/10 px-3 py-3 text-sm">
+                      <p className="font-semibold text-[var(--live)]">
+                        Auto schedule armed
+                      </p>
+                      {day.scheduledStartAt ? (
+                        <p className="mt-1 text-[var(--muted)]">
+                          Starts{" "}
+                          {formatZonedDateTime(
+                            new Date(day.scheduledStartAt),
+                            tz,
+                          )}
+                        </p>
+                      ) : null}
+                      {day.scheduledEndAt ? (
+                        <p className="text-[var(--muted)]">
+                          Ends{" "}
+                          {formatZonedDateTime(
+                            new Date(day.scheduledEndAt),
+                            tz,
+                          )}
+                        </p>
+                      ) : null}
+                      <p className="mt-1 text-[11px] text-[var(--muted)]">
+                        Keep the app open (or reopen it) before those times.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          tracker.clearScheduledShift(event.id, day.id)
+                        }
+                        className="tap mt-2 text-xs font-semibold text-[var(--danger)]"
+                      >
+                        Clear schedule
+                      </button>
+                    </div>
+                  ) : null}
+
                   <button
                     type="button"
                     onClick={() =>
@@ -484,7 +523,7 @@ function DayCard({
                     className="tap inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--live)] px-4 text-base font-bold text-[#062416]"
                   >
                     <Play className="h-5 w-5 fill-current" />
-                    Clock in
+                    Clock in now
                   </button>
 
                   <button
@@ -492,13 +531,19 @@ function DayCard({
                     onClick={() => setShowTimes((v) => !v)}
                     className="tap w-full rounded-xl border border-[var(--line)] py-2.5 text-sm font-semibold text-[var(--muted)]"
                   >
-                    {showTimes ? "Hide times" : "Enter / schedule times…"}
+                    {showTimes
+                      ? "Hide schedule"
+                      : "Schedule auto start / end…"}
                   </button>
                 </>
               )}
 
               {!past && showTimes ? (
                 <div className="space-y-3 rounded-xl border border-[var(--line)] p-3">
+                  <p className="text-xs text-[var(--muted)]">
+                    Set future times, then arm auto start &amp; end. Past times
+                    count the day immediately instead.
+                  </p>
                   <label className="block space-y-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
                       Clock in
@@ -527,29 +572,17 @@ function DayCard({
                       const start = parsePicker(pickedStart, timeZone);
                       const end = parsePicker(pickedEnd, timeZone);
                       if (!start || !end) return;
-                      // Both in the past → log finished shift
-                      if (
-                        end.getTime() <= Date.now() &&
-                        start.getTime() < end.getTime()
-                      ) {
-                        tracker.logManualHours(
-                          event.id,
-                          day.id,
-                          start.toISOString(),
-                          end.toISOString(),
-                        );
-                        return;
-                      }
-                      tracker.scheduleStart(
+                      tracker.scheduleShift(
                         event.id,
                         day.id,
                         start.toISOString(),
+                        end.toISOString(),
                       );
-                      tracker.scheduleEnd(event.id, day.id, end.toISOString());
+                      setShowTimes(false);
                     }}
                     className="tap min-h-12 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
                   >
-                    Save times
+                    Arm auto start &amp; end
                   </button>
                 </div>
               ) : null}

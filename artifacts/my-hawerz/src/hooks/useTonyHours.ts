@@ -581,6 +581,78 @@ export function useTonyHours() {
     [stopClock, logManualHours],
   );
 
+  /**
+   * Set both auto start + end in one write (avoids the old race where
+   * scheduleEnd overwrote scheduleStart before React committed).
+   */
+  const scheduleShift = useCallback(
+    (eventId: string, dayId: string, startIso: string, endIso: string) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day || dayPhase(day) !== "ready") return;
+
+      const start = new Date(startIso);
+      const end = new Date(endIso);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return;
+      if (end.getTime() <= start.getTime()) {
+        setMessage("Clock out must be after clock in");
+        return;
+      }
+
+      const nowMs = Date.now();
+      // Fully in the past → log finished hours
+      if (end.getTime() <= nowMs) {
+        logManualHours(eventId, dayId, start.toISOString(), end.toISOString());
+        return;
+      }
+      // Start already due → start now and keep auto end
+      if (start.getTime() <= nowMs) {
+        startClock(eventId, dayId, {
+          startedAt: start.toISOString(),
+          source: "picked",
+          scheduledEndAt: end.toISOString(),
+        });
+        setMessage(
+          `Started now — will auto-close at ${end.toLocaleString()}`,
+        );
+        return;
+      }
+
+      setState({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? patchDay(e, dayId, {
+                scheduledStartAt: start.toISOString(),
+                scheduledEndAt: end.toISOString(),
+                source: "picked",
+              })
+            : e,
+        ),
+      });
+      setMessage(
+        `Auto start ${start.toLocaleString()} · auto close ${end.toLocaleString()} (keep the app open or reopen it before then)`,
+      );
+    },
+    [logManualHours, startClock],
+  );
+
+  const clearScheduledShift = useCallback((eventId: string, dayId: string) => {
+    setState((prev) => ({
+      ...prev,
+      events: prev.events.map((e) =>
+        e.id === eventId
+          ? patchDay(e, dayId, {
+              scheduledStartAt: null,
+              scheduledEndAt: null,
+            })
+          : e,
+      ),
+    }));
+    setMessage("Cleared scheduled auto start / end");
+  }, []);
+
   const clearScheduledEnd = useCallback((eventId: string, dayId: string) => {
     setState((prev) => ({
       ...prev,
@@ -1032,6 +1104,8 @@ export function useTonyHours() {
     stopClock,
     scheduleStart,
     scheduleEnd,
+    scheduleShift,
+    clearScheduledShift,
     clearScheduledEnd,
     logManualHours,
     updateSettings,
