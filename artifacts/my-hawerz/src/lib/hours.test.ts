@@ -366,3 +366,64 @@ describe("mergeAppStates ordering", () => {
     assert(merged.events.some((e) => e.id === "ev_cloud_99"));
   });
 });
+
+
+describe("mergeAppStates freshness", () => {
+  it("prefers newer cloud event fields over stale local snapshot", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const { makeDays } = await import("./hours");
+
+    const base = {
+      workplaceAddress: null,
+      workplaceLat: null,
+      workplaceLng: null,
+      workplaceTimeZone: null,
+      workplaceRadiusMeters: null,
+      rangeStart: null,
+      rangeEnd: null,
+      activeDayId: null,
+      placeholderSyncedAt: null,
+    };
+
+    const local = {
+      settings: {
+        workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
+        geoTrackingEnabled: true,
+        autoAddToCalendar: true,
+        autoDownloadIcs: false,
+        autoStopMaxHours: 12,
+        autoStopAtEndOfDay: true,
+        hourAlertThresholds: [10, 14],
+        browserNotifications: true,
+        telegramAlertsEnabled: true,
+        telegramBotToken: "",
+        telegramChatId: "",
+        cloudSyncKey: "",
+      },
+      events: [{
+        id: "ev_1",
+        name: "Old Name",
+        workplaceName: "Old City",
+        days: makeDays(1),
+        ...base,
+      }],
+      activeEventId: "ev_1",
+      activeDayId: null,
+    };
+
+    const cloud = {
+      ...local,
+      events: [{
+        id: "ev_1",
+        name: "New Name",
+        workplaceName: "New City",
+        days: makeDays(1),
+        ...base,
+      }],
+    };
+
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.name, "New Name");
+    assert.equal(merged.events[0]?.workplaceName, "New City");
+  });
+});

@@ -34,16 +34,18 @@ function mergeDays(local: EventDay[], cloud: EventDay[]): EventDay[] {
 
 function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
   return {
-    ...cloud,
     ...local,
-    name: local.name || cloud.name,
-    workplaceName: local.workplaceName || cloud.workplaceName,
-    workplaceAddress: local.workplaceAddress || cloud.workplaceAddress,
-    workplaceLat: local.workplaceLat ?? cloud.workplaceLat,
-    workplaceLng: local.workplaceLng ?? cloud.workplaceLng,
-    workplaceTimeZone: local.workplaceTimeZone || cloud.workplaceTimeZone,
+    ...cloud,
+    // Prefer cloud fields when present so stale local snapshots do not
+    // overwrite newer data pulled from another device.
+    name: cloud.name || local.name,
+    workplaceName: cloud.workplaceName || local.workplaceName,
+    workplaceAddress: cloud.workplaceAddress || local.workplaceAddress,
+    workplaceLat: cloud.workplaceLat ?? local.workplaceLat,
+    workplaceLng: cloud.workplaceLng ?? local.workplaceLng,
+    workplaceTimeZone: cloud.workplaceTimeZone || local.workplaceTimeZone,
     workplaceRadiusMeters:
-      local.workplaceRadiusMeters ?? cloud.workplaceRadiusMeters,
+      cloud.workplaceRadiusMeters ?? local.workplaceRadiusMeters,
     days: mergeDays(local.days || [], cloud.days || []),
   };
 }
