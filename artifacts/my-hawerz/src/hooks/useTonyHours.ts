@@ -38,6 +38,7 @@ import {
   showBrowserNotification,
   telegramDecisionUrl,
 } from "@/lib/notify";
+import { fetchCloudState, pushCloudState } from "@/lib/cloudSync";
 import {
   loadLastEventId,
   loadState,
@@ -122,9 +123,109 @@ export function useTonyHours() {
   const outsideSinceRef = useRef<number | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const cloudVersionRef = useRef(0);
+  const cloudReadyRef = useRef(false);
+  const applyingCloudRef = useRef(false);
+  const pushTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     saveState(state);
+  }, [state]);
+
+  // Shared cloud state so phone + desktop show the same Destiny / live clock.
+  useEffect(() => {
+    let cancelled = false;
+
+    const applyCloud = (snap: NonNullable<Awaited<ReturnType<typeof fetchCloudState>>>) => {
+      const token = stateRef.current.settings.telegramBotToken;
+      applyingCloudRef.current = true;
+      setState({
+        ...snap.state,
+        settings: {
+          ...snap.state.settings,
+          telegramBotToken: token,
+        },
+      });
+      cloudVersionRef.current = snap.version;
+      window.setTimeout(() => {
+        applyingCloudRef.current = false;
+      }, 0);
+      if (snap.state.activeEventId) {
+        saveLastEventId(snap.state.activeEventId);
+      }
+    };
+
+    const pull = async () => {
+      const snap = await fetchCloudState();
+      if (cancelled || !snap) return null;
+      return snap;
+    };
+
+    void (async () => {
+      const snap = await pull();
+      if (cancelled) return;
+      if (!snap) {
+        cloudReadyRef.current = true;
+        return;
+      }
+
+      const local = stateRef.current;
+      const isFreshSeed =
+        snap.version <= 1 &&
+        snap.state.events.length === 1 &&
+        snap.state.events[0]?.id === "ev_destiny";
+
+      if (isFreshSeed && local.events.length > 0) {
+        // Keep this browser’s existing hours; upload them over the seed.
+        cloudVersionRef.current = snap.version;
+        cloudReadyRef.current = true;
+        const pushed = await pushCloudState(local, snap.version);
+        if (!cancelled && pushed) cloudVersionRef.current = pushed.version;
+        return;
+      }
+
+      applyCloud(snap);
+      cloudReadyRef.current = true;
+    })();
+
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      void (async () => {
+        const snap = await pull();
+        if (cancelled || !snap) return;
+        if (snap.version > cloudVersionRef.current) {
+          applyCloud(snap);
+        }
+      })();
+    };
+    const pollId = window.setInterval(onVisible, 8_000);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollId);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, []);
+
+  // Push local edits to the shared store (debounced).
+  useEffect(() => {
+    if (!cloudReadyRef.current || applyingCloudRef.current) return;
+    if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
+    pushTimerRef.current = window.setTimeout(() => {
+      void (async () => {
+        const pushed = await pushCloudState(
+          stateRef.current,
+          cloudVersionRef.current,
+        );
+        if (pushed) cloudVersionRef.current = pushed.version;
+      })();
+    }, 600);
+    return () => {
+      if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
+    };
   }, [state]);
 
   const activeEvent = useMemo(

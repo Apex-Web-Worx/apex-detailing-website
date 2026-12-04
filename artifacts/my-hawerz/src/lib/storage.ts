@@ -191,16 +191,15 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
   };
 }
 
-function migrateRaw(raw: string): AppState | null {
+export function normalizeStatePayload(parsed: {
+  settings?: Partial<AppSettings>;
+  events?: Array<Partial<HourEvent> & Record<string, unknown>>;
+  sessions?: Array<Partial<HourEvent> & Record<string, unknown>>;
+  activeEventId?: string | null;
+  activeSessionId?: string | null;
+  activeDayId?: string | null;
+}): AppState | null {
   try {
-    const parsed = JSON.parse(raw) as {
-      settings?: Partial<AppSettings>;
-      events?: Array<Partial<HourEvent> & Record<string, unknown>>;
-      sessions?: Array<Partial<HourEvent> & Record<string, unknown>>;
-      activeEventId?: string | null;
-      activeSessionId?: string | null;
-      activeDayId?: string | null;
-    };
     const list = parsed.events ?? parsed.sessions ?? [];
     const events = list.map(normalizeEvent);
     const rawSettings = { ...(parsed.settings || {}) } as Partial<AppSettings> &
@@ -249,6 +248,34 @@ function migrateRaw(raw: string): AppState | null {
   } catch {
     return null;
   }
+}
+
+function migrateRaw(raw: string): AppState | null {
+  try {
+    return normalizeStatePayload(
+      JSON.parse(raw) as {
+        settings?: Partial<AppSettings>;
+        events?: Array<Partial<HourEvent> & Record<string, unknown>>;
+        sessions?: Array<Partial<HourEvent> & Record<string, unknown>>;
+        activeEventId?: string | null;
+        activeSessionId?: string | null;
+        activeDayId?: string | null;
+      },
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** JSON-safe state for cloud sync (never includes bot token). */
+export function stateForCloud(state: AppState): AppState {
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      telegramBotToken: "",
+    },
+  };
 }
 
 function attachSessionToken(state: AppState): AppState {
