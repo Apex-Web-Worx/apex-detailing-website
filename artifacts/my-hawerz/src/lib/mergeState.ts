@@ -103,8 +103,9 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
       ...local.settings,
       telegramBotToken: local.settings.telegramBotToken,
       cloudSyncKey: local.settings.cloudSyncKey,
+      // Keep chat id consistent across phone+desktop: prefer cloud value when set.
       telegramChatId:
-        local.settings.telegramChatId || cloud.settings.telegramChatId || "",
+        cloud.settings.telegramChatId || local.settings.telegramChatId || "",
     },
     events,
     activeEventId,

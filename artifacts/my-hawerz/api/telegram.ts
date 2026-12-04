@@ -26,7 +26,6 @@ type SqlFn = {
 type Viewer = { sub: string };
 
 let sqlFn: SqlFn | undefined;
-let sqlFailed = false;
 
 function env(name: string): string {
   try {
@@ -176,18 +175,24 @@ function rateMem(key: string, limit: number, windowMs = 60_000): boolean {
 
 async function getSql(): Promise<SqlFn | null> {
   const databaseUrl = env("DATABASE_URL");
-  if (!databaseUrl || sqlFailed) return null;
+  if (!databaseUrl) return null;
   if (sqlFn) return sqlFn;
   try {
     const mod = await import("@neondatabase/serverless");
     const client = mod.neon(databaseUrl);
     sqlFn = {
-      query: async (text, params = []) =>
-        (await client.query(text, params)) as Record<string, unknown>[],
+      query: async (text, params = []) => {
+        const result = await client.query(text, params);
+        if (Array.isArray(result)) {
+          return result as Record<string, unknown>[];
+        }
+        const rows = (result as { rows?: Record<string, unknown>[] })?.rows;
+        return Array.isArray(rows) ? rows : [];
+      },
     };
     return sqlFn;
   } catch {
-    sqlFailed = true;
+    sqlFn = undefined;
     return null;
   }
 }
@@ -196,9 +201,15 @@ async function sql(
   text: string,
   params: unknown[] = [],
 ): Promise<Record<string, unknown>[] | null> {
-  const client = await getSql();
-  if (!client) return null;
-  return client.query(text, params);
+  try {
+    const client = await getSql();
+    if (!client) return null;
+    return await client.query(text, params);
+  } catch {
+    // Drop cached client and retry on next request.
+    sqlFn = undefined;
+    return null;
+  }
 }
 
 async function ensureSchema(): Promise<boolean> {
