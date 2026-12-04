@@ -100,13 +100,11 @@ export function EventClockPage({
       </button>
 
       <header className="mb-4">
-        <h1 className="font-display text-[2rem] leading-none tracking-tight sm:text-4xl">
+        <h1 className="font-display text-[1.85rem] leading-[1.05] tracking-tight">
           {event.name}
         </h1>
         {distanceLabel ? (
-          <p className="mt-1 text-xs text-[var(--muted)]">
-            {distanceLabel} from workplace
-          </p>
+          <p className="mt-1 text-xs text-[var(--muted)]">{distanceLabel} away</p>
         ) : null}
       </header>
 

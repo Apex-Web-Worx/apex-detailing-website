@@ -37,11 +37,11 @@ export function EventList({
         const done = event.days.filter((d) => dayPhase(d) === "finished").length;
 
         return (
-          <li key={event.id} className="glass overflow-hidden rounded-2xl">
+          <li key={event.id} className="glass overflow-hidden rounded-2xl transition active:scale-[0.99]">
             <button
               type="button"
               onClick={() => onOpen(event.id)}
-              className="tap flex w-full items-center gap-3 px-3 py-3.5 text-left"
+              className="tap flex w-full items-center gap-3 px-4 py-3.5 text-left"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">

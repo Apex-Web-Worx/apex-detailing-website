@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import { useState } from "react";
 
 export function CreateEventForm({
@@ -5,48 +6,41 @@ export function CreateEventForm({
 }: {
   onCreate: (name: string) => void;
 }) {
-  const [name, setName] = useState("date with Destiny");
+  const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError("Give the event a name");
+      setError("Name the event");
       return;
     }
     setError(null);
     onCreate(trimmed);
+    setName("");
   }
 
   return (
-    <form
-      onSubmit={submit}
-      className="glass animate-rise space-y-3 rounded-2xl p-4"
-    >
-      <h2 className="font-display text-xl">New event</h2>
-
-      <label className="block space-y-1">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-          Name
-        </span>
+    <form onSubmit={submit} className="space-y-2">
+      <div className="glass flex items-stretch overflow-hidden rounded-2xl">
         <input
-          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none ring-[var(--day)] focus:ring-2"
+          className="tap min-w-0 flex-1 border-0 bg-transparent px-4 py-3.5 text-base outline-none placeholder:text-[var(--muted)] focus:ring-0"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="date with Destiny"
-          enterKeyHint="done"
+          placeholder="New event name"
+          enterKeyHint="go"
+          aria-label="Event name"
         />
-      </label>
-
-      {error ? <p className="text-sm text-[var(--danger)]">{error}</p> : null}
-
-      <button
-        type="submit"
-        className="tap min-h-12 w-full rounded-xl bg-[var(--day)] px-4 text-base font-bold text-[#041018]"
-      >
-        Create
-      </button>
+        <button
+          type="submit"
+          className="tap inline-flex min-h-12 shrink-0 items-center gap-1.5 bg-[var(--day)] px-4 text-sm font-bold text-[#041018]"
+        >
+          <Plus className="h-4 w-4" strokeWidth={2.5} />
+          Add
+        </button>
+      </div>
+      {error ? <p className="px-1 text-sm text-[var(--danger)]">{error}</p> : null}
     </form>
   );
 }

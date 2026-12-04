@@ -1,19 +1,19 @@
-@import url("https://fonts.googleapis.com/css2?family=Archivo+Black&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap");
 @import "tailwindcss";
 
 :root {
-  --bg-0: #12151a;
-  --bg-1: #1a1f27;
-  --bg-2: #232a34;
-  --ink: #e8edf4;
-  --muted: #8b97a8;
-  --line: rgba(232, 237, 244, 0.12);
-  --day: #3d9bfd;
-  --night: #f0a202;
-  --live: #3ecf8e;
-  --danger: #ff6b6b;
-  --brand: #f4f7fb;
-  font-family: "IBM Plex Sans", sans-serif;
+  --bg-0: #0c1016;
+  --bg-1: #141a22;
+  --bg-2: #1e2631;
+  --ink: #eef2f7;
+  --muted: #8d9aab;
+  --line: rgba(238, 242, 247, 0.1);
+  --day: #5eb0ff;
+  --night: #ffb347;
+  --live: #45d59a;
+  --danger: #ff6b7a;
+  --brand: #f5f7fb;
+  font-family: "Figtree", sans-serif;
   color: var(--ink);
   background: var(--bg-0);
   color-scheme: dark;
@@ -32,9 +32,10 @@ body,
 body {
   margin: 0;
   background:
-    radial-gradient(1200px 600px at 10% -10%, rgba(61, 155, 253, 0.16), transparent 55%),
-    radial-gradient(900px 500px at 100% 0%, rgba(240, 162, 2, 0.14), transparent 50%),
-    linear-gradient(180deg, #0e1116 0%, #151a21 45%, #10141a 100%);
+    radial-gradient(900px 520px at 50% -8%, rgba(94, 176, 255, 0.22), transparent 58%),
+    radial-gradient(700px 420px at 100% 18%, rgba(255, 179, 71, 0.14), transparent 52%),
+    radial-gradient(600px 380px at 0% 70%, rgba(69, 213, 154, 0.08), transparent 50%),
+    linear-gradient(180deg, #090c11 0%, #10151c 42%, #0b0f14 100%);
   background-attachment: fixed;
 }
 
@@ -43,21 +44,23 @@ body::before {
   pointer-events: none;
   position: fixed;
   inset: 0;
-  opacity: 0.18;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
-  background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse at center, black 30%, transparent 80%);
+  opacity: 0.35;
+  background-image: radial-gradient(
+    rgba(255, 255, 255, 0.04) 0.6px,
+    transparent 0.6px
+  );
+  background-size: 3px 3px;
+  mask-image: radial-gradient(ellipse at 50% 20%, black 20%, transparent 75%);
 }
 
 .font-display {
-  font-family: "Archivo Black", sans-serif;
-  letter-spacing: -0.02em;
+  font-family: "Bricolage Grotesque", sans-serif;
+  letter-spacing: -0.03em;
+  font-optical-sizing: auto;
 }
 
 .font-mono-num {
-  font-family: "IBM Plex Mono", monospace;
+  font-family: "JetBrains Mono", monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -97,9 +100,25 @@ body::before {
 }
 
 .glass {
-  background: color-mix(in srgb, var(--bg-1) 82%, transparent);
+  background: color-mix(in srgb, var(--bg-1) 78%, transparent);
   border: 1px solid var(--line);
-  backdrop-filter: blur(10px);
+  backdrop-filter: blur(14px);
+}
+
+.hero-panel {
+  background:
+    linear-gradient(
+      165deg,
+      color-mix(in srgb, var(--day) 16%, transparent) 0%,
+      color-mix(in srgb, var(--bg-1) 88%, transparent) 42%,
+      color-mix(in srgb, var(--night) 10%, transparent) 100%
+    ),
+    color-mix(in srgb, var(--bg-1) 90%, transparent);
+  border: 1px solid color-mix(in srgb, var(--day) 22%, var(--line));
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(16px);
 }
 
 .safe-pad {
@@ -119,7 +138,7 @@ input,
 button,
 textarea,
 select {
-  font-size: 16px; /* avoid iOS zoom on focus */
+  font-size: 16px;
 }
 
 @media (min-width: 640px) {
