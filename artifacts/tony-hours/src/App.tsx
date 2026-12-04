@@ -1,0 +1,207 @@
+import { motion } from "framer-motion";
+import { MapPin, Moon, Play, Square } from "lucide-react";
+import { useMemo } from "react";
+import { HourMeter } from "@/components/HourMeter";
+import { SessionList } from "@/components/SessionList";
+import { SettingsPanel } from "@/components/SettingsPanel";
+import { useNow } from "@/hooks/useNow";
+import { useTonyHours } from "@/hooks/useTonyHours";
+import { distanceMeters } from "@/lib/geo";
+import { sessionSplit, sumSplits } from "@/lib/hours";
+
+export default function App() {
+  const tracker = useTonyHours();
+  const now = useNow(1000);
+
+  const activeSplit = useMemo(
+    () =>
+      tracker.activeSession
+        ? sessionSplit(tracker.activeSession, now)
+        : { totalMs: 0, dayMs: 0, nightMs: 0 },
+    [tracker.activeSession, now],
+  );
+
+  const weekSplit = useMemo(
+    () => sumSplits(tracker.weekSessions, now),
+    [tracker.weekSessions, now],
+  );
+
+  const distanceLabel = useMemo(() => {
+    if (!tracker.fix) return null;
+    const meters = distanceMeters(tracker.fix, tracker.settings.workplace);
+    if (meters < 1000) return `${Math.round(meters)} m away`;
+    return `${(meters / 1000).toFixed(1)} km away`;
+  }, [tracker.fix, tracker.settings.workplace]);
+
+  const statusCopy = {
+    idle: "Location tracking off",
+    locating: "Finding your position…",
+    inside: `Inside ${tracker.settings.workplace.name}`,
+    outside: `Outside ${tracker.settings.workplace.name}`,
+    denied: "Location permission needed",
+    error: "Location unavailable",
+  }[tracker.status];
+
+  return (
+    <div className="relative mx-auto min-h-screen max-w-3xl px-4 pb-16 pt-8 sm:px-6">
+      <header className="animate-rise mb-8">
+        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[var(--night)]">
+          Night band 10:00 PM – 6:00 AM
+        </p>
+        <h1 className="font-display mt-3 text-5xl leading-none text-[var(--brand)] sm:text-6xl">
+          Tony Hours
+        </h1>
+        <p className="mt-3 max-w-xl text-base text-[var(--muted)] sm:text-lg">
+          Records your time at {tracker.settings.workplace.name} from your
+          location, splits night hours, and drops finished shifts onto your
+          calendar.
+        </p>
+      </header>
+
+      {tracker.pendingCalendarSession ? (
+        <motion.div
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-5 rounded-xl border border-[var(--night)]/40 bg-[var(--night)]/10 px-4 py-3"
+          role="status"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm">
+              Shift finished at {tracker.pendingCalendarSession.workplaceName}.
+              Add the counted hours to your calendar.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="rounded-lg bg-[var(--night)] px-3 py-2 text-xs font-bold text-[#1a1200]"
+                onClick={() =>
+                  tracker.pushSessionToCalendar(
+                    tracker.pendingCalendarSession!.id,
+                  )
+                }
+              >
+                Add to calendar
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold text-[var(--muted)]"
+                onClick={tracker.dismissPendingCalendar}
+              >
+                Later
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      ) : tracker.message ? (
+        <motion.div
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-5 rounded-xl border border-[var(--live)]/30 bg-[var(--live)]/10 px-4 py-3 text-sm"
+          role="status"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <span>{tracker.message}</span>
+            <button
+              type="button"
+              className="text-[var(--muted)] hover:text-white"
+              onClick={tracker.clearMessage}
+            >
+              Dismiss
+            </button>
+          </div>
+        </motion.div>
+      ) : null}
+
+      <section className="mb-6 grid gap-4 sm:grid-cols-[1.2fr_0.8fr]">
+        <div className="glass animate-rise rounded-2xl p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--muted)]">
+                Status
+              </p>
+              <p className="mt-2 flex items-center gap-2 text-xl font-semibold">
+                <MapPin className="h-5 w-5 text-[var(--day)]" />
+                {statusCopy}
+              </p>
+              {distanceLabel ? (
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  {distanceLabel}
+                  {tracker.fix
+                    ? ` · ±${Math.round(tracker.fix.accuracyMeters)} m GPS`
+                    : null}
+                </p>
+              ) : (
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  Keep this page open on your phone while you work.
+                </p>
+              )}
+            </div>
+            <Moon className="h-8 w-8 text-[var(--night)] opacity-80" />
+          </div>
+
+          <div className="mt-6 flex flex-wrap gap-3">
+            {tracker.activeSession ? (
+              <button
+                type="button"
+                onClick={() => tracker.clockOut("manual")}
+                className="inline-flex items-center gap-2 rounded-xl bg-[var(--danger)] px-5 py-3 text-sm font-bold text-white transition hover:brightness-110"
+              >
+                <Square className="h-4 w-4 fill-current" />
+                Clock out
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => tracker.clockIn("manual")}
+                className="inline-flex items-center gap-2 rounded-xl bg-[var(--live)] px-5 py-3 text-sm font-bold text-[#062416] transition hover:brightness-110"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Clock in
+              </button>
+            )}
+          </div>
+        </div>
+
+        <HourMeter
+          label={tracker.activeSession ? "This shift" : "This week"}
+          split={tracker.activeSession ? activeSplit : weekSplit}
+          live={Boolean(tracker.activeSession)}
+        />
+      </section>
+
+      {tracker.activeSession ? (
+        <section className="mb-6">
+          <HourMeter label="This week (including live)" split={weekSplit} />
+        </section>
+      ) : null}
+
+      <section className="mb-8">
+        <div className="mb-4 flex items-end justify-between gap-3">
+          <div>
+            <h2 className="font-display text-2xl">Shifts</h2>
+            <p className="text-sm text-[var(--muted)]">
+              Finished shifts auto-open Google Calendar when enabled.
+            </p>
+          </div>
+        </div>
+        <SessionList
+          sessions={tracker.sessions.slice(0, 40)}
+          now={now}
+          onDelete={tracker.deleteSession}
+          onCalendar={tracker.pushSessionToCalendar}
+        />
+      </section>
+
+      <SettingsPanel
+        settings={tracker.settings}
+        onChange={tracker.updateSettings}
+        onPinHere={tracker.pinWorkplaceHere}
+      />
+
+      <footer className="mt-10 text-center text-xs text-[var(--muted)]">
+        Hours stay on this device. Night hours count from 10:00 PM to 6:00 AM
+        local time.
+      </footer>
+    </div>
+  );
+}

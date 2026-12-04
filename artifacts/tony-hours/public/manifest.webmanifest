@@ -1,0 +1,17 @@
+{
+  "name": "Tony Hours",
+  "short_name": "Tony Hours",
+  "description": "Track work hours at Tony by location. Night band 10pm–6am. Sync to calendar.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#12151a",
+  "theme_color": "#12151a",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
