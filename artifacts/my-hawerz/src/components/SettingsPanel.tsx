@@ -12,6 +12,7 @@ export function SettingsPanel({
   onPurgeCalendar,
   onTelegramTest,
   onHourAlertTest,
+  onSyncNow,
   statusMessage,
 }: {
   settings: AppSettings;
@@ -20,12 +21,14 @@ export function SettingsPanel({
   onPurgeCalendar?: () => void;
   onTelegramTest?: () => void | Promise<void>;
   onHourAlertTest?: () => void;
+  onSyncNow?: () => void | Promise<void>;
   statusMessage?: string | null;
 }) {
   const [alertsDraft, setAlertsDraft] = useState(() =>
     formatHourAlerts(settings.hourAlertThresholds),
   );
   const [sending, setSending] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   return (
     <div className="glass space-y-4 rounded-2xl p-4">
@@ -107,6 +110,26 @@ export function SettingsPanel({
             and Telegram.
           </p>
         </label>
+        {onSyncNow ? (
+          <button
+            type="button"
+            disabled={syncing || settings.cloudSyncKey.trim().length < 12}
+            onClick={() => {
+              setSyncing(true);
+              try {
+                const result = onSyncNow();
+                void Promise.resolve(result).finally(() => {
+                  window.setTimeout(() => setSyncing(false), 500);
+                });
+              } catch {
+                setSyncing(false);
+              }
+            }}
+            className="tap min-h-11 w-full rounded-xl border border-[var(--day)]/40 text-sm font-semibold text-[var(--day)] disabled:opacity-50"
+          >
+            {syncing ? "Syncing phone ↔ desktop…" : "Sync hours now"}
+          </button>
+        ) : null}
       </div>
 
       <div className="space-y-3 border-t border-[var(--line)] pt-4">

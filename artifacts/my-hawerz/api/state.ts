@@ -1,250 +1,499 @@
 /**
- * Single-owner tracker state (Postgres).
- * Only HAWERZ_SYNC_KEY unlocks the one vault; row count is capped at 1.
+ * Cloud hours vault — zero static imports (host breaks on ../server imports).
+ * One vault keyed by HAWERZ_SYNC_KEY. Durable store via Neon HTTP (no TCP pg).
  */
-import {
-  MAX_APP_STATE_ROWS,
-  canonicalVaultId,
-  corsHeaders,
-  gateApi,
-  readSyncKey,
-  stateRowIdForKey,
-  syncKeyOk,
-} from "../server/auth";
-import { sql } from "../server/db";
-import { buildDestinySeed, scrubSecrets } from "../server/seedState";
 
+export const runtime = "nodejs";
+
+const SYNC_HEADER = "x-hawerz-sync-key";
 const MAX_STATE_BYTES = 200_000;
+const rateBuckets = new Map<string, number[]>();
 
-type Row = {
-  payload: Record<string, unknown>;
-  version: string | number | bigint;
-  updated_at: string | Date;
+type SqlFn = {
+  query: (
+    text: string,
+    params?: unknown[],
+  ) => Promise<Record<string, unknown>[]>;
 };
 
-function toVersion(v: string | number | bigint): number {
-  return Number(v);
-}
+let sqlFn: SqlFn | undefined;
+let sqlFailed = false;
+const mem = new Map<
+  string,
+  { payload: Record<string, unknown>; version: number; updatedAt: string }
+>();
 
-async function readRow(rowId: string): Promise<Row | null> {
-  const rows = await sql<Row>(
-    "select payload, version, updated_at from app_state where id = $1",
-    [rowId],
-  );
-  return rows[0] ?? null;
-}
-
-async function appStateCount(): Promise<number> {
-  const rows = await sql<{ n: string | number }>(
-    "select count(*)::text as n from app_state",
-  );
-  return Number(rows[0]?.n || 0);
-}
-
-function payloadHasEvents(payload: Record<string, unknown>): boolean {
-  const events = payload.events;
-  return Array.isArray(events) && events.length > 0;
-}
-
-async function ensureSeeded(rowId: string): Promise<Row> {
-  // Enforce single-vault cap: never create a second row id.
-  const existing = await readRow(rowId);
-  if (!existing) {
-    const count = await appStateCount();
-    if (count >= MAX_APP_STATE_ROWS) {
-      throw new Error("vault_cap");
-    }
-  } else if (payloadHasEvents(existing.payload)) {
-    return existing;
+function env(name: string): string {
+  try {
+    const g = globalThis as {
+      process?: { env?: Record<string, string | undefined> };
+    };
+    return String(g.process?.env?.[name] || "").trim();
+  } catch {
+    return "";
   }
+}
 
-  const seed = scrubSecrets(
-    buildDestinySeed() as unknown as Record<string, unknown>,
+function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function sha256Hex(message: string): string {
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+    0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  const bytes = new TextEncoder().encode(message);
+  const bitLen = bytes.length * 8;
+  const withPad = new Uint8Array((bytes.length + 9 + 63) & ~63);
+  withPad.set(bytes);
+  withPad[bytes.length] = 0x80;
+  const view = new DataView(withPad.buffer);
+  view.setUint32(withPad.length - 4, bitLen >>> 0, false);
+  view.setUint32(withPad.length - 8, Math.floor(bitLen / 0x100000000), false);
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+  for (let i = 0; i < withPad.length; i += 64) {
+    for (let j = 0; j < 16; j++) w[j] = view.getUint32(i + j * 4, false);
+    for (let j = 16; j < 64; j++) {
+      const s0 =
+        rotr(w[j - 15]!, 7) ^ rotr(w[j - 15]!, 18) ^ (w[j - 15]! >>> 3);
+      const s1 =
+        rotr(w[j - 2]!, 17) ^ rotr(w[j - 2]!, 19) ^ (w[j - 2]! >>> 10);
+      w[j] = (w[j - 16]! + s0 + w[j - 7]! + s1) >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let j = 0; j < 64; j++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K[j]! + w[j]!) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + t1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+  const out = new Uint32Array([h0, h1, h2, h3, h4, h5, h6, h7]);
+  let hex = "";
+  for (const word of out) hex += word.toString(16).padStart(8, "0");
+  return hex;
+}
+
+function readSyncKey(request: Request): string {
+  return (
+    request.headers.get(SYNC_HEADER)?.trim() ||
+    request.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim() ||
+    ""
   );
+}
 
+function syncOk(request: Request): boolean {
+  const expected = env("HAWERZ_SYNC_KEY");
+  const provided = readSyncKey(request);
+  if (!expected || expected.length < 12 || !provided) return false;
+  return safeEqual(provided, expected);
+}
+
+function vaultId(): string {
+  return sha256Hex(`hawerz-state-v1:${env("HAWERZ_SYNC_KEY")}`).slice(0, 40);
+}
+
+function originOk(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  const referer = request.headers.get("referer");
+  if (!origin && !referer) return false;
+  const reqHost = new URL(request.url).host;
+  const check = (raw: string) => {
+    try {
+      const host = new URL(raw).host;
+      if (host === reqHost) return true;
+      if (host === "localhost" || host === "127.0.0.1") return true;
+      if (host.endsWith(".apps.grok.bot") || host === "apps.grok.bot") return true;
+      return false;
+    } catch {
+      return false;
+    }
+  };
+  if (origin && check(origin)) return true;
+  if (referer && check(referer)) return true;
+  return false;
+}
+
+function clientIp(request: Request): string {
+  const fwd = request.headers.get("x-forwarded-for");
+  if (fwd) return fwd.split(",")[0]!.trim().slice(0, 64);
+  return "unknown";
+}
+
+function rateOk(key: string, limit: number, windowMs = 60_000): boolean {
+  const now = Date.now();
+  const prev = rateBuckets.get(key) || [];
+  const next = prev.filter((t) => now - t < windowMs);
+  if (next.length >= limit) {
+    rateBuckets.set(key, next);
+    return false;
+  }
+  next.push(now);
+  rateBuckets.set(key, next);
+  return true;
+}
+
+function cors(request: Request): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Headers": `Content-Type, ${SYNC_HEADER}, Authorization`,
+    "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
+  };
+  const origin = request.headers.get("origin");
+  if (origin && originOk(request)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Vary"] = "Origin";
+  }
+  return headers;
+}
+
+function json(
+  request: Request,
+  status: number,
+  body: Record<string, unknown>,
+): Response {
+  return Response.json(body, { status, headers: cors(request) });
+}
+
+function gate(
+  request: Request,
+  bucket: string,
+  limit: number,
+): Response | null {
+  const ip = clientIp(request);
+  if (!rateOk(`pre:${bucket}:${ip}`, Math.max(limit * 4, 40))) {
+    return json(request, 429, { ok: false, error: "rate_limited" });
+  }
+  if (!originOk(request)) {
+    return json(request, 403, { ok: false, error: "forbidden_origin" });
+  }
+  if (!env("HAWERZ_SYNC_KEY") || env("HAWERZ_SYNC_KEY").length < 12) {
+    return json(request, 503, { ok: false, error: "sync_key_unset" });
+  }
+  if (!syncOk(request)) {
+    return json(request, 401, {
+      ok: false,
+      error: "unauthorized",
+      hint: "set_sync_key_in_settings",
+    });
+  }
+  if (!rateOk(`${bucket}:${ip}`, limit)) {
+    return json(request, 429, { ok: false, error: "rate_limited" });
+  }
+  return null;
+}
+
+function scrub(state: Record<string, unknown>): Record<string, unknown> {
+  const settings =
+    state.settings && typeof state.settings === "object"
+      ? { ...(state.settings as Record<string, unknown>) }
+      : {};
+  delete settings.telegramBotToken;
+  delete settings.cloudSyncKey;
+  return { ...state, settings };
+}
+
+function destinySeed(): Record<string, unknown> {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  const start = new Date(now);
+  start.setHours(9, 0, 0, 0);
+  return {
+    settings: {
+      workplace: {
+        name: "Tony",
+        address: "",
+        lat: 37.0742,
+        lng: -93.2941,
+        radiusMeters: 120,
+        timeZone: "",
+      },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "",
+      cloudSyncKey: "",
+    },
+    events: [
+      {
+        id: "ev_destiny",
+        name: "date with Destiny",
+        workplaceName: "Destiny",
+        workplaceAddress: null,
+        workplaceLat: null,
+        workplaceLng: null,
+        workplaceTimeZone: null,
+        workplaceRadiusMeters: null,
+        days: [
+          {
+            id: "day_destiny_1",
+            name: "Day 1",
+            calendarDate: `${y}-${m}-${d}`,
+            startedAt: start.toISOString(),
+            endedAt: null,
+            source: "manual",
+            alertedHours: [],
+            alertNonce: null,
+          },
+        ],
+        rangeStart: `${y}-${m}-${d}`,
+        rangeEnd: `${y}-${m}-${d}`,
+        activeDayId: "day_destiny_1",
+      },
+    ],
+    activeEventId: "ev_destiny",
+    activeDayId: "day_destiny_1",
+  };
+}
+
+async function getSql(): Promise<SqlFn | null> {
+  const databaseUrl = env("DATABASE_URL");
+  if (!databaseUrl || sqlFailed) return null;
+  if (sqlFn) return sqlFn;
+  try {
+    const mod = await import("@neondatabase/serverless");
+    const neon = mod.neon;
+    const client = neon(databaseUrl);
+    sqlFn = {
+      query: async (text, params = []) => {
+        const rows = await client.query(text, params);
+        return rows as Record<string, unknown>[];
+      },
+    };
+    return sqlFn;
+  } catch {
+    sqlFailed = true;
+    return null;
+  }
+}
+
+async function sql(
+  text: string,
+  params: unknown[] = [],
+): Promise<Record<string, unknown>[] | null> {
+  const client = await getSql();
+  if (!client) return null;
+  return client.query(text, params);
+}
+
+async function ensureTable(): Promise<boolean> {
+  const rows = await sql(`create table if not exists app_state (
+    id text primary key,
+    payload jsonb not null,
+    version bigint not null default 1,
+    updated_at timestamptz not null default now()
+  )`);
+  return rows !== null;
+}
+
+async function readRow(
+  id: string,
+): Promise<{
+  payload: Record<string, unknown>;
+  version: number;
+  updatedAt: string;
+} | null> {
+  const ready = await ensureTable();
+  if (!ready) {
+    return mem.get(id) || null;
+  }
+  const rows = await sql(
+    "select payload, version, updated_at from app_state where id = $1",
+    [id],
+  );
+  if (!rows) return mem.get(id) || null;
+  const row = rows[0];
+  if (!row) return null;
+  const payload =
+    typeof row.payload === "string"
+      ? (JSON.parse(row.payload) as Record<string, unknown>)
+      : (row.payload as Record<string, unknown>);
+  return {
+    payload,
+    version: Number(row.version) || 1,
+    updatedAt:
+      row.updated_at instanceof Date
+        ? row.updated_at.toISOString()
+        : String(row.updated_at),
+  };
+}
+
+async function writeRow(
+  id: string,
+  payload: Record<string, unknown>,
+  version: number,
+): Promise<string> {
+  const updatedAt = new Date().toISOString();
+  const ready = await ensureTable();
+  if (!ready) {
+    mem.clear();
+    mem.set(id, { payload, version, updatedAt });
+    return updatedAt;
+  }
+  const countRows = await sql("select count(*)::text as n from app_state");
+  const count = Number(countRows?.[0]?.n || 0);
+  const existing = await readRow(id);
+  if (!existing && count >= 1) {
+    throw new Error("vault_cap");
+  }
   if (!existing) {
     await sql(
       `insert into app_state (id, payload, version, updated_at)
-       values ($1, $2::jsonb, 1, now())
-       on conflict (id) do nothing`,
-      [rowId, JSON.stringify(seed)],
+       values ($1, $2::jsonb, $3, now())
+       on conflict (id) do update
+         set payload = excluded.payload,
+             version = excluded.version,
+             updated_at = now()`,
+      [id, JSON.stringify(payload), version],
     );
   } else {
     await sql(
       `update app_state
-       set payload = $2::jsonb, version = version + 1, updated_at = now()
+       set payload = $2::jsonb, version = $3, updated_at = now()
        where id = $1`,
-      [rowId, JSON.stringify(seed)],
+      [id, JSON.stringify(payload), version],
     );
   }
-
-  const again = await readRow(rowId);
-  if (!again) throw new Error("seed_failed");
-  return again;
+  mem.set(id, { payload, version, updatedAt });
+  return updatedAt;
 }
 
-function rowIdFromRequest(request: Request): string {
-  const key = readSyncKey(request);
-  if (!key) throw new Error("missing_sync_key");
-  // Only the canonical vault id is ever used once the host secret is set.
-  const id = stateRowIdForKey(key);
-  if (id !== canonicalVaultId()) throw new Error("bad_vault");
-  return id;
+async function ensureSeeded(id: string) {
+  const existing = await readRow(id);
+  if (existing) {
+    const events = existing.payload.events;
+    if (Array.isArray(events) && events.length > 0) return existing;
+  }
+  const seed = scrub(destinySeed());
+  await writeRow(id, seed, existing ? existing.version + 1 : 1);
+  return (await readRow(id))!;
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
   return new Response(null, {
     status: 204,
-    headers: corsHeaders(request),
+    headers: cors(request),
   });
 }
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    const denied = await gateApi(request, { bucket: "state-get", limit: 60 });
-    if (denied) {
-      return new Response(denied.body, {
-        status: denied.status,
-        headers: {
-          ...corsHeaders(request),
-          ...Object.fromEntries(denied.headers),
-        },
-      });
-    }
-    if (!syncKeyOk(request)) {
-      return Response.json(
-        { ok: false, error: "unauthorized" },
-        { status: 401, headers: corsHeaders(request) },
-      );
-    }
-
-    const rowId = rowIdFromRequest(request);
-    const row = await ensureSeeded(rowId);
-    return Response.json(
-      {
-        ok: true,
-        version: toVersion(row.version),
-        updatedAt:
-          row.updated_at instanceof Date
-            ? row.updated_at.toISOString()
-            : String(row.updated_at),
-        state: row.payload,
-      },
-      { headers: corsHeaders(request) },
-    );
+    const denied = gate(request, "state-get", 60);
+    if (denied) return denied;
+    const id = vaultId();
+    const row = await ensureSeeded(id);
+    return json(request, 200, {
+      ok: true,
+      version: row.version,
+      updatedAt: row.updatedAt,
+      state: row.payload,
+    });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "";
     if (msg === "vault_cap") {
-      return Response.json(
-        { ok: false, error: "vault_cap" },
-        { status: 403, headers: corsHeaders(request) },
-      );
+      return json(request, 403, { ok: false, error: "vault_cap" });
     }
-    return Response.json(
-      { ok: false, error: "read_failed" },
-      { status: 500, headers: corsHeaders(request) },
-    );
+    return json(request, 500, { ok: false, error: "read_failed" });
   }
 }
 
 export async function PUT(request: Request): Promise<Response> {
   try {
-    const denied = await gateApi(request, { bucket: "state-put", limit: 40 });
-    if (denied) {
-      return new Response(denied.body, {
-        status: denied.status,
-        headers: {
-          ...corsHeaders(request),
-          ...Object.fromEntries(denied.headers),
-        },
-      });
-    }
+    const denied = gate(request, "state-put", 40);
+    if (denied) return denied;
 
     const contentLength = Number(request.headers.get("content-length") || 0);
     if (contentLength > MAX_STATE_BYTES) {
-      return Response.json(
-        { ok: false, error: "payload_too_large" },
-        { status: 413, headers: corsHeaders(request) },
-      );
+      return json(request, 413, { ok: false, error: "payload_too_large" });
     }
-
-    let rawText: string;
-    try {
-      rawText = await request.text();
-    } catch {
-      return Response.json(
-        { ok: false, error: "invalid_body" },
-        { status: 400, headers: corsHeaders(request) },
-      );
-    }
+    const rawText = await request.text();
     if (rawText.length > MAX_STATE_BYTES) {
-      return Response.json(
-        { ok: false, error: "payload_too_large" },
-        { status: 413, headers: corsHeaders(request) },
-      );
+      return json(request, 413, { ok: false, error: "payload_too_large" });
     }
-
     let body: { state?: Record<string, unknown>; version?: number };
     try {
       body = JSON.parse(rawText) as typeof body;
     } catch {
-      return Response.json(
-        { ok: false, error: "invalid_json" },
-        { status: 400, headers: corsHeaders(request) },
-      );
+      return json(request, 400, { ok: false, error: "invalid_json" });
     }
-
     if (!body.state || typeof body.state !== "object") {
-      return Response.json(
-        { ok: false, error: "missing_state" },
-        { status: 400, headers: corsHeaders(request) },
-      );
+      return json(request, 400, { ok: false, error: "missing_state" });
     }
 
-    const scrubbed = scrubSecrets(body.state);
+    const id = vaultId();
+    const current = await ensureSeeded(id);
     const clientVersion =
       typeof body.version === "number" && Number.isFinite(body.version)
         ? body.version
         : 0;
-
-    const rowId = rowIdFromRequest(request);
-    await ensureSeeded(rowId);
-    const current = await readRow(rowId);
-    if (!current) {
-      return Response.json(
-        { ok: false, error: "missing_row" },
-        { status: 500, headers: corsHeaders(request) },
-      );
-    }
-
-    const serverVersion = toVersion(current.version);
-    const nextVersion = Math.max(serverVersion, clientVersion) + 1;
-    await sql(
-      `update app_state
-       set payload = $2::jsonb, version = $3, updated_at = now()
-       where id = $1`,
-      [rowId, JSON.stringify(scrubbed), nextVersion],
-    );
-
-    return Response.json(
-      {
-        ok: true,
-        version: nextVersion,
-        updatedAt: new Date().toISOString(),
-      },
-      { headers: corsHeaders(request) },
-    );
+    const nextVersion = Math.max(current.version, clientVersion) + 1;
+    const updatedAt = await writeRow(id, scrub(body.state), nextVersion);
+    return json(request, 200, {
+      ok: true,
+      version: nextVersion,
+      updatedAt,
+    });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "";
     if (msg === "vault_cap") {
-      return Response.json(
-        { ok: false, error: "vault_cap" },
-        { status: 403, headers: corsHeaders(request) },
-      );
+      return json(request, 403, { ok: false, error: "vault_cap" });
     }
-    return Response.json(
-      { ok: false, error: "write_failed" },
-      { status: 500, headers: corsHeaders(request) },
-    );
+    return json(request, 500, { ok: false, error: "write_failed" });
   }
 }

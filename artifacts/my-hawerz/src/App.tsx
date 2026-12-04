@@ -286,6 +286,7 @@ export default function App() {
           onPurgeCalendar={tracker.purgeCalendarEntries}
           onTelegramTest={tracker.sendTelegramTest}
           onHourAlertTest={tracker.showHourAlertTest}
+          onSyncNow={tracker.syncNow}
           statusMessage={tracker.message}
         />
       </div>

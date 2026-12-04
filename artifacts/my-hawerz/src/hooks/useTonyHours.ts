@@ -137,27 +137,22 @@ export function useTonyHours() {
     saveState(state);
   }, [state]);
 
-  // Shared cloud vault so phone + desktop show the same events, days, and hours.
-  // Same sync passphrase on every device — each passphrase is its own private vault.
-  useEffect(() => {
-    let cancelled = false;
-    cloudReadyRef.current = false;
+  const applyMergedCloud = useCallback((merged: AppState, version: number) => {
+    applyingCloudRef.current = true;
+    setState(merged);
+    cloudVersionRef.current = version;
+    window.setTimeout(() => {
+      applyingCloudRef.current = false;
+    }, 0);
+    if (merged.activeEventId) {
+      saveLastEventId(merged.activeEventId);
+    }
+  }, []);
 
-    const applyMerged = (merged: AppState, version: number) => {
-      applyingCloudRef.current = true;
-      setState(merged);
-      cloudVersionRef.current = version;
-      window.setTimeout(() => {
-        applyingCloudRef.current = false;
-      }, 0);
-      if (merged.activeEventId) {
-        saveLastEventId(merged.activeEventId);
-      }
-    };
-
-    const pullAndReconcile = async (force = false) => {
+  const pullAndReconcile = useCallback(
+    async (force = false) => {
       const snap = await fetchCloudState(stateRef.current.settings);
-      if (cancelled || !snap) return null;
+      if (!snap) return null;
       if (!force && snap.version <= cloudVersionRef.current) {
         return snap;
       }
@@ -166,13 +161,45 @@ export function useTonyHours() {
         local,
         snap,
       );
-      applyMerged(merged, version);
+      applyMergedCloud(merged, version);
       if (shouldPush) {
         const pushed = await pushCloudState(merged, version);
-        if (!cancelled && pushed) cloudVersionRef.current = pushed.version;
+        if (pushed) cloudVersionRef.current = pushed.version;
       }
       return snap;
-    };
+    },
+    [applyMergedCloud],
+  );
+
+  const syncNow = useCallback(async () => {
+    const key = effectiveSyncKey(stateRef.current.settings);
+    if (!key || key.length < 12) {
+      setMessage(
+        "Add your HAWERZ_SYNC_KEY in Settings (12+ chars) to sync phone ↔ desktop",
+      );
+      return;
+    }
+    setMessage("Syncing hours with the cloud…");
+    const snap = await pullAndReconcile(true);
+    if (!snap) {
+      setMessage(
+        "Sync failed — check the sync key matches HAWERZ_SYNC_KEY, then try again",
+      );
+      return;
+    }
+    const days = snap.state.events.reduce(
+      (n, e) => n + (e.days?.length ?? 0),
+      0,
+    );
+    setMessage(
+      `Synced — ${snap.state.events.length} event(s), ${days} day(s) shared`,
+    );
+  }, [pullAndReconcile]);
+
+  // Shared cloud vault so phone + desktop show the same events, days, and hours.
+  useEffect(() => {
+    let cancelled = false;
+    cloudReadyRef.current = false;
 
     void (async () => {
       const key = effectiveSyncKey(stateRef.current.settings);
@@ -198,7 +225,7 @@ export function useTonyHours() {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [state.settings.cloudSyncKey]);
+  }, [state.settings.cloudSyncKey, pullAndReconcile]);
 
   // Push local edits to the shared store (debounced).
   useEffect(() => {
@@ -1693,6 +1720,7 @@ export function useTonyHours() {
     updateFinishedHours,
     clearFinishedDay,
     setGeoFocusEventId,
+    syncNow,
     clearMessage: () => setMessage(null),
     dismissPendingCalendar: () => setPendingCalendar(null),
   };
