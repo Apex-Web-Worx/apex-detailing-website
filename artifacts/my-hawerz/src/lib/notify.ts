@@ -179,6 +179,7 @@ export async function sendTelegramMessage(
   }
 
   try {
+    // No keepalive — Safari iOS has dropped keepalive POSTs with bodies.
     const res = await fetch("/api/telegram", {
       method: "POST",
       headers: {
@@ -192,12 +193,19 @@ export async function sendTelegramMessage(
         keepUrl: opts?.keepUrl,
         stopUrl: opts?.stopUrl,
       }),
-      keepalive: true,
     });
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      error?: string;
-    } | null;
+    const raw = await res.text();
+    let data: { ok?: boolean; error?: string } | null = null;
+    try {
+      data = JSON.parse(raw) as { ok?: boolean; error?: string };
+    } catch {
+      if (/FUNCTION_INVOCATION_FAILED|Internal Server Error/i.test(raw)) {
+        return {
+          ok: false,
+          error: "Server Telegram API is down — try again after a republish",
+        };
+      }
+    }
     if (!res.ok || !data?.ok) {
       return {
         ok: false,

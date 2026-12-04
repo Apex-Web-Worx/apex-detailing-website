@@ -11,6 +11,10 @@ import {
 import { sql } from "./db";
 import { buildDestinySeed, scrubSecrets } from "./seedState";
 
+export const runtime = "nodejs";
+
+const MAX_STATE_BYTES = 400_000;
+
 type Row = {
   payload: Record<string, unknown>;
   version: string | number | bigint;
@@ -119,9 +123,33 @@ export async function PUT(request: Request): Promise<Response> {
     });
   }
 
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (contentLength > MAX_STATE_BYTES) {
+    return Response.json(
+      { ok: false, error: "payload_too_large" },
+      { status: 413, headers: corsHeaders(request) },
+    );
+  }
+
+  let rawText: string;
+  try {
+    rawText = await request.text();
+  } catch {
+    return Response.json(
+      { ok: false, error: "invalid_body" },
+      { status: 400, headers: corsHeaders(request) },
+    );
+  }
+  if (rawText.length > MAX_STATE_BYTES) {
+    return Response.json(
+      { ok: false, error: "payload_too_large" },
+      { status: 413, headers: corsHeaders(request) },
+    );
+  }
+
   let body: { state?: Record<string, unknown>; version?: number };
   try {
-    body = (await request.json()) as typeof body;
+    body = JSON.parse(rawText) as typeof body;
   } catch {
     return Response.json(
       { ok: false, error: "invalid_json" },
