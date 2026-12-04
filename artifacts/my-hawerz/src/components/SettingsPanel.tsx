@@ -124,8 +124,9 @@ export function SettingsPanel({
           <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
             <p className="text-xs leading-snug text-[var(--muted)]">
               Create a bot with @BotFather, then message it and put your chat id
-              here (get it from @userinfobot). Token and chat stay on this phone
-              only.
+              here (get it from @userinfobot). At each alert hour Telegram asks
+              Yes (keep going) or No (clock out). Token and chat stay on this
+              phone only.
             </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">

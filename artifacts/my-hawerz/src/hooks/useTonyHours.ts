@@ -33,6 +33,7 @@ import {
   milestoneMessage,
   sendTelegramMessage,
   showBrowserNotification,
+  telegramDecisionUrl,
 } from "@/lib/notify";
 import {
   loadLastEventId,
@@ -931,7 +932,10 @@ export function useTonyHours() {
         for (const hours of due) {
           const msg = milestoneMessage(event.name, day.name, hours);
           if (prev.settings.browserNotifications) {
-            showBrowserNotification(msg.title, msg.body);
+            showBrowserNotification(
+              msg.title,
+              `${msg.body} Reply Yes/No in Telegram.`,
+            );
           }
           if (
             prev.settings.telegramAlertsEnabled &&
@@ -942,6 +946,20 @@ export function useTonyHours() {
               prev.settings.telegramBotToken,
               prev.settings.telegramChatId,
               msg.telegram,
+              {
+                keepUrl: telegramDecisionUrl(
+                  "keep",
+                  event.id,
+                  day.id,
+                  hours,
+                ),
+                stopUrl: telegramDecisionUrl(
+                  "stop",
+                  event.id,
+                  day.id,
+                  hours,
+                ),
+              },
             );
           }
           firedNotes.push(msg.body);
@@ -1020,17 +1038,76 @@ export function useTonyHours() {
       setMessage("Add a Telegram bot token and chat id in Settings first");
       return;
     }
+
+    let keepUrl: string | undefined;
+    let stopUrl: string | undefined;
+    let text =
+      "My hawerz — test alert.\n\nAt 10h / 14h you’ll get Yes (keep going) / No (clock out) buttons.";
+
+    outer: for (const event of stateRef.current.events) {
+      for (const day of event.days) {
+        if (dayPhase(day) !== "running") continue;
+        keepUrl = telegramDecisionUrl("keep", event.id, day.id, 10);
+        stopUrl = telegramDecisionUrl("stop", event.id, day.id, 10);
+        text =
+          `My hawerz — test for “${event.name} / ${day.name}”.\n\n` +
+          `Yes = keep the clock running.\n` +
+          `No = clock out now.`;
+        break outer;
+      }
+    }
+
     const ok = sendTelegramMessage(
       s.telegramBotToken,
       s.telegramChatId,
-      "⏱ My hawerz — test alert. Hour milestones will ping this chat.",
+      text,
+      keepUrl && stopUrl ? { keepUrl, stopUrl } : undefined,
     );
     setMessage(
       ok
-        ? "Telegram test sent — check your chat (allow the bot if it’s new)"
+        ? keepUrl
+          ? "Telegram test sent with Yes/No — try the buttons"
+          : "Telegram test sent — start a live day, then test again for Yes/No buttons"
         : "Could not reach Telegram — check token / chat id",
     );
   }, []);
+
+  /** Apply Yes/No from a Telegram deep link (opens this app). */
+  const handleTelegramDecision = useCallback(
+    (
+      action: "keep" | "stop",
+      eventId: string,
+      dayId: string,
+      hours: number,
+    ) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      const day = event?.days.find((d) => d.id === dayId);
+      const label = Number.isInteger(hours) ? `${hours}` : String(hours);
+
+      if (!event || !day) {
+        setMessage("Couldn’t find that day on this phone");
+        return;
+      }
+
+      if (action === "stop") {
+        if (dayPhase(day) !== "running") {
+          setMessage(`“${event.name} / ${day.name}” is not running anymore`);
+          return;
+        }
+        stopClock(eventId, dayId, { allowPopup: true });
+        setMessage(
+          `Clocked out from Telegram (${label}h check) — “${event.name} / ${day.name}”`,
+        );
+        return;
+      }
+
+      setMessage(
+        `Continuing past ${label}h — “${event.name} / ${day.name}” keeps running`,
+      );
+    },
+    [stopClock],
+  );
 
   /** Pin the focused event’s place to the current GPS fix. */
   const pinEventPlaceHere = useCallback(async (eventId: string) => {
@@ -1414,6 +1491,7 @@ export function useTonyHours() {
     adjustRunningStart,
     updateSettings,
     sendTelegramTest,
+    handleTelegramDecision,
     pinEventPlaceHere,
     deleteEvent,
     pushDayToCalendar,

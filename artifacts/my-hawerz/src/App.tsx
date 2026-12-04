@@ -13,11 +13,15 @@ import {
   sumSplits,
   type EventPlaceInput,
 } from "@/lib/hours";
+import { readTelegramActionFromHash } from "@/lib/notify";
 import { loadLastEventId, saveLastEventId } from "@/lib/storage";
 import { browserTimeZone } from "@/lib/tz";
 
 function readRoute(): { eventId: string | null; settings: boolean } {
   const hash = window.location.hash.replace(/^#/, "");
+  if (hash.startsWith("/telegram/")) {
+    return { eventId: null, settings: false };
+  }
   if (hash === "/settings" || hash.startsWith("/settings?")) {
     return { eventId: null, settings: true };
   }
@@ -27,6 +31,9 @@ function readRoute(): { eventId: string | null; settings: boolean } {
 
 function initialRoute(): { eventId: string | null; settings: boolean } {
   if (typeof window === "undefined") {
+    return { eventId: null, settings: false };
+  }
+  if (readTelegramActionFromHash()) {
     return { eventId: null, settings: false };
   }
   const route = readRoute();
@@ -50,9 +57,26 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  // Yes/No from Telegram opens this app and applies keep or clock-out.
+  useEffect(() => {
+    const decision = readTelegramActionFromHash();
+    if (!decision) return;
+    tracker.handleTelegramDecision(
+      decision.action,
+      decision.eventId,
+      decision.dayId,
+      decision.hours,
+    );
+    saveLastEventId(decision.eventId);
+    window.location.hash = `/event/${decision.eventId}`;
+    // Run once per deep-link landing; hash change clears the telegram route.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional one-shot
+  }, []);
+
   // Reopen the same event after leaving the site (no hash → restore last event).
   useEffect(() => {
     if (showSettings) return;
+    if (readTelegramActionFromHash()) return;
     if (!routeEventId) return;
     saveLastEventId(routeEventId);
     const current = readRoute();
