@@ -21,7 +21,7 @@ export type AppSettings = {
   telegramChatId: string;
   /**
    * Must match HAWERZ_SYNC_KEY (same on phone + desktop).
-   * Unlocks the single personal cloud vault for shared hours.
+   * Session-only — never written to localStorage.
    */
   cloudSyncKey: string;
 };
@@ -38,6 +38,8 @@ const LEGACY_KEYS = ["my-hawerz.v3", "tony-hours.v2", "tony-hours.v1"];
 const LAST_EVENT_KEY = "my-hawerz.last-event";
 /** Bot token stays in sessionStorage only — never written to localStorage. */
 const TOKEN_SESSION_KEY = "my-hawerz.tg-token";
+/** Sync key stays in sessionStorage only — never written to localStorage. */
+const SYNC_SESSION_KEY = "my-hawerz.sync-key";
 
 function readSessionToken(): string {
   try {
@@ -52,6 +54,24 @@ function writeSessionToken(token: string): void {
     const t = token.trim();
     if (t) sessionStorage.setItem(TOKEN_SESSION_KEY, t);
     else sessionStorage.removeItem(TOKEN_SESSION_KEY);
+  } catch {
+    /* private mode */
+  }
+}
+
+function readSessionSyncKey(): string {
+  try {
+    return sessionStorage.getItem(SYNC_SESSION_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeSessionSyncKey(key: string): void {
+  try {
+    const k = key.trim();
+    if (k) sessionStorage.setItem(SYNC_SESSION_KEY, k);
+    else sessionStorage.removeItem(SYNC_SESSION_KEY);
   } catch {
     /* private mode */
   }
@@ -226,16 +246,13 @@ export function normalizeStatePayload(parsed: {
           hourAlertThresholds.length > 0
             ? hourAlertThresholds
             : DEFAULT_SETTINGS.hourAlertThresholds,
-        // Never load a token from localStorage — migrate any legacy value to session once.
+        // Never load token/sync key from localStorage — session only.
         telegramBotToken: "",
         telegramChatId:
           typeof rawSettings.telegramChatId === "string"
             ? rawSettings.telegramChatId
             : "",
-        cloudSyncKey:
-          typeof rawSettings.cloudSyncKey === "string"
-            ? rawSettings.cloudSyncKey
-            : "",
+        cloudSyncKey: "",
         workplace: {
           ...DEFAULT_SETTINGS.workplace,
           ...rawSettings.workplace,
@@ -294,24 +311,33 @@ export function effectiveSyncKey(settings?: AppSettings | null): string {
   return settings?.cloudSyncKey?.trim() || "";
 }
 
-function attachSessionToken(state: AppState): AppState {
-  const session = readSessionToken();
-  if (!session) return state;
+function attachSessionSecrets(state: AppState): AppState {
+  const token = readSessionToken();
+  const syncKey = readSessionSyncKey();
+  if (!token && !syncKey) return state;
   return {
     ...state,
-    settings: { ...state.settings, telegramBotToken: session },
+    settings: {
+      ...state.settings,
+      telegramBotToken: token || state.settings.telegramBotToken,
+      cloudSyncKey: syncKey || state.settings.cloudSyncKey,
+    },
   };
 }
 
-/** Pull any legacy token out of localStorage into sessionStorage, then wipe it. */
-function migrateLegacyTokenOutOfDisk(rawJson: string): void {
+/** Pull any legacy token/sync key out of localStorage into sessionStorage. */
+function migrateLegacySecretsOutOfDisk(rawJson: string): void {
   try {
     const parsed = JSON.parse(rawJson) as {
-      settings?: { telegramBotToken?: string };
+      settings?: { telegramBotToken?: string; cloudSyncKey?: string };
     };
-    const legacy = parsed.settings?.telegramBotToken?.trim();
-    if (legacy && !readSessionToken()) {
-      writeSessionToken(legacy);
+    const legacyToken = parsed.settings?.telegramBotToken?.trim();
+    if (legacyToken && !readSessionToken()) {
+      writeSessionToken(legacyToken);
+    }
+    const legacySync = parsed.settings?.cloudSyncKey?.trim();
+    if (legacySync && !readSessionSyncKey()) {
+      writeSessionSyncKey(legacySync);
     }
   } catch {
     /* ignore */
@@ -322,25 +348,25 @@ export function loadState(): AppState {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      migrateLegacyTokenOutOfDisk(raw);
+      migrateLegacySecretsOutOfDisk(raw);
       const migrated = migrateRaw(raw);
       if (migrated) {
-        // Rewrite disk without token if an older build left one there.
+        // Rewrite disk without secrets if an older build left them there.
         saveState(migrated);
-        return attachSessionToken(migrated);
+        return attachSessionSecrets(migrated);
       }
     }
     for (const legacy of LEGACY_KEYS) {
       const old = localStorage.getItem(legacy);
       if (!old) continue;
-      migrateLegacyTokenOutOfDisk(old);
+      migrateLegacySecretsOutOfDisk(old);
       const migrated = migrateRaw(old);
       if (migrated) {
         saveState(migrated);
-        return attachSessionToken(migrated);
+        return attachSessionSecrets(migrated);
       }
     }
-    return attachSessionToken(blankState());
+    return attachSessionSecrets(blankState());
   } catch {
     return blankState();
   }
@@ -348,12 +374,14 @@ export function loadState(): AppState {
 
 export function saveState(state: AppState): void {
   writeSessionToken(state.settings.telegramBotToken || "");
-  // Persist everything except the bot token.
+  writeSessionSyncKey(state.settings.cloudSyncKey || "");
+  // Persist everything except bot token and sync key.
   const durable: AppState = {
     ...state,
     settings: {
       ...state.settings,
       telegramBotToken: "",
+      cloudSyncKey: "",
     },
   };
   localStorage.setItem(KEY, JSON.stringify(durable));

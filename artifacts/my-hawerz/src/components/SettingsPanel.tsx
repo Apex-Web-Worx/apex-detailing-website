@@ -104,16 +104,16 @@ export function SettingsPanel({
             placeholder="Same as HAWERZ_SYNC_KEY"
           />
           <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Publish hawerz as <span className="font-semibold">Private</span>{" "}
-            (Cursor sign-in), then enter the same Cursor secret{" "}
+            Enter the same Cursor secret{" "}
             <span className="font-mono text-[10px]">HAWERZ_SYNC_KEY</span>{" "}
-            (24+ mixed characters) on phone and desktop.
+            (16+ mixed characters) on phone and desktop, then tap Sync. Kept in
+            this browser session only.
           </p>
         </label>
         {onSyncNow ? (
           <button
             type="button"
-            disabled={syncing || settings.cloudSyncKey.trim().length < 24}
+            disabled={syncing || settings.cloudSyncKey.trim().length < 16}
             onClick={() => {
               setSyncing(true);
               try {

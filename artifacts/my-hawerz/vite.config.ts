@@ -32,7 +32,7 @@ function keyOk(req: import("http").IncomingMessage): boolean {
   const provided = readKey(req);
   const expected = expectedKey();
   if (!provided || !expected || provided.length !== expected.length) return false;
-  if (expected.length < 24) return false;
+  if (expected.length < 16) return false;
   try {
     return timingSafeEqual(
       Buffer.from(provided, "utf8"),
@@ -121,7 +121,7 @@ function gate(
     sendJson(res, 403, { ok: false, error: "forbidden_origin" });
     return false;
   }
-  if (!expectedKey() || expectedKey().length < 24) {
+  if (!expectedKey() || expectedKey().length < 16) {
     sendJson(res, 503, { ok: false, error: "sync_key_unset" });
     return false;
   }

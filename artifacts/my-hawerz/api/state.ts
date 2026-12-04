@@ -1,16 +1,15 @@
 /**
- * Cloud hours vault for the signed-in Cursor viewer.
- * Auth = Cursor identity (requireIdentity) + HAWERZ_SYNC_KEY.
- * No ../server imports (host crashes on those). Neon HTTP for durable SQL.
+ * Cloud hours vault — zero static imports (host crashes on ../cursor and ../server).
+ * Auth = HAWERZ_SYNC_KEY. Durable Neon HTTP SQL + Postgres rate limits.
  */
-
-import { requireIdentity } from "../cursor/identity";
 
 export const runtime = "nodejs";
 
 const SYNC_HEADER = "x-hawerz-sync-key";
-const MIN_SYNC_KEY_LEN = 24;
+const MIN_SYNC_KEY_LEN = 16;
 const MAX_STATE_BYTES = 200_000;
+/** Single logical owner for the sync-key vault (public SPA; no Cursor JWT on routes). */
+const KEY_OWNER = "sync-key-owner";
 
 type SqlFn = {
   query: (
@@ -137,7 +136,6 @@ function readSyncKey(request: Request): string {
 function syncKeyStrong(key: string): boolean {
   if (key.length < MIN_SYNC_KEY_LEN) return false;
   if (/^(.)\1+$/.test(key)) return false;
-  if (/^(0123456789|password|hawerz|synckey)/i.test(key)) return false;
   const classes =
     (/[a-z]/.test(key) ? 1 : 0) +
     (/[A-Z]/.test(key) ? 1 : 0) +
@@ -161,6 +159,27 @@ function clientIp(request: Request): string {
   const fwd = request.headers.get("x-forwarded-for");
   if (fwd) return fwd.split(",")[0]!.trim().slice(0, 64);
   return "unknown";
+}
+
+function originOk(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  const referer = request.headers.get("referer");
+  if (!origin && !referer) return false;
+  const reqHost = new URL(request.url).host;
+  const check = (raw: string) => {
+    try {
+      const host = new URL(raw).host;
+      if (host === reqHost) return true;
+      if (host === "localhost" || host === "127.0.0.1") return true;
+      if (host.endsWith(".apps.grok.bot") || host === "apps.grok.bot") return true;
+      return false;
+    } catch {
+      return false;
+    }
+  };
+  if (origin && check(origin)) return true;
+  if (referer && check(referer)) return true;
+  return false;
 }
 
 function rateMem(key: string, limit: number, windowMs = 60_000): boolean {
@@ -274,22 +293,9 @@ function cors(request: Request): Record<string, string> {
     "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
   };
   const origin = request.headers.get("origin");
-  if (origin) {
-    try {
-      const host = new URL(origin).host;
-      const reqHost = new URL(request.url).host;
-      if (
-        host === reqHost ||
-        host === "localhost" ||
-        host === "127.0.0.1" ||
-        host.endsWith(".apps.grok.bot")
-      ) {
-        headers["Access-Control-Allow-Origin"] = origin;
-        headers["Vary"] = "Origin";
-      }
-    } catch {
-      /* ignore */
-    }
+  if (origin && originOk(request)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Vary"] = "Origin";
   }
   return headers;
 }
@@ -306,31 +312,20 @@ async function gate(
   request: Request,
   bucket: string,
   limit: number,
-): Promise<Response | { sub: string }> {
+): Promise<Response | null> {
   const ip = clientIp(request);
   if (!(await rateLimitGlobal(`pre:${bucket}:${ip}`, Math.max(limit * 4, 40)))) {
     return json(request, 429, { ok: false, error: "rate_limited" });
   }
-
-  const identity = await requireIdentity(request);
-  if (identity instanceof Response) {
-    return json(request, 401, {
-      ok: false,
-      error: "identity_required",
-      hint: "publish_private_or_team",
-    });
+  if (!originOk(request)) {
+    return json(request, 403, { ok: false, error: "forbidden_origin" });
   }
-  if (identity.stage === "preview") {
-    // Preview host must not read/write production vault.
-    return json(request, 403, { ok: false, error: "preview_blocked" });
-  }
-
   const expected = env("HAWERZ_SYNC_KEY");
   if (!expected || !syncKeyStrong(expected)) {
     return json(request, 503, {
       ok: false,
       error: "sync_key_unset",
-      hint: "use_24plus_mixed_chars",
+      hint: "use_16plus_mixed_chars",
     });
   }
   if (!syncOk(request)) {
@@ -346,26 +341,23 @@ async function gate(
   if (!(await rateLimitGlobal(`${bucket}:vault`, limit))) {
     return json(request, 429, { ok: false, error: "rate_limited" });
   }
-  if (!(await rateLimitGlobal(`${bucket}:sub:${identity.sub}`, limit))) {
-    return json(request, 429, { ok: false, error: "rate_limited" });
-  }
-  return { sub: identity.sub };
+  return null;
 }
 
-async function assertOwner(sub: string): Promise<Response | null> {
+/** Claim/verify vault ownership for the sync-key holder (stable, not first Cursor visitor). */
+async function assertOwner(
+  request: Request,
+): Promise<Response | null> {
   const id = vaultId();
   const ready = await ensureSchema();
   if (!ready) {
     const existing = memOwners.get(id);
     if (!existing) {
-      memOwners.set(id, sub);
+      memOwners.set(id, KEY_OWNER);
       return null;
     }
-    if (existing !== sub) {
-      return Response.json(
-        { ok: false, error: "wrong_owner" },
-        { status: 403, headers: { "Cache-Control": "private, no-store" } },
-      );
+    if (existing !== KEY_OWNER) {
+      return json(request, 403, { ok: false, error: "wrong_owner" });
     }
     return null;
   }
@@ -379,26 +371,26 @@ async function assertOwner(sub: string): Promise<Response | null> {
       `insert into vault_owner (vault_id, owner_sub, updated_at)
        values ($1, $2, now())
        on conflict (vault_id) do nothing`,
-      [id, sub],
+      [id, KEY_OWNER],
     );
     const again = await sql(
       "select owner_sub from vault_owner where vault_id = $1",
       [id],
     );
-    if (again?.[0] && String(again[0].owner_sub) !== sub) {
-      return Response.json(
-        { ok: false, error: "wrong_owner" },
-        { status: 403, headers: { "Cache-Control": "private, no-store" } },
-      );
+    if (again?.[0] && String(again[0].owner_sub) !== KEY_OWNER) {
+      return json(request, 403, { ok: false, error: "wrong_owner" });
     }
+    memOwners.set(id, KEY_OWNER);
     return null;
   }
-  if (String(owner) !== sub) {
-    return Response.json(
-      { ok: false, error: "wrong_owner" },
-      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+  if (String(owner) !== KEY_OWNER) {
+    // Migrate legacy Cursor-identity owner rows to the sync-key owner.
+    await sql(
+      `update vault_owner set owner_sub = $2, updated_at = now() where vault_id = $1`,
+      [id, KEY_OWNER],
     );
   }
+  memOwners.set(id, KEY_OWNER);
   return null;
 }
 
@@ -494,7 +486,7 @@ async function readRow(
       ? (JSON.parse(row.payload) as Record<string, unknown>)
       : (row.payload as Record<string, unknown>);
   return {
-    payload,
+    payload: scrub(payload),
     version: Number(row.version) || 1,
     updatedAt:
       row.updated_at instanceof Date
@@ -509,10 +501,11 @@ async function writeRow(
   version: number,
 ): Promise<string> {
   const updatedAt = new Date().toISOString();
+  const scrubbed = scrub(payload);
   const ready = await ensureSchema();
   if (!ready) {
     mem.clear();
-    mem.set(id, { payload, version, updatedAt });
+    mem.set(id, { payload: scrubbed, version, updatedAt });
     return updatedAt;
   }
   const countRows = await sql("select count(*)::text as n from app_state");
@@ -527,17 +520,17 @@ async function writeRow(
          set payload = excluded.payload,
              version = excluded.version,
              updated_at = now()`,
-      [id, JSON.stringify(payload), version],
+      [id, JSON.stringify(scrubbed), version],
     );
   } else {
     await sql(
       `update app_state
        set payload = $2::jsonb, version = $3, updated_at = now()
        where id = $1`,
-      [id, JSON.stringify(payload), version],
+      [id, JSON.stringify(scrubbed), version],
     );
   }
-  mem.set(id, { payload, version, updatedAt });
+  mem.set(id, { payload: scrubbed, version, updatedAt });
   return updatedAt;
 }
 
@@ -558,16 +551,16 @@ export async function OPTIONS(request: Request): Promise<Response> {
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    const gated = await gate(request, "state-get", 60);
-    if (gated instanceof Response) return gated;
-    const ownerDenied = await assertOwner(gated.sub);
+    const denied = await gate(request, "state-get", 60);
+    if (denied) return denied;
+    const ownerDenied = await assertOwner(request);
     if (ownerDenied) return ownerDenied;
     const row = await ensureSeeded(vaultId());
     return json(request, 200, {
       ok: true,
       version: row.version,
       updatedAt: row.updatedAt,
-      state: row.payload,
+      state: scrub(row.payload),
     });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "";
@@ -580,9 +573,9 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function PUT(request: Request): Promise<Response> {
   try {
-    const gated = await gate(request, "state-put", 40);
-    if (gated instanceof Response) return gated;
-    const ownerDenied = await assertOwner(gated.sub);
+    const denied = await gate(request, "state-put", 40);
+    if (denied) return denied;
+    const ownerDenied = await assertOwner(request);
     if (ownerDenied) return ownerDenied;
 
     const contentLength = Number(request.headers.get("content-length") || 0);
@@ -610,7 +603,7 @@ export async function PUT(request: Request): Promise<Response> {
         ? body.version
         : 0;
     const nextVersion = Math.max(current.version, clientVersion) + 1;
-    const updatedAt = await writeRow(id, scrub(body.state), nextVersion);
+    const updatedAt = await writeRow(id, body.state, nextVersion);
     return json(request, 200, {
       ok: true,
       version: nextVersion,

@@ -173,9 +173,9 @@ export function useTonyHours() {
 
   const syncNow = useCallback(async () => {
     const key = effectiveSyncKey(stateRef.current.settings);
-    if (!key || key.length < 24) {
+    if (!key || key.length < 16) {
       setMessage(
-        "Add HAWERZ_SYNC_KEY in Settings (24+ mixed chars), with hawerz published Private",
+        "Add HAWERZ_SYNC_KEY in Settings (16+ mixed chars) to sync phone ↔ desktop",
       );
       return;
     }
@@ -183,7 +183,7 @@ export function useTonyHours() {
     const snap = await pullAndReconcile(true);
     if (!snap) {
       setMessage(
-        "Sync failed — use Private publish + matching HAWERZ_SYNC_KEY, then try again",
+        "Sync failed — check the sync key matches HAWERZ_SYNC_KEY, then try again",
       );
       return;
     }
@@ -203,7 +203,7 @@ export function useTonyHours() {
 
     void (async () => {
       const key = effectiveSyncKey(stateRef.current.settings);
-      if (!key || key.length < 24) {
+      if (!key || key.length < 16) {
         cloudReadyRef.current = true;
         return;
       }

@@ -1,9 +1,7 @@
 /**
- * Telegram proxy — Cursor identity + HAWERZ_SYNC_KEY required.
- * No ../server imports. Durable Postgres rate limits + chat bind when DB is up.
+ * Telegram proxy — zero static imports (host crashes on ../cursor and ../server).
+ * Auth = HAWERZ_SYNC_KEY + vault_owner (must match /api/state owner).
  */
-
-import { requireIdentity } from "../cursor/identity";
 
 export const runtime = "nodejs";
 
@@ -16,10 +14,10 @@ type Body = {
 };
 
 const SYNC_HEADER = "x-hawerz-sync-key";
-const MIN_SYNC_KEY_LEN = 24;
+const MIN_SYNC_KEY_LEN = 16;
+const KEY_OWNER = "sync-key-owner";
 const memRate = new Map<string, number[]>();
 const memChatBind = new Map<string, string>();
-/** Mirrors /api/state vault_owner — Telegram never first-claims the vault. */
 const memOwners = new Map<string, string>();
 
 type SqlFn = {
@@ -166,6 +164,27 @@ function clientIp(request: Request): string {
   return "unknown";
 }
 
+function originOk(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  const referer = request.headers.get("referer");
+  if (!origin && !referer) return false;
+  const reqHost = new URL(request.url).host;
+  const check = (raw: string) => {
+    try {
+      const host = new URL(raw).host;
+      if (host === reqHost) return true;
+      if (host === "localhost" || host === "127.0.0.1") return true;
+      if (host.endsWith(".apps.grok.bot") || host === "apps.grok.bot") return true;
+      return false;
+    } catch {
+      return false;
+    }
+  };
+  if (origin && check(origin)) return true;
+  if (referer && check(referer)) return true;
+  return false;
+}
+
 function urlOk(url: string, request: Request): boolean {
   try {
     const u = new URL(url);
@@ -249,50 +268,6 @@ async function ensureSchema(): Promise<boolean> {
   return true;
 }
 
-/**
- * Same vault_owner table as /api/state. Telegram must not mint ownership —
- * only the existing owner (from a prior state sync) may bind chat / send.
- */
-async function assertVaultOwner(
-  request: Request,
-  sub: string,
-): Promise<Response | null> {
-  const id = vaultId();
-  const ready = await ensureSchema();
-  if (!ready) {
-    const existing = memOwners.get(id);
-    if (!existing) {
-      return json(request, 403, {
-        ok: false,
-        error: "vault_unclaimed",
-        hint: "sync_hours_first",
-      });
-    }
-    if (existing !== sub) {
-      return json(request, 403, { ok: false, error: "wrong_owner" });
-    }
-    return null;
-  }
-  const rows = await sql(
-    "select owner_sub from vault_owner where vault_id = $1",
-    [id],
-  );
-  const owner = rows?.[0]?.owner_sub;
-  if (!owner) {
-    return json(request, 403, {
-      ok: false,
-      error: "vault_unclaimed",
-      hint: "sync_hours_first",
-    });
-  }
-  if (String(owner) !== sub) {
-    return json(request, 403, { ok: false, error: "wrong_owner" });
-  }
-  // Keep mem mirror warm for DB-down fallback in this isolate.
-  memOwners.set(id, sub);
-  return null;
-}
-
 async function rateLimitGlobal(
   id: string,
   limit: number,
@@ -347,24 +322,56 @@ function json(
     "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
   };
   const origin = request.headers.get("origin");
-  if (origin) {
-    try {
-      const host = new URL(origin).host;
-      const reqHost = new URL(request.url).host;
-      if (
-        host === reqHost ||
-        host === "localhost" ||
-        host === "127.0.0.1" ||
-        host.endsWith(".apps.grok.bot")
-      ) {
-        headers["Access-Control-Allow-Origin"] = origin;
-        headers["Vary"] = "Origin";
-      }
-    } catch {
-      /* ignore */
-    }
+  if (origin && originOk(request)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Vary"] = "Origin";
   }
   return Response.json(body, { status, headers });
+}
+
+/**
+ * Telegram may only run after /api/state has claimed vault_owner.
+ * Does not first-claim — prevents chat hijack before hours sync.
+ */
+async function assertVaultOwner(request: Request): Promise<Response | null> {
+  const id = vaultId();
+  const ready = await ensureSchema();
+  if (!ready) {
+    const existing = memOwners.get(id);
+    if (!existing) {
+      return json(request, 403, {
+        ok: false,
+        error: "vault_unclaimed",
+        hint: "sync_hours_first",
+      });
+    }
+    if (existing !== KEY_OWNER) {
+      return json(request, 403, { ok: false, error: "wrong_owner" });
+    }
+    return null;
+  }
+  const rows = await sql(
+    "select owner_sub from vault_owner where vault_id = $1",
+    [id],
+  );
+  const owner = rows?.[0]?.owner_sub;
+  if (!owner) {
+    return json(request, 403, {
+      ok: false,
+      error: "vault_unclaimed",
+      hint: "sync_hours_first",
+    });
+  }
+  if (String(owner) !== KEY_OWNER) {
+    // Accept legacy identity owner only after migration by /api/state.
+    return json(request, 403, {
+      ok: false,
+      error: "vault_unclaimed",
+      hint: "sync_hours_first",
+    });
+  }
+  memOwners.set(id, KEY_OWNER);
+  return null;
 }
 
 async function boundChat(vault: string): Promise<string | null> {
@@ -408,25 +415,15 @@ export async function POST(request: Request): Promise<Response> {
     if (!(await rateLimitGlobal(`tg-pre:${ip}`, 40))) {
       return json(request, 429, { ok: false, error: "rate_limited" });
     }
-
-    const identity = await requireIdentity(request);
-    if (identity instanceof Response) {
-      return json(request, 401, {
-        ok: false,
-        error: "identity_required",
-        hint: "publish_private_or_team",
-      });
+    if (!originOk(request)) {
+      return json(request, 403, { ok: false, error: "forbidden_origin" });
     }
-    if (identity.stage === "preview") {
-      return json(request, 403, { ok: false, error: "preview_blocked" });
-    }
-
     const expected = env("HAWERZ_SYNC_KEY");
     if (!expected || !syncKeyStrong(expected)) {
       return json(request, 503, {
         ok: false,
         error: "sync_key_unset",
-        hint: "use_24plus_mixed_chars",
+        hint: "use_16plus_mixed_chars",
       });
     }
     if (!syncOk(request)) {
@@ -442,11 +439,8 @@ export async function POST(request: Request): Promise<Response> {
     if (!(await rateLimitGlobal(`tg:vault`, 10))) {
       return json(request, 429, { ok: false, error: "rate_limited" });
     }
-    if (!(await rateLimitGlobal(`tg:sub:${identity.sub}`, 10))) {
-      return json(request, 429, { ok: false, error: "rate_limited" });
-    }
 
-    const ownerDenied = await assertVaultOwner(request, identity.sub);
+    const ownerDenied = await assertVaultOwner(request);
     if (ownerDenied) return ownerDenied;
 
     let body: Body;

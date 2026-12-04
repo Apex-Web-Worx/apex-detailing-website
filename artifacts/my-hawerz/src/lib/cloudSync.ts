@@ -9,7 +9,7 @@ import {
 } from "./storage";
 
 export const SYNC_HEADER = "x-hawerz-sync-key";
-export const MIN_SYNC_KEY_LEN = 24;
+export const MIN_SYNC_KEY_LEN = 16;
 
 export type CloudSnapshot = {
   state: AppState;

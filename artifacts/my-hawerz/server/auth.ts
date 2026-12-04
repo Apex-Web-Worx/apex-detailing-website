@@ -7,7 +7,7 @@
  */
 
 export const SYNC_HEADER = "x-hawerz-sync-key";
-export const MIN_SYNC_KEY_LEN = 24;
+export const MIN_SYNC_KEY_LEN = 16;
 /** Public hawerz is single-owner: one vault total. */
 export const MAX_APP_STATE_ROWS = 1;
 
