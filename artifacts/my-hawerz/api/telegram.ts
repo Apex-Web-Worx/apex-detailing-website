@@ -19,6 +19,8 @@ const SYNC_HEADER = "x-hawerz-sync-key";
 const MIN_SYNC_KEY_LEN = 24;
 const memRate = new Map<string, number[]>();
 const memChatBind = new Map<string, string>();
+/** Mirrors /api/state vault_owner — Telegram never first-claims the vault. */
+const memOwners = new Map<string, string>();
 
 type SqlFn = {
   query: (
@@ -239,7 +241,56 @@ async function ensureSchema(): Promise<boolean> {
     chat_id text not null,
     updated_at timestamptz not null default now()
   )`);
+  await sql(`create table if not exists vault_owner (
+    vault_id text primary key,
+    owner_sub text not null,
+    updated_at timestamptz not null default now()
+  )`);
   return true;
+}
+
+/**
+ * Same vault_owner table as /api/state. Telegram must not mint ownership —
+ * only the existing owner (from a prior state sync) may bind chat / send.
+ */
+async function assertVaultOwner(
+  request: Request,
+  sub: string,
+): Promise<Response | null> {
+  const id = vaultId();
+  const ready = await ensureSchema();
+  if (!ready) {
+    const existing = memOwners.get(id);
+    if (!existing) {
+      return json(request, 403, {
+        ok: false,
+        error: "vault_unclaimed",
+        hint: "sync_hours_first",
+      });
+    }
+    if (existing !== sub) {
+      return json(request, 403, { ok: false, error: "wrong_owner" });
+    }
+    return null;
+  }
+  const rows = await sql(
+    "select owner_sub from vault_owner where vault_id = $1",
+    [id],
+  );
+  const owner = rows?.[0]?.owner_sub;
+  if (!owner) {
+    return json(request, 403, {
+      ok: false,
+      error: "vault_unclaimed",
+      hint: "sync_hours_first",
+    });
+  }
+  if (String(owner) !== sub) {
+    return json(request, 403, { ok: false, error: "wrong_owner" });
+  }
+  // Keep mem mirror warm for DB-down fallback in this isolate.
+  memOwners.set(id, sub);
+  return null;
 }
 
 async function rateLimitGlobal(
@@ -391,6 +442,12 @@ export async function POST(request: Request): Promise<Response> {
     if (!(await rateLimitGlobal(`tg:vault`, 10))) {
       return json(request, 429, { ok: false, error: "rate_limited" });
     }
+    if (!(await rateLimitGlobal(`tg:sub:${identity.sub}`, 10))) {
+      return json(request, 429, { ok: false, error: "rate_limited" });
+    }
+
+    const ownerDenied = await assertVaultOwner(request, identity.sub);
+    if (ownerDenied) return ownerDenied;
 
     let body: Body;
     try {
