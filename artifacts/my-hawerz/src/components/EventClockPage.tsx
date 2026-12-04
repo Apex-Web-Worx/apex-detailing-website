@@ -11,6 +11,7 @@ import {
   eventSplit,
   formatDuration,
   formatLocalDate,
+  parseLocalDate,
   type EventDay,
   type HourEvent,
 } from "@/lib/hours";
@@ -18,12 +19,6 @@ import {
 function toLocalInputValue(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function defaultCloseLocal(): string {
-  const d = new Date();
-  d.setHours(d.getHours() + 8);
-  return toLocalInputValue(d);
 }
 
 function defaultRangeStart(): string {
@@ -34,6 +29,25 @@ function defaultRangeEnd(): string {
   const d = new Date();
   d.setDate(d.getDate() + 10);
   return formatLocalDate(d);
+}
+
+function defaultsForDay(day: EventDay): { start: string; end: string } {
+  const base =
+    (day.calendarDate && parseLocalDate(day.calendarDate)) || new Date();
+  const start = new Date(base);
+  start.setHours(9, 0, 0, 0);
+  const end = new Date(base);
+  end.setHours(17, 0, 0, 0);
+  return { start: toLocalInputValue(start), end: toLocalInputValue(end) };
+}
+
+function isPastCalendarDay(day: EventDay, now: Date): boolean {
+  if (!day.calendarDate) return false;
+  const d = parseLocalDate(day.calendarDate);
+  if (!d) return false;
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  return d.getTime() < today.getTime();
 }
 
 function phaseLabel(phase: ReturnType<typeof dayPhase>): string {
@@ -65,10 +79,6 @@ export function EventClockPage({
     () => event.rangeEnd || defaultRangeEnd(),
   );
   const [showCal, setShowCal] = useState(!event.rangeStart);
-  const [pickedStart, setPickedStart] = useState(() =>
-    toLocalInputValue(new Date()),
-  );
-  const [pickedEnd, setPickedEnd] = useState(defaultCloseLocal);
 
   const setGeoFocus = tracker.setGeoFocusEventId;
   useEffect(() => {
@@ -178,10 +188,6 @@ export function EventClockPage({
               day={day}
               open={open}
               now={now}
-              pickedStart={pickedStart}
-              pickedEnd={pickedEnd}
-              setPickedStart={setPickedStart}
-              setPickedEnd={setPickedEnd}
               tracker={tracker}
               onToggle={() => {
                 if (!open) tracker.selectDay(event.id, day.id);
@@ -204,10 +210,6 @@ function DayCard({
   day,
   open,
   now,
-  pickedStart,
-  pickedEnd,
-  setPickedStart,
-  setPickedEnd,
   tracker,
   onToggle,
   pendingCalendar,
@@ -216,16 +218,23 @@ function DayCard({
   day: EventDay;
   open: boolean;
   now: Date;
-  pickedStart: string;
-  pickedEnd: string;
-  setPickedStart: (v: string) => void;
-  setPickedEnd: (v: string) => void;
   tracker: ReturnType<typeof useTonyHours>;
   onToggle: () => void;
   pendingCalendar: boolean;
 }) {
   const phase = dayPhase(day);
   const hours = useMemo(() => daySplit(day, now), [day, now]);
+  const past = isPastCalendarDay(day, now);
+  const defaults = useMemo(() => defaultsForDay(day), [day.calendarDate, day.id]);
+  const [pickedStart, setPickedStart] = useState(defaults.start);
+  const [pickedEnd, setPickedEnd] = useState(defaults.end);
+  const [showTimes, setShowTimes] = useState(past);
+
+  useEffect(() => {
+    setPickedStart(defaults.start);
+    setPickedEnd(defaults.end);
+    if (past && phase === "ready") setShowTimes(true);
+  }, [defaults.start, defaults.end, past, phase]);
 
   return (
     <li
@@ -250,15 +259,15 @@ function DayCard({
                   ? "bg-[var(--live)]/15 text-[var(--live)]"
                   : phase === "finished"
                     ? "bg-[var(--day)]/15 text-[var(--day)]"
-                    : "bg-white/10 text-[var(--muted)]"
+                    : past
+                      ? "bg-[var(--night)]/15 text-[var(--night)]"
+                      : "bg-white/10 text-[var(--muted)]"
               }`}
             >
-              {phaseLabel(phase)}
+              {phase === "ready" && past ? "Past" : phaseLabel(phase)}
             </span>
             {day.flyIn ? (
-              <span className="text-[10px] font-bold text-[var(--day)]">
-                IN
-              </span>
+              <span className="text-[10px] font-bold text-[var(--day)]">IN</span>
             ) : null}
             {day.flyOut ? (
               <span className="text-[10px] font-bold text-[var(--night)]">
@@ -334,28 +343,14 @@ function DayCard({
 
           {phase === "ready" ? (
             <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() =>
-                  tracker.startClock(event.id, day.id, {
-                    source: "manual",
-                    scheduledEndAt: day.scheduledEndAt ?? null,
-                  })
-                }
-                className="tap inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--live)] px-4 text-base font-bold text-[#062416]"
-              >
-                <Play className="h-5 w-5 fill-current" />
-                Clock in
-              </button>
-
-              <details className="rounded-xl border border-[var(--line)] px-3 py-2">
-                <summary className="tap cursor-pointer py-1 text-sm font-semibold text-[var(--muted)]">
-                  Set times…
-                </summary>
-                <div className="mt-2 space-y-3 pb-1">
+              {past ? (
+                <div className="space-y-3 rounded-xl border border-[var(--night)]/35 bg-[var(--night)]/8 p-3">
+                  <p className="text-sm font-semibold text-[var(--night)]">
+                    This day already passed — enter hours
+                  </p>
                   <label className="block space-y-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock in at
+                      Clock in
                     </span>
                     <input
                       type="datetime-local"
@@ -363,26 +358,10 @@ function DayCard({
                       value={pickedStart}
                       onChange={(e) => setPickedStart(e.target.value)}
                     />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const d = new Date(pickedStart);
-                        if (!Number.isNaN(d.getTime())) {
-                          tracker.scheduleStart(
-                            event.id,
-                            day.id,
-                            d.toISOString(),
-                          );
-                        }
-                      }}
-                      className="tap mt-1 min-h-11 w-full rounded-xl border border-[var(--line)] text-sm font-semibold"
-                    >
-                      Schedule start
-                    </button>
                   </label>
                   <label className="block space-y-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock out at
+                      Clock out
                     </span>
                     <input
                       type="datetime-local"
@@ -390,39 +369,117 @@ function DayCard({
                       value={pickedEnd}
                       onChange={(e) => setPickedEnd(e.target.value)}
                     />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const d = new Date(pickedEnd);
-                        if (!Number.isNaN(d.getTime())) {
-                          tracker.scheduleEnd(
-                            event.id,
-                            day.id,
-                            d.toISOString(),
-                          );
-                        }
-                      }}
-                      className="tap mt-1 min-h-11 w-full rounded-xl border border-[var(--night)]/50 text-sm font-semibold text-[var(--night)]"
-                    >
-                      Schedule close
-                    </button>
                   </label>
-                  {day.scheduledEndAt ? (
-                    <p className="text-xs text-[var(--night)]">
-                      Closes {new Date(day.scheduledEndAt).toLocaleString()} ·{" "}
-                      <button
-                        type="button"
-                        className="underline"
-                        onClick={() =>
-                          tracker.clearScheduledEnd(event.id, day.id)
-                        }
-                      >
-                        Clear
-                      </button>
-                    </p>
-                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const start = new Date(pickedStart);
+                      const end = new Date(pickedEnd);
+                      if (
+                        Number.isNaN(start.getTime()) ||
+                        Number.isNaN(end.getTime())
+                      ) {
+                        return;
+                      }
+                      tracker.logManualHours(
+                        event.id,
+                        day.id,
+                        start.toISOString(),
+                        end.toISOString(),
+                      );
+                    }}
+                    className="tap min-h-12 w-full rounded-xl bg-[var(--night)] text-base font-bold text-[#1a1200]"
+                  >
+                    Count hours & add to calendar
+                  </button>
                 </div>
-              </details>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      tracker.startClock(event.id, day.id, {
+                        source: "manual",
+                        scheduledEndAt: day.scheduledEndAt ?? null,
+                      })
+                    }
+                    className="tap inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--live)] px-4 text-base font-bold text-[#062416]"
+                  >
+                    <Play className="h-5 w-5 fill-current" />
+                    Clock in
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowTimes((v) => !v)}
+                    className="tap w-full rounded-xl border border-[var(--line)] py-2.5 text-sm font-semibold text-[var(--muted)]"
+                  >
+                    {showTimes ? "Hide times" : "Enter / schedule times…"}
+                  </button>
+                </>
+              )}
+
+              {!past && showTimes ? (
+                <div className="space-y-3 rounded-xl border border-[var(--line)] p-3">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                      Clock in
+                    </span>
+                    <input
+                      type="datetime-local"
+                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+                      value={pickedStart}
+                      onChange={(e) => setPickedStart(e.target.value)}
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                      Clock out
+                    </span>
+                    <input
+                      type="datetime-local"
+                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+                      value={pickedEnd}
+                      onChange={(e) => setPickedEnd(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const start = new Date(pickedStart);
+                      const end = new Date(pickedEnd);
+                      if (
+                        Number.isNaN(start.getTime()) ||
+                        Number.isNaN(end.getTime())
+                      ) {
+                        return;
+                      }
+                      // Both in the past → log finished shift
+                      if (
+                        end.getTime() <= Date.now() &&
+                        start.getTime() < end.getTime()
+                      ) {
+                        tracker.logManualHours(
+                          event.id,
+                          day.id,
+                          start.toISOString(),
+                          end.toISOString(),
+                        );
+                        return;
+                      }
+                      tracker.scheduleStart(
+                        event.id,
+                        day.id,
+                        start.toISOString(),
+                      );
+                      tracker.scheduleEnd(event.id, day.id, end.toISOString());
+                    }}
+                    className="tap min-h-12 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
+                  >
+                    Save times
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -440,7 +497,7 @@ function DayCard({
               </button>
               <details className="rounded-xl border border-[var(--line)] px-3 py-2">
                 <summary className="tap cursor-pointer py-1 text-sm font-semibold text-[var(--muted)]">
-                  Auto-close later…
+                  Set end time…
                 </summary>
                 <div className="mt-2 space-y-2 pb-1">
                   <input
@@ -454,12 +511,16 @@ function DayCard({
                     onClick={() => {
                       const d = new Date(pickedEnd);
                       if (!Number.isNaN(d.getTime())) {
-                        tracker.scheduleEnd(event.id, day.id, d.toISOString());
+                        tracker.scheduleEnd(
+                          event.id,
+                          day.id,
+                          d.toISOString(),
+                        );
                       }
                     }}
                     className="tap min-h-11 w-full rounded-xl border border-[var(--night)]/50 text-sm font-semibold text-[var(--night)]"
                   >
-                    Set auto-close
+                    Use this end time
                   </button>
                 </div>
               </details>

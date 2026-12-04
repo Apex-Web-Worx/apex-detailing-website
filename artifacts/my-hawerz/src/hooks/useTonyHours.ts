@@ -348,6 +348,87 @@ export function useTonyHours() {
     [],
   );
 
+  /** Enter a finished shift with start + end (past or any day). Counts + calendar. */
+  const logManualHours = useCallback(
+    (
+      eventId: string,
+      dayId: string,
+      startIso: string,
+      endIso: string,
+    ) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day) return;
+      if (dayPhase(day) === "finished") {
+        setMessage(
+          "This day already finished — clear it first if you need a redo",
+        );
+        return;
+      }
+      if (dayPhase(day) === "running") {
+        setMessage("Stop the live clock first, or use Clock out");
+        return;
+      }
+
+      const start = new Date(startIso);
+      const end = new Date(endIso);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+        setMessage("Pick valid start and end times");
+        return;
+      }
+      if (end.getTime() <= start.getTime()) {
+        setMessage("End time must be after start time");
+        return;
+      }
+
+      const finished: EventDay = {
+        ...day,
+        startedAt: start.toISOString(),
+        endedAt: end.toISOString(),
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        source: "picked",
+      };
+
+      const { day: synced, opened } = applyCalendarSync(
+        event,
+        finished,
+        prev.settings,
+        { allowPopup: true },
+      );
+
+      if (!opened && prev.settings.autoAddToCalendar) {
+        setPendingCalendar({ eventId, dayId });
+        setMessage(
+          `Logged “${event.name} / ${day.name}” — tap Add to calendar`,
+        );
+      } else if (opened) {
+        setPendingCalendar(null);
+        setMessage(
+          `Logged “${event.name} / ${day.name}” — hours sent to calendar`,
+        );
+      } else {
+        setPendingCalendar(null);
+        setMessage(`Logged “${event.name} / ${day.name}” — hours counted`);
+      }
+
+      setState({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId ? patchDay(e, dayId, synced) : e,
+        ),
+        activeEventId:
+          prev.activeEventId === eventId && prev.activeDayId === dayId
+            ? null
+            : prev.activeEventId,
+        activeDayId:
+          prev.activeDayId === dayId ? null : prev.activeDayId,
+      });
+    },
+    [],
+  );
+
   const scheduleStart = useCallback(
     (eventId: string, dayId: string, whenIso: string) => {
       const prev = stateRef.current;
@@ -407,6 +488,22 @@ export function useTonyHours() {
         return;
       }
 
+      // Ready day + past end + known start → finish the shift now
+      if (
+        dayPhase(day) === "ready" &&
+        when.getTime() <= Date.now() &&
+        day.scheduledStartAt &&
+        new Date(day.scheduledStartAt).getTime() < when.getTime()
+      ) {
+        logManualHours(
+          eventId,
+          dayId,
+          day.scheduledStartAt,
+          when.toISOString(),
+        );
+        return;
+      }
+
       setState({
         ...prev,
         events: prev.events.map((e) =>
@@ -415,11 +512,17 @@ export function useTonyHours() {
             : e,
         ),
       });
-      setMessage(
-        `Will auto-close “${event.name} / ${day.name}” at ${when.toLocaleString()}`,
-      );
+      if (dayPhase(day) === "ready" && when.getTime() <= Date.now()) {
+        setMessage(
+          `Close time saved — also set clock-in, then use Count hours`,
+        );
+      } else {
+        setMessage(
+          `Will auto-close “${event.name} / ${day.name}” at ${when.toLocaleString()}`,
+        );
+      }
     },
-    [stopClock],
+    [stopClock, logManualHours],
   );
 
   const clearScheduledEnd = useCallback((eventId: string, dayId: string) => {
@@ -437,6 +540,24 @@ export function useTonyHours() {
       const nowMs = Date.now();
       for (const event of prev.events) {
         for (const day of event.days) {
+          // Past range fully set while still ready → log in one shot
+          if (
+            dayPhase(day) === "ready" &&
+            day.scheduledStartAt &&
+            day.scheduledEndAt &&
+            new Date(day.scheduledStartAt).getTime() <= nowMs &&
+            new Date(day.scheduledEndAt).getTime() <= nowMs &&
+            new Date(day.scheduledEndAt).getTime() >
+              new Date(day.scheduledStartAt).getTime()
+          ) {
+            logManualHours(
+              event.id,
+              day.id,
+              day.scheduledStartAt,
+              day.scheduledEndAt,
+            );
+            return;
+          }
           if (
             dayPhase(day) === "ready" &&
             day.scheduledStartAt &&
@@ -467,7 +588,7 @@ export function useTonyHours() {
     const id = window.setInterval(tick, 1000);
     tick();
     return () => window.clearInterval(id);
-  }, [startClock, stopClock]);
+  }, [startClock, stopClock, logManualHours]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setState((prev) => ({
@@ -648,6 +769,7 @@ export function useTonyHours() {
     scheduleStart,
     scheduleEnd,
     clearScheduledEnd,
+    logManualHours,
     updateSettings,
     pinWorkplaceHere,
     deleteEvent,
