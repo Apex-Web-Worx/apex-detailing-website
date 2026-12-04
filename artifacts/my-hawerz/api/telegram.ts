@@ -121,7 +121,7 @@ function sha256Hex(message: string): string {
 
 function syncPepper(): string | null {
   const pepper = env("HAWERZ_SYNC_KEY");
-  if (pepper.length >= 16) return pepper;
+  if (pepper.length > 0) return pepper;
   if (!env("DATABASE_URL")) return "hawerz-local-dev-pepper";
   return null;
 }

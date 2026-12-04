@@ -120,7 +120,7 @@ function sha256Hex(message: string): string {
 /** Per signed-in viewer vault; pepper is server-only. */
 function syncPepper(): string | null {
   const pepper = env("HAWERZ_SYNC_KEY");
-  if (pepper.length >= 16) return pepper;
+  if (pepper.length > 0) return pepper;
   // Local vite without secrets may use a fixed pepper; production must set one.
   if (!hasDatabase()) return "hawerz-local-dev-pepper";
   return null;

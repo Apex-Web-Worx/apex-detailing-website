@@ -20,7 +20,8 @@ export type CloudSyncError =
   | "network"
   | "bad_response"
   | "push_failed"
-  | "storage_unavailable";
+  | "storage_unavailable"
+  | "server_pepper_unset";
 
 /** Cursor Apps gate — finish sign-in then return to hawerz. */
 export function cursorAuthorizeUrl(): string {
@@ -71,11 +72,8 @@ function mapHttpError(
   if (err === "identity_required" || err === "identity_unavailable") {
     return "unauthorized";
   }
-  if (
-    err === "storage_unavailable" ||
-    err === "server_pepper_unset" ||
-    status === 503
-  ) {
+  if (err === "server_pepper_unset") return "server_pepper_unset";
+  if (err === "storage_unavailable" || status === 503) {
     return "storage_unavailable";
   }
   return "bad_response";
@@ -203,6 +201,8 @@ export function syncErrorMessage(error: CloudSyncError): string {
       return "Pulled cloud hours, but upload failed — try Sync again";
     case "storage_unavailable":
       return "Cloud storage unavailable — try Sync again in a minute";
+    case "server_pepper_unset":
+      return "Server setup missing HAWERZ_SYNC_KEY — I need to republish after secrets refresh";
     default:
       return "Sync failed — hard-refresh both devices and try Sync again";
   }
