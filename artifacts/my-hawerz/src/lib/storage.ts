@@ -17,6 +17,25 @@ export type AppState = {
 
 const KEY = "my-hawerz.v4";
 const LEGACY_KEYS = ["my-hawerz.v3", "tony-hours.v2", "tony-hours.v1"];
+const LAST_EVENT_KEY = "my-hawerz.last-event";
+
+/** Remember which event screen to reopen after leaving the site. */
+export function loadLastEventId(): string | null {
+  try {
+    return localStorage.getItem(LAST_EVENT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastEventId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(LAST_EVENT_KEY, id);
+    else localStorage.removeItem(LAST_EVENT_KEY);
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   workplace: {

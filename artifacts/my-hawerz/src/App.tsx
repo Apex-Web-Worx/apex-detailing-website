@@ -12,6 +12,7 @@ import {
   sumSplits,
   type EventPlaceInput,
 } from "@/lib/hours";
+import { loadLastEventId, saveLastEventId } from "@/lib/storage";
 import { browserTimeZone } from "@/lib/tz";
 
 function readRouteEventId(): string | null {
@@ -20,11 +21,16 @@ function readRouteEventId(): string | null {
   return match?.[1] ?? null;
 }
 
+function initialRouteEventId(): string | null {
+  if (typeof window === "undefined") return null;
+  return readRouteEventId() || loadLastEventId();
+}
+
 export default function App() {
   const tracker = useTonyHours();
   const now = useNow(1000);
-  const [routeEventId, setRouteEventId] = useState<string | null>(() =>
-    typeof window === "undefined" ? null : readRouteEventId(),
+  const [routeEventId, setRouteEventId] = useState<string | null>(
+    initialRouteEventId,
   );
 
   useEffect(() => {
@@ -33,12 +39,24 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  // Reopen the same event after leaving the site (no hash → restore last event).
+  useEffect(() => {
+    if (!routeEventId) return;
+    saveLastEventId(routeEventId);
+    if (!readRouteEventId()) {
+      window.location.hash = `/event/${routeEventId}`;
+    }
+  }, [routeEventId]);
+
   const openEvent = useCallback((id: string) => {
+    saveLastEventId(id);
     window.location.hash = `/event/${id}`;
   }, []);
 
   const goHome = useCallback(() => {
+    saveLastEventId(null);
     window.location.hash = "";
+    setRouteEventId(null);
   }, []);
 
   const handleCreate = useCallback(
@@ -57,6 +75,17 @@ export default function App() {
     [tracker.events, routeEventId],
   );
 
+  // Deleted / missing event — drop resume pointer and fall back home.
+  useEffect(() => {
+    if (routeEventId && !routeEvent) {
+      saveLastEventId(null);
+      if (readRouteEventId() === routeEventId) {
+        window.location.hash = "";
+      }
+      setRouteEventId(null);
+    }
+  }, [routeEventId, routeEvent]);
+
   // Home week strip uses the phone zone; each event uses its own city zone.
   const homeTz = browserTimeZone();
   const weekSplit = useMemo(
@@ -71,21 +100,6 @@ export default function App() {
         tracker={tracker}
         onBack={goHome}
       />
-    );
-  }
-
-  if (routeEventId && !routeEvent) {
-    return (
-      <div className="safe-pad mx-auto max-w-lg px-3 py-16 text-center">
-        <p className="text-[var(--muted)]">Event not found.</p>
-        <button
-          type="button"
-          onClick={goHome}
-          className="tap mt-4 text-sm font-semibold text-[var(--day)]"
-        >
-          Back
-        </button>
-      </div>
     );
   }
 

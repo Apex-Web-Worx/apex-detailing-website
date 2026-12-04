@@ -27,7 +27,9 @@ import {
   type HourEvent,
 } from "@/lib/hours";
 import {
+  loadLastEventId,
   loadState,
+  saveLastEventId,
   saveState,
   type AppSettings,
   type AppState,
@@ -782,6 +784,7 @@ export function useTonyHours() {
   }, []);
 
   const deleteEvent = useCallback((id: string) => {
+    if (loadLastEventId() === id) saveLastEventId(null);
     setState((prev) => ({
       ...prev,
       events: prev.events.filter((e) => e.id !== id),
