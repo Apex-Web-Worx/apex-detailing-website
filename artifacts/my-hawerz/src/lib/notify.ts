@@ -141,7 +141,7 @@ function telegramErrorHint(status: number, error?: string): string {
     return "Server TELEGRAM_BOT_TOKEN isn’t set in Cursor secrets";
   }
   if (error === "vault_unclaimed") {
-    return "Sync hours once before sending Telegram";
+    return "Sign in so hours can sync, then try Telegram again";
   }
   if (error === "chat_locked") {
     return "This vault is locked to another Telegram chat id";

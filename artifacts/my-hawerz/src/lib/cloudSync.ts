@@ -190,20 +190,20 @@ export function reconcileCloudPull(
 export function syncErrorMessage(error: CloudSyncError): string {
   switch (error) {
     case "not_signed_in":
-      return "Not signed in — tap “Sign in to Cursor”, then Sync on phone and desktop";
+      return "Not signed in — tap “Sign in to Cursor” on phone and desktop (same account)";
     case "unauthorized":
-      return "Not signed in — tap “Sign in to Cursor” (same account on both devices), then Sync";
+      return "Not signed in — tap “Sign in to Cursor” (same account on both devices)";
     case "forbidden":
-      return "Sync blocked — use the same Cursor account on phone and desktop";
+      return "Blocked — use the same Cursor account on phone and desktop";
     case "network":
-      return "Sync failed — check your connection and try again";
+      return "Cloud sync failed — check your connection";
     case "push_failed":
-      return "Pulled cloud hours, but upload failed — try Sync again";
+      return "Cloud upload failed — edits will retry automatically";
     case "storage_unavailable":
-      return "Cloud storage unavailable — try Sync again in a minute";
+      return "Cloud storage unavailable — will retry automatically";
     case "server_pepper_unset":
       return "Server setup missing HAWERZ_SYNC_KEY — I need to republish after secrets refresh";
     default:
-      return "Sync failed — hard-refresh both devices and try Sync again";
+      return "Cloud sync failed — hard-refresh both devices if it stays stuck";
   }
 }

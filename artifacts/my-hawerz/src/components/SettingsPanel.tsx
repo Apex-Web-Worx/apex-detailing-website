@@ -94,10 +94,9 @@ export function SettingsPanel({
           Cloud sync (phone + desktop)
         </p>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
-          Your real events (like{" "}
-          <span className="font-semibold">ev_mx…</span>) sync to the cloud —
-          not the old Destiny demo. Sign in on both devices, Sync first on the
-          device that already has your hours, then Sync on the other.
+          Sign in once on phone and desktop with the same Cursor account.
+          Hours, events, deletes, Destiny, and OT stay matched automatically —
+          you do not need to tap Sync every time.
         </p>
         <button
           type="button"
@@ -106,7 +105,7 @@ export function SettingsPanel({
           }}
           className="tap min-h-11 w-full rounded-xl border border-[var(--line)] text-sm font-semibold"
         >
-          Sign in to Cursor (required on phone)
+          Sign in to Cursor (once per device)
         </button>
         {onSyncNow ? (
           <button
@@ -123,9 +122,9 @@ export function SettingsPanel({
                 setSyncing(false);
               }
             }}
-            className="tap min-h-11 w-full rounded-xl border border-[var(--day)]/40 text-sm font-semibold text-[var(--day)] disabled:opacity-50"
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] text-sm font-medium text-[var(--muted)] disabled:opacity-50"
           >
-            {syncing ? "Syncing phone ↔ desktop…" : "Sync hours now"}
+            {syncing ? "Refreshing…" : "Refresh now (optional)"}
           </button>
         ) : null}
       </div>
@@ -187,7 +186,7 @@ export function SettingsPanel({
               Alerts use the Cursor secret{" "}
               <span className="font-mono text-[10px]">TELEGRAM_BOT_TOKEN</span>{" "}
               on the server only — never typed here. Chat id stays on this
-              device. Sync hours once before testing Telegram.
+              device. Stay signed in so hours auto-sync before testing Telegram.
             </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">

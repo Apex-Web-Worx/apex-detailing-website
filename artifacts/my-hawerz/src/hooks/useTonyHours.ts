@@ -162,8 +162,10 @@ export function useTonyHours() {
       }
       const fetched = await fetchCloudState(stateRef.current.settings);
       if (!fetched.ok) return fetched;
+      const wasReady = cloudReadyRef.current;
+      cloudReadyRef.current = true;
       const snap = fetched.snap;
-      if (!force && snap.version <= cloudVersionRef.current) {
+      if (!force && snap.version <= cloudVersionRef.current && wasReady) {
         return fetched;
       }
       const local = stateRef.current;
@@ -172,7 +174,9 @@ export function useTonyHours() {
         snap,
       );
       applyMergedCloud(merged, version);
-      if (shouldPush || force) {
+      // First successful connection (or force) always pushes so the other
+      // device gets local edits without tapping Sync.
+      if (shouldPush || force || !wasReady) {
         const pushed = await pushCloudState(merged, version);
         if (pushed.ok) cloudVersionRef.current = pushed.version;
         else if (force) return pushed;
@@ -183,7 +187,7 @@ export function useTonyHours() {
   );
 
   const syncNow = useCallback(async () => {
-    setMessage("Syncing hours with the cloud…");
+    setMessage("Refreshing shared hours…");
     const result = await pullAndReconcile(true);
     if (!result.ok) {
       setMessage(syncErrorMessage(result.error));
@@ -194,38 +198,43 @@ export function useTonyHours() {
       0,
     );
     setMessage(
-      `Synced v${result.snap.version} — ${result.snap.state.events.length} event(s), ${days} day(s). Match this version on the other device.`,
+      `Up to date — v${result.snap.version}, ${result.snap.state.events.length} event(s), ${days} day(s).`,
     );
   }, [pullAndReconcile]);
 
-  // Shared cloud vault so phone + desktop show the same events, days, and hours.
+  // Shared cloud vault: auto pull/push while signed in — no Sync tap required.
   useEffect(() => {
     let cancelled = false;
     cloudReadyRef.current = false;
 
-    void (async () => {
-      const result = await pullAndReconcile(true);
-      if (cancelled) return;
-      if (result.ok) {
-        cloudReadyRef.current = true;
-      } else {
-        setMessage(syncErrorMessage(result.error));
-      }
-    })();
+    const connect = (force: boolean) => {
+      void (async () => {
+        const result = await pullAndReconcile(force);
+        if (cancelled) return;
+        if (!result.ok && force) {
+          setMessage(syncErrorMessage(result.error));
+        }
+      })();
+    };
+
+    connect(true);
 
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      void pullAndReconcile(false);
+      // After Sign in returns, force reconnect so pushes start without Sync.
+      connect(!cloudReadyRef.current);
     };
     const pollId = window.setInterval(onVisible, 6_000);
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
+    window.addEventListener("pageshow", onVisible);
 
     return () => {
       cancelled = true;
       window.clearInterval(pollId);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
+      window.removeEventListener("pageshow", onVisible);
     };
   }, [pullAndReconcile]);
 
@@ -1391,7 +1400,7 @@ export function useTonyHours() {
           setMessage("Event deleted and synced");
         } else {
           setMessage(
-            `Deleted locally — cloud sync failed (${pushed.error}). Tap Sync hours now.`,
+            `Deleted locally — cloud upload failed (${pushed.error}). Will retry automatically.`,
           );
         }
       })();
