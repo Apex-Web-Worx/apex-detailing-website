@@ -49,6 +49,27 @@ describe("splitHours — 9am to 1am example", () => {
     assert.equal(s.weekendNightMs, 1 * 3_600_000);
     assert.equal(s.weekdayNightMs, 2 * 3_600_000); // Fri 10pm–midnight
     assert.equal(s.weekdayDayMs, 13 * 3_600_000);
+    assert.equal(s.regularMs, 8 * 3_600_000);
+    assert.equal(s.overtimeMs, 8 * 3_600_000); // past 8h
+  });
+});
+
+describe("overtime (info after 8h)", () => {
+  it("is zero at exactly 8 hours", () => {
+    const start = new Date(2026, 2, 4, 9, 0, 0);
+    const end = new Date(2026, 2, 4, 17, 0, 0);
+    const s = splitHours(start, end);
+    assert.equal(s.overtimeMs, 0);
+    assert.equal(s.regularMs, 8 * 3_600_000);
+  });
+
+  it("counts time past 8 hours as overtime", () => {
+    const start = new Date(2026, 2, 4, 9, 0, 0);
+    const end = new Date(2026, 2, 4, 19, 30, 0); // 10.5h
+    const s = splitHours(start, end);
+    assert.equal(s.totalMs, 10.5 * 3_600_000);
+    assert.equal(s.overtimeMs, 2.5 * 3_600_000);
+    assert.equal(s.regularMs, 8 * 3_600_000);
   });
 });
 

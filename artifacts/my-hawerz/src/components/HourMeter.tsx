@@ -38,6 +38,15 @@ export function HourMeter({
       </p>
       <p className="mt-0.5 text-xs text-[var(--muted)]">
         {formatHoursDecimal(split.totalMs)} h
+        {split.overtimeMs > 0 ? (
+          <>
+            {" "}
+            ·{" "}
+            <span className="font-semibold text-[var(--ot)]">
+              OT {formatDuration(split.overtimeMs)}
+            </span>
+          </>
+        ) : null}
       </p>
 
       <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-[var(--bg-2)]">
@@ -65,6 +74,17 @@ export function HourMeter({
           color="#c4a5ff"
         />
       </div>
+
+      {split.overtimeMs > 0 ? (
+        <p className="mt-3 text-xs leading-snug text-[var(--muted)]">
+          Overtime (info · after 8h):{" "}
+          <span className="font-mono-num font-semibold text-[var(--ot)]">
+            {formatDuration(split.overtimeMs)}
+          </span>
+          {" · "}
+          {formatHoursDecimal(split.overtimeMs)} h
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -396,6 +396,9 @@ function DayCard({
                 )
               : "No date"}
             {phase !== "ready" ? ` · ${formatDuration(hours.totalMs)}` : ""}
+            {hours.overtimeMs > 0
+              ? ` · OT ${formatDuration(hours.overtimeMs)}`
+              : ""}
           </p>
         </div>
         <ChevronDown
@@ -751,6 +754,16 @@ function DayCard({
                   {formatDuration(hours.totalMs)} · day{" "}
                   {formatDuration(hours.dayMs)} · night{" "}
                   {formatDuration(hours.nightMs)}
+                  {hours.overtimeMs > 0 ? (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <span className="font-semibold text-[var(--ot)]">
+                        OT {formatDuration(hours.overtimeMs)}
+                      </span>{" "}
+                      <span className="text-[10px]">(after 8h)</span>
+                    </>
+                  ) : null}
                 </p>
               ) : null}
 

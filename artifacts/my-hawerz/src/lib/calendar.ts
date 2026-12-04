@@ -69,7 +69,11 @@ export function dayTitle(event: HourEvent, day: EventDay): string {
     split.weekendMs > 0
       ? ` · weekend ${formatDuration(split.weekendMs)}`
       : "";
-  return `${event.name} — ${day.name}${tagPart} — ${formatDuration(split.totalMs)} (night ${formatDuration(split.nightMs)}${weekend})`;
+  const ot =
+    split.overtimeMs > 0
+      ? ` · OT ${formatDuration(split.overtimeMs)}`
+      : "";
+  return `${event.name} — ${day.name}${tagPart} — ${formatDuration(split.totalMs)} (night ${formatDuration(split.nightMs)}${weekend}${ot})`;
 }
 
 export function dayDescription(event: HourEvent, day: EventDay): string {
@@ -88,6 +92,7 @@ export function dayDescription(event: HourEvent, day: EventDay): string {
     `  Night (10pm–6am): ${formatDuration(split.nightMs)} (${formatHoursDecimal(split.nightMs)} h)`,
     `  Weekday: ${formatDuration(split.weekdayMs)} (${formatHoursDecimal(split.weekdayMs)} h)`,
     `  Weekend: ${formatDuration(split.weekendMs)} (${formatHoursDecimal(split.weekendMs)} h)`,
+    `  Overtime (info · after 8h): ${formatDuration(split.overtimeMs)} (${formatHoursDecimal(split.overtimeMs)} h)`,
     "",
     `Started: ${day.startedAt ? new Date(day.startedAt).toLocaleString() : "—"}`,
     `Ended: ${day.endedAt ? new Date(day.endedAt).toLocaleString() : "in progress"}`,

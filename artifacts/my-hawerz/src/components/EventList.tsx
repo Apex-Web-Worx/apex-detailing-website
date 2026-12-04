@@ -80,6 +80,14 @@ export function EventList({
                   <span className="text-[var(--night)]">
                     {formatDuration(split.nightMs)}
                   </span>
+                  {split.overtimeMs > 0 ? (
+                    <>
+                      <span className="text-[var(--muted)]"> · </span>
+                      <span className="text-[var(--ot)]">
+                        OT {formatDuration(split.overtimeMs)}
+                      </span>
+                    </>
+                  ) : null}
                 </p>
               </div>
               <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)]" />

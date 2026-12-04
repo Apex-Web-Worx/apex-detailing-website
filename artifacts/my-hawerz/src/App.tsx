@@ -408,6 +408,14 @@ export default function App() {
             </p>
           </div>
         </div>
+        {weekSplit.overtimeMs > 0 ? (
+          <p className="mt-3 text-xs text-[var(--muted)]">
+            Overtime (info · after 8h/day):{" "}
+            <span className="font-mono-num font-semibold text-[var(--ot)]">
+              {formatDuration(weekSplit.overtimeMs)}
+            </span>
+          </p>
+        ) : null}
       </motion.section>
 
       <section className="mb-5">

@@ -5,6 +5,9 @@ import { effectiveTimeZone, zonedParts, zonedWallTimeToUtc } from "./tz";
 
 export const NIGHT_START_HOUR = 22;
 export const NIGHT_END_HOUR = 6;
+/** Info-only: time past this length on a single day/shift counts as overtime. */
+export const OVERTIME_AFTER_HOURS = 8;
+export const OVERTIME_AFTER_MS = OVERTIME_AFTER_HOURS * 3_600_000;
 
 export type HourSplit = {
   totalMs: number;
@@ -20,6 +23,13 @@ export type HourSplit = {
   weekdayNightMs: number;
   weekendDayMs: number;
   weekendNightMs: number;
+  /**
+   * Hours past 8h on each day/shift (info only — still included in total/day/night).
+   * Multi-day totals sum each day’s overtime.
+   */
+  overtimeMs: number;
+  /** Portion of total within the first 8h of each day/shift. */
+  regularMs: number;
 };
 
 export type EventDay = {
@@ -349,7 +359,19 @@ function emptySplit(): HourSplit {
     weekdayNightMs: 0,
     weekendDayMs: 0,
     weekendNightMs: 0,
+    overtimeMs: 0,
+    regularMs: 0,
   };
+}
+
+/** Overtime for one continuous day/shift: anything past 8 hours. */
+export function overtimeFromTotal(totalMs: number): {
+  overtimeMs: number;
+  regularMs: number;
+} {
+  const total = Math.max(0, totalMs);
+  const overtimeMs = Math.max(0, total - OVERTIME_AFTER_MS);
+  return { overtimeMs, regularMs: total - overtimeMs };
 }
 
 function wallParts(d: Date, timeZone?: string | null) {
@@ -420,6 +442,9 @@ export function splitHours(
   }
 
   acc.totalMs = acc.dayMs + acc.nightMs;
+  const ot = overtimeFromTotal(acc.totalMs);
+  acc.overtimeMs = ot.overtimeMs;
+  acc.regularMs = ot.regularMs;
   return acc;
 }
 
@@ -517,6 +542,8 @@ export function addSplits(a: HourSplit, b: HourSplit): HourSplit {
     weekdayNightMs: a.weekdayNightMs + b.weekdayNightMs,
     weekendDayMs: a.weekendDayMs + b.weekendDayMs,
     weekendNightMs: a.weekendNightMs + b.weekendNightMs,
+    overtimeMs: a.overtimeMs + b.overtimeMs,
+    regularMs: a.regularMs + b.regularMs,
   };
 }
 
@@ -540,6 +567,11 @@ export function summarizeSplit(split: HourSplit): string {
   }
   if (split.weekdayMs > 0 && split.weekendMs > 0) {
     parts.push(`Weekday ${formatDuration(split.weekdayMs)}`);
+  }
+  if (split.overtimeMs > 0) {
+    parts.push(
+      `Overtime (after ${OVERTIME_AFTER_HOURS}h) ${formatDuration(split.overtimeMs)}`,
+    );
   }
   return parts.join(" · ");
 }
