@@ -15,6 +15,7 @@ export type ZonedParts = {
 };
 
 export function zonedParts(date: Date, timeZone: string): ZonedParts {
+  // hour12:false is more reliable across browsers than hourCycle alone.
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
@@ -23,23 +24,60 @@ export function zonedParts(date: Date, timeZone: string): ZonedParts {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-    hourCycle: "h23",
+    hour12: false,
     weekday: "short",
   }).formatToParts(date);
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? "0";
+  let h = Number(get("hour"));
+  // Some engines emit 24:00 for midnight — normalize to 0.
+  if (h === 24) h = 0;
   return {
     y: Number(get("year")),
     m: Number(get("month")) - 1,
     day: Number(get("day")),
-    h: Number(get("hour") === "24" ? "0" : get("hour")),
+    h,
     min: Number(get("minute")),
     s: Number(get("second")),
     weekday: get("weekday"),
   };
 }
 
-/** Map workplace wall time → absolute Date (UTC instant). */
+/** Zone offset at `date`: milliseconds to add to local wall time to get UTC. */
+export function zoneOffsetMs(date: Date, timeZone: string): number {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "longOffset",
+    }).formatToParts(date);
+    const raw =
+      parts.find((p) => p.type === "timeZoneName")?.value || "GMT";
+    // GMT, GMT-6, GMT-06:00, GMT+5:30
+    if (raw === "GMT" || raw === "UTC") return 0;
+    const m = /GMT([+-])(\d{1,2})(?::?(\d{2}))?/.exec(raw);
+    if (!m) return fallbackOffsetMs(date, timeZone);
+    const sign = m[1] === "-" ? -1 : 1;
+    const hours = Number(m[2]);
+    const mins = Number(m[3] || "0");
+    // GMT-06:00 means local = UTC - 6h → UTC = local - (offset) where offset is -6h
+    // offsetMs from UTC to local is sign * (h*3600+m*60)*1000 with sign of GMT±
+    // For GMT-06:00, offset from UTC is -6h; UTC = wall - offset = wall - (-6h) = wall+6h
+    return sign * (hours * 3_600_000 + mins * 60_000);
+  } catch {
+    return fallbackOffsetMs(date, timeZone);
+  }
+}
+
+function fallbackOffsetMs(date: Date, timeZone: string): number {
+  const p = zonedParts(date, timeZone);
+  const asUtc = Date.UTC(p.y, p.m, p.day, p.h, p.min, p.s);
+  return asUtc - date.getTime();
+}
+
+/**
+ * Map workplace wall time → absolute Date (UTC instant).
+ * Uses GMT offset from Intl (handles DST) with an iterative refine.
+ */
 export function zonedWallTimeToUtc(
   y: number,
   monthIndex: number,
@@ -49,15 +87,30 @@ export function zonedWallTimeToUtc(
   s: number,
   timeZone: string,
 ): Date {
-  let guess = new Date(Date.UTC(y, monthIndex, day, h, min, s));
-  for (let i = 0; i < 4; i++) {
+  // First guess: treat wall stamp as UTC, then subtract the zone’s UTC offset.
+  const wallAsUtc = Date.UTC(y, monthIndex, day, h, min, s);
+  let guess = new Date(wallAsUtc);
+
+  for (let i = 0; i < 5; i++) {
+    const offset = zoneOffsetMs(guess, timeZone);
+    // local = UTC + offset  ⇒  UTC = local - offset
+    // Here `offset` from longOffset GMT-6 is -6h, so UTC = wall - (-6h) = wall+6h
+    // Our zoneOffsetMs returns the GMT± numeric as (local - UTC), i.e. GMT-6 → -6h.
+    const next = new Date(wallAsUtc - offset);
+    if (next.getTime() === guess.getTime()) break;
+    guess = next;
+  }
+
+  // Verify / nudge if formatter still disagrees (DST edges).
+  for (let i = 0; i < 3; i++) {
     const p = zonedParts(guess, timeZone);
-    const asUtcMs = Date.UTC(p.y, p.m, p.day, p.h, p.min, p.s);
-    const wantedMs = Date.UTC(y, monthIndex, day, h, min, s);
-    const delta = wantedMs - asUtcMs;
+    const got = Date.UTC(p.y, p.m, p.day, p.h, p.min, p.s);
+    const want = wallAsUtc;
+    const delta = want - got;
     if (delta === 0) break;
     guess = new Date(guess.getTime() + delta);
   }
+
   return guess;
 }
 
@@ -68,7 +121,7 @@ export function toZonedInputValue(date: Date, timeZone: string): string {
   return `${p.y}-${pad(p.m + 1)}-${pad(p.day)}T${pad(p.h)}:${pad(p.min)}`;
 }
 
-/** Parse datetime-local value as wall time in zone → ISO instant. */
+/** Parse datetime-local value as wall time in zone → Date instant. */
 export function fromZonedInputValue(
   value: string,
   timeZone: string,
@@ -107,4 +160,9 @@ export function shortTimeZoneLabel(timeZone: string, at = new Date()): string {
   } catch {
     return timeZone;
   }
+}
+
+/** Effective zone for the app: workplace if set, otherwise the phone’s zone. */
+export function effectiveTimeZone(workplaceTz?: string | null): string {
+  return workplaceTz?.trim() || browserTimeZone();
 }

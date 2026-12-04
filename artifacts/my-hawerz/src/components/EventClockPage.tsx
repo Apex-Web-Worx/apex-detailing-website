@@ -16,7 +16,7 @@ import {
   type HourEvent,
 } from "@/lib/hours";
 import {
-  browserTimeZone,
+  effectiveTimeZone,
   fromZonedInputValue,
   shortTimeZoneLabel,
   toZonedInputValue,
@@ -41,7 +41,7 @@ function defaultsForDay(
     day.calendarDate ||
     formatLocalDate(new Date());
   const [y, mo, d] = dateIso.split("-").map(Number);
-  const tz = timeZone || browserTimeZone();
+  const tz = effectiveTimeZone(timeZone);
   const start = zonedWallTimeToUtc(y!, mo! - 1, d!, 9, 0, 0, tz);
   const end = zonedWallTimeToUtc(y!, mo! - 1, d!, 17, 0, 0, tz);
   return {
@@ -51,9 +51,7 @@ function defaultsForDay(
 }
 
 function parsePicker(value: string, timeZone?: string | null): Date | null {
-  if (timeZone) return fromZonedInputValue(value, timeZone);
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d;
+  return fromZonedInputValue(value, effectiveTimeZone(timeZone));
 }
 
 function isPastCalendarDay(day: EventDay, now: Date): boolean {
@@ -81,7 +79,7 @@ export function EventClockPage({
   onBack: () => void;
 }) {
   const now = useNow(1000);
-  const workTz = tracker.settings.workplace.timeZone || null;
+  const workTz = effectiveTimeZone(tracker.settings.workplace.timeZone);
   const activeDayId =
     event.activeDayId && event.days.some((d) => d.id === event.activeDayId)
       ? event.activeDayId
@@ -135,9 +133,7 @@ export function EventClockPage({
         <p className="mt-1 text-xs text-[var(--muted)]">
           {[
             distanceLabel ? `${distanceLabel} away` : null,
-            workTz
-              ? `Times in ${workTz} (${shortTimeZoneLabel(workTz)})`
-              : null,
+            `Times in ${workTz} (${shortTimeZoneLabel(workTz)})`,
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -276,7 +272,7 @@ function DayCard({
   const [pickedEnd, setPickedEnd] = useState(defaults.end);
   const [showTimes, setShowTimes] = useState(past);
   const [editing, setEditing] = useState(false);
-  const tz = timeZone || browserTimeZone();
+  const tz = effectiveTimeZone(timeZone);
 
   useEffect(() => {
     if (phase === "finished" && day.startedAt && day.endedAt) {

@@ -2,7 +2,7 @@ import { Loader2, MapPin } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { searchAddress, type GeocodeHit } from "@/lib/geocode";
 import type { AppSettings } from "@/lib/storage";
-import { shortTimeZoneLabel } from "@/lib/tz";
+import { browserTimeZone, shortTimeZoneLabel } from "@/lib/tz";
 
 export function SettingsPanel({
   settings,
@@ -93,13 +93,33 @@ export function SettingsPanel({
     });
   }
 
+  function clearWorkplacePlace() {
+    onChange({
+      workplace: {
+        ...w,
+        address: "",
+        timeZone: "",
+      },
+    });
+    setQuery("");
+    setHits([]);
+    setError(null);
+  }
+
   return (
     <div className="glass space-y-4 rounded-2xl p-4">
       <div>
         <h2 className="font-display text-xl">Workplace</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">
           Type a city or address, then pick from the list. Hours use that
-          place’s timezone.
+          place’s timezone (phone zone until you pick one).
+        </p>
+        <p className="mt-1 text-[11px] text-[var(--muted)]">
+          Phone timezone: {browserTimeZone()} (
+          {shortTimeZoneLabel(browserTimeZone())})
+          {w.timeZone?.trim()
+            ? ` · Workplace: ${w.timeZone} (${shortTimeZoneLabel(w.timeZone)})`
+            : " · Workplace: same as phone"}
         </p>
       </div>
 
@@ -166,17 +186,26 @@ export function SettingsPanel({
       ) : null}
 
       {w.address ? (
-        <p className="rounded-xl bg-[var(--bg-0)]/60 px-3 py-2 text-xs text-[var(--muted)]">
-          <span className="font-semibold text-[var(--ink)]">Pinned: </span>
-          {w.address}
-          {w.timeZone ? (
-            <>
-              <br />
-              <span className="font-semibold text-[var(--ink)]">Timezone: </span>
-              {w.timeZone} ({shortTimeZoneLabel(w.timeZone)})
-            </>
-          ) : null}
-        </p>
+        <div className="rounded-xl bg-[var(--bg-0)]/60 px-3 py-2 text-xs text-[var(--muted)]">
+          <p>
+            <span className="font-semibold text-[var(--ink)]">Pinned: </span>
+            {w.address}
+            {w.timeZone ? (
+              <>
+                <br />
+                <span className="font-semibold text-[var(--ink)]">Timezone: </span>
+                {w.timeZone} ({shortTimeZoneLabel(w.timeZone)})
+              </>
+            ) : null}
+          </p>
+          <button
+            type="button"
+            onClick={clearWorkplacePlace}
+            className="tap mt-2 text-[11px] font-semibold text-[var(--day)]"
+          >
+            Clear place (use phone timezone)
+          </button>
+        </div>
       ) : null}
 
       <label className="block space-y-1">

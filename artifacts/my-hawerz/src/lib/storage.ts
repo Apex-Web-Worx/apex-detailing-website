@@ -27,7 +27,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     lat: 37.0742,
     lng: -93.2941,
     radiusMeters: 120,
-    timeZone: "America/Chicago",
+    // Empty → use the phone’s timezone until a city/address is picked.
+    timeZone: "",
   },
   geoTrackingEnabled: true,
   autoAddToCalendar: true,
@@ -43,6 +44,27 @@ function blankState(): AppState {
     activeEventId: null,
     activeDayId: null,
   };
+}
+
+/**
+ * Drop the old hardcoded America/Chicago default when the user never picked
+ * a real address — that made clocks look ~1h off for Eastern users.
+ */
+function normalizeWorkplaceTimeZone(
+  w?: { timeZone?: string; address?: string; lat?: number; lng?: number },
+): string {
+  const tz = (w?.timeZone || "").trim();
+  const address = (w?.address || "").trim();
+  const stillDefaultPin =
+    !address &&
+    Math.abs((w?.lat ?? DEFAULT_SETTINGS.workplace.lat) - DEFAULT_SETTINGS.workplace.lat) <
+      0.0001 &&
+    Math.abs((w?.lng ?? DEFAULT_SETTINGS.workplace.lng) - DEFAULT_SETTINGS.workplace.lng) <
+      0.0001;
+  if (stillDefaultPin && (tz === "America/Chicago" || !tz)) {
+    return "";
+  }
+  return tz;
 }
 
 function legacyDayFromFlat(raw: Partial<HourEvent> & Record<string, unknown>): EventDay {
@@ -122,9 +144,11 @@ function migrateRaw(raw: string): AppState | null {
               ?.address ??
             DEFAULT_SETTINGS.workplace.address ??
             "",
-          timeZone:
-            (parsed.settings?.workplace as { timeZone?: string } | undefined)
-              ?.timeZone ?? DEFAULT_SETTINGS.workplace.timeZone,
+          timeZone: normalizeWorkplaceTimeZone(
+            parsed.settings?.workplace as
+              | { timeZone?: string; address?: string; lat?: number; lng?: number }
+              | undefined,
+          ),
         },
       },
       events,

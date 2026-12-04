@@ -7,6 +7,7 @@ import { SettingsPanel } from "@/components/SettingsPanel";
 import { useNow } from "@/hooks/useNow";
 import { useTonyHours } from "@/hooks/useTonyHours";
 import { formatDuration, formatHoursDecimal, sumSplits } from "@/lib/hours";
+import { effectiveTimeZone } from "@/lib/tz";
 
 function readRouteEventId(): string | null {
   const hash = window.location.hash.replace(/^#/, "");
@@ -51,7 +52,7 @@ export default function App() {
     [tracker.events, routeEventId],
   );
 
-  const workTz = tracker.settings.workplace.timeZone;
+  const workTz = effectiveTimeZone(tracker.settings.workplace.timeZone);
   const weekSplit = useMemo(
     () => sumSplits(tracker.weekEvents, now, workTz),
     [tracker.weekEvents, now, workTz],
