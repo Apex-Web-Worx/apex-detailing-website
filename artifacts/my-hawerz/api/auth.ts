@@ -1,6 +1,6 @@
 /**
  * Shared guards for hawerz server routes.
- * Public app: HAWERZ_SYNC_KEY (app secret) must match the request header.
+ * Production fails closed: HAWERZ_SYNC_KEY must be set (no shipped default).
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 
@@ -8,17 +8,13 @@ export const SYNC_HEADER = "x-hawerz-sync-key";
 
 const rateBuckets = new Map<string, number[]>();
 
-function envSyncKey(): string {
+export function envSyncKey(): string {
   return String(process.env.HAWERZ_SYNC_KEY || "").trim();
 }
 
-/** Local/dev fallback so vite works without secrets. Never used when HAWERZ_SYNC_KEY is set. */
-function localDevKey(): string {
-  return "hawerz-local-dev";
-}
-
+/** Host-injected secret only — never a hardcoded fallback. */
 export function expectedSyncKey(): string {
-  return envSyncKey() || localDevKey();
+  return envSyncKey();
 }
 
 export function syncKeyConfigured(): boolean {
@@ -36,6 +32,7 @@ export function readSyncKey(request: Request): string {
 export function syncKeyOk(request: Request): boolean {
   const provided = readSyncKey(request);
   const expected = expectedSyncKey();
+  // Fail closed when the host secret is unset.
   if (!provided || !expected) return false;
   if (provided.length !== expected.length) return false;
   try {
@@ -151,6 +148,13 @@ export function tooMany(): Response {
   );
 }
 
+export function misconfigured(): Response {
+  return Response.json(
+    { ok: false, error: "sync_key_unset" },
+    { status: 503, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
 /** Gate used by every mutating/read API: sync key + browser origin + rate limit. */
 export function gateApi(
   request: Request,
@@ -159,12 +163,11 @@ export function gateApi(
   if (!browserOriginOk(request)) {
     return forbidden("forbidden_origin");
   }
+  if (!syncKeyConfigured()) {
+    return misconfigured();
+  }
   if (!syncKeyOk(request)) {
-    return unauthorized({
-      hint: syncKeyConfigured()
-        ? "set_sync_key_in_settings"
-        : "set_HAWERZ_SYNC_KEY_secret",
-    });
+    return unauthorized({ hint: "set_sync_key_in_settings" });
   }
   const ip = clientIp(request);
   if (!rateLimitOk(`${opts.bucket}:${ip}`, opts.limit)) {

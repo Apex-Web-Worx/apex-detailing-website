@@ -289,22 +289,9 @@ export function stateForCloud(state: AppState): AppState {
   };
 }
 
-/** Sync key for API auth — localhost falls back to local-dev key. */
+/** Sync key for API auth — only what the user entered (no shipped default). */
 export function effectiveSyncKey(settings?: AppSettings | null): string {
-  const fromSettings = settings?.cloudSyncKey?.trim() || "";
-  if (fromSettings) return fromSettings;
-  try {
-    if (
-      typeof window !== "undefined" &&
-      (window.location.hostname === "localhost" ||
-        window.location.hostname === "127.0.0.1")
-    ) {
-      return "hawerz-local-dev";
-    }
-  } catch {
-    /* ignore */
-  }
-  return "";
+  return settings?.cloudSyncKey?.trim() || "";
 }
 
 function attachSessionToken(state: AppState): AppState {

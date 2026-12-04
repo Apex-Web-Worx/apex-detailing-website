@@ -4,7 +4,6 @@
  */
 import {
   corsHeaders,
-  expectedSyncKey,
   gateApi,
   readSyncKey,
   stateRowIdForKey,
@@ -67,7 +66,9 @@ async function ensureSeeded(rowId: string): Promise<Row> {
 }
 
 function rowIdFromRequest(request: Request): string {
-  return stateRowIdForKey(readSyncKey(request) || expectedSyncKey());
+  const key = readSyncKey(request);
+  if (!key) throw new Error("missing_sync_key");
+  return stateRowIdForKey(key);
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
@@ -101,9 +102,9 @@ export async function GET(request: Request): Promise<Response> {
       },
       { headers: corsHeaders(request) },
     );
-  } catch (err) {
+  } catch {
     return Response.json(
-      { ok: false, error: "read_failed", detail: String(err) },
+      { ok: false, error: "read_failed" },
       { status: 500, headers: corsHeaders(request) },
     );
   }
@@ -169,9 +170,9 @@ export async function PUT(request: Request): Promise<Response> {
       },
       { headers: corsHeaders(request) },
     );
-  } catch (err) {
+  } catch {
     return Response.json(
-      { ok: false, error: "write_failed", detail: String(err) },
+      { ok: false, error: "write_failed" },
       { status: 500, headers: corsHeaders(request) },
     );
   }

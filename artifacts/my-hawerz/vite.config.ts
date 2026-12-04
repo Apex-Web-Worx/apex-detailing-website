@@ -18,7 +18,8 @@ type MemRow = {
 const memByRow = new Map<string, MemRow>();
 
 function expectedKey(): string {
-  return String(process.env.HAWERZ_SYNC_KEY || "").trim() || "hawerz-local-dev";
+  // Local vite only: set HAWERZ_SYNC_KEY in the shell. No shipped default.
+  return String(process.env.HAWERZ_SYNC_KEY || "").trim();
 }
 
 function keyOk(req: import("http").IncomingMessage): boolean {
@@ -27,7 +28,7 @@ function keyOk(req: import("http").IncomingMessage): boolean {
       String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""),
   ).trim();
   const expected = expectedKey();
-  if (!provided || provided.length !== expected.length) return false;
+  if (!provided || !expected || provided.length !== expected.length) return false;
   try {
     return timingSafeEqual(
       Buffer.from(provided, "utf8"),
@@ -110,6 +111,10 @@ function gate(
 ): boolean {
   if (!originOk(req)) {
     sendJson(res, 403, { ok: false, error: "forbidden_origin" });
+    return false;
+  }
+  if (!expectedKey()) {
+    sendJson(res, 503, { ok: false, error: "sync_key_unset" });
     return false;
   }
   if (!keyOk(req)) {
@@ -212,7 +217,11 @@ function hawerzApiPlugin(): Plugin {
     if (!gate(req, res)) return;
 
     const provided = String(req.headers[SYNC_HEADER] || "").trim();
-    const rowId = rowIdForKey(provided || expectedKey());
+    if (!provided) {
+      sendJson(res, 401, { ok: false, error: "unauthorized" });
+      return;
+    }
+    const rowId = rowIdForKey(provided);
 
     if (req.method === "GET") {
       const row = ensureMem(rowId);
