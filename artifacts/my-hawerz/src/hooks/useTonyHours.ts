@@ -1213,16 +1213,18 @@ export function useTonyHours() {
       return;
     }
 
+    setMessage("Sending Telegram test…");
     void sendTelegramMessage(token, chatId, text, {
       syncKey,
       ...(keepUrl && stopUrl ? { keepUrl, stopUrl } : {}),
-    }).then((ok) => {
+    }).then((result) => {
       setMessage(
-        ok
+        result.ok
           ? prompt
             ? "Sent to Telegram — check your bot chat for Yes/No (also on screen)"
             : "Sent to Telegram — clock in a day, then test again for Yes/No buttons"
-          : "Telegram send failed — check sync key, token / chat id, and that you pressed Start on the bot",
+          : result.error ||
+              "Telegram send failed — check sync key, chat id, and bot Start",
       );
     });
   }, []);

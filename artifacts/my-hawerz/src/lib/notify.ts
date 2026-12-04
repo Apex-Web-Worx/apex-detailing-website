@@ -129,17 +129,54 @@ export function newAlertNonce(): string {
  * placed in a browser navigation URL, query string, or image beacon.
  * Requires cloud sync key (matches HAWERZ_SYNC_KEY) for authorization.
  */
+export type TelegramSendResult = {
+  ok: boolean;
+  error?: string;
+};
+
+function telegramErrorHint(status: number, error?: string): string {
+  if (status === 401 || error === "unauthorized") {
+    return "Sync key doesn’t match HAWERZ_SYNC_KEY — check Settings";
+  }
+  if (status === 503 || error === "sync_key_unset") {
+    return "Server sync key isn’t set — add HAWERZ_SYNC_KEY in Cursor secrets";
+  }
+  if (error === "missing_fields") {
+    return "Need chat id (and bot token if TELEGRAM_BOT_TOKEN isn’t set)";
+  }
+  if (error === "bad_token") {
+    return "Bot token looks wrong — paste a fresh token from BotFather";
+  }
+  if (error === "telegram_failed") {
+    return "Telegram rejected the send — open your bot, tap Start, check chat id";
+  }
+  if (status === 429 || error === "rate_limited") {
+    return "Too many Telegram tries — wait a minute and try again";
+  }
+  if (error === "forbidden_origin") {
+    return "Open hawerz from https://hawerz.apps.grok.bot (not a bookmark copy)";
+  }
+  return "Telegram send failed — check sync key, chat id, and bot Start";
+}
+
 export async function sendTelegramMessage(
   botToken: string,
   chatId: string,
   text: string,
   opts?: { keepUrl?: string; stopUrl?: string; syncKey?: string },
-): Promise<boolean> {
+): Promise<TelegramSendResult> {
   const token = botToken.trim();
   const chat = chatId.trim();
   const syncKey = String(opts?.syncKey || "").trim();
   // Token may be empty when the published host has TELEGRAM_BOT_TOKEN set.
-  if (!chat || !text.trim() || !syncKey) return false;
+  if (!chat) return { ok: false, error: "Add Telegram chat id in Settings" };
+  if (!text.trim()) return { ok: false, error: "Nothing to send" };
+  if (!syncKey) {
+    return {
+      ok: false,
+      error: "Add your cloud sync key in Settings (same as HAWERZ_SYNC_KEY)",
+    };
+  }
 
   try {
     const res = await fetch("/api/telegram", {
@@ -157,11 +194,22 @@ export async function sendTelegramMessage(
       }),
       keepalive: true,
     });
-    if (!res.ok) return false;
-    const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
-    return Boolean(data?.ok);
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: string;
+    } | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error: telegramErrorHint(res.status, data?.error),
+      };
+    }
+    return { ok: true };
   } catch {
-    return false;
+    return {
+      ok: false,
+      error: "Network error — check connection and try again",
+    };
   }
 }
 

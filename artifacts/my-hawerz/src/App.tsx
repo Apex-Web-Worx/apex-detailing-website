@@ -263,6 +263,23 @@ export default function App() {
             ← Back
           </button>
         </div>
+        {tracker.message ? (
+          <div
+            className="mb-4 rounded-2xl border border-[var(--live)]/25 bg-[var(--live)]/10 px-3 py-2.5 text-sm"
+            role="status"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <span>{tracker.message}</span>
+              <button
+                type="button"
+                className="tap shrink-0 text-[var(--muted)]"
+                onClick={tracker.clearMessage}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        ) : null}
         <SettingsPanel
           settings={tracker.settings}
           onChange={tracker.updateSettings}
