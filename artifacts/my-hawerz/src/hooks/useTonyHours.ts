@@ -195,8 +195,13 @@ export function useTonyHours() {
     cloudReadyRef.current = false;
 
     void (async () => {
-      await pullAndReconcile(true);
-      if (!cancelled) cloudReadyRef.current = true;
+      const result = await pullAndReconcile(true);
+      if (cancelled) return;
+      if (result.ok) {
+        cloudReadyRef.current = true;
+      } else {
+        setMessage(syncErrorMessage(result.error));
+      }
     })();
 
     const onVisible = () => {
