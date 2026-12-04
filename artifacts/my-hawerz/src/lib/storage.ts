@@ -66,7 +66,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoStopAtEndOfDay: true,
   hourAlertThresholds: [10, 14],
   browserNotifications: true,
-  telegramAlertsEnabled: false,
+  telegramAlertsEnabled: true,
   telegramBotToken: "",
   telegramChatId: "",
 };
@@ -134,6 +134,8 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
         alertedHours: Array.isArray(d.alertedHours)
           ? d.alertedHours.filter((h) => typeof h === "number" && h > 0)
           : [],
+        alertNonce:
+          typeof d.alertNonce === "string" ? d.alertNonce : null,
       }))
     : [];
 

@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
 import { Settings } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrandHero, BrandMark } from "@/components/BrandMark";
 import { CreateEventForm } from "@/components/CreateEventForm";
 import { EventClockPage } from "@/components/EventClockPage";
@@ -59,20 +59,29 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  const handleTelegramDecisionRef = useRef(tracker.handleTelegramDecision);
+  handleTelegramDecisionRef.current = tracker.handleTelegramDecision;
+
   // Yes/No from Telegram opens this app and applies keep or clock-out.
   useEffect(() => {
-    const decision = readTelegramActionFromHash();
-    if (!decision) return;
-    tracker.handleTelegramDecision(
-      decision.action,
-      decision.eventId,
-      decision.dayId,
-      decision.hours,
-    );
-    saveLastEventId(decision.eventId);
-    window.location.hash = `/event/${decision.eventId}`;
-    // Run once per deep-link landing; hash change clears the telegram route.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional one-shot
+    const applyTelegram = () => {
+      const decision = readTelegramActionFromHash();
+      if (!decision) return;
+      handleTelegramDecisionRef.current(
+        decision.action,
+        decision.eventId,
+        decision.dayId,
+        decision.hours,
+        decision.nonce,
+      );
+      saveLastEventId(decision.eventId);
+      window.location.replace(
+        `${window.location.pathname}${window.location.search}#/event/${decision.eventId}`,
+      );
+    };
+    applyTelegram();
+    window.addEventListener("hashchange", applyTelegram);
+    return () => window.removeEventListener("hashchange", applyTelegram);
   }, []);
 
   // Reopen the same event after leaving the site (no hash → restore last event).

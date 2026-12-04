@@ -31,6 +31,7 @@ import {
 import {
   ensureBrowserNotificationPermission,
   milestoneMessage,
+  newAlertNonce,
   sendTelegramMessage,
   showBrowserNotification,
   telegramDecisionUrl,
@@ -910,11 +911,16 @@ export function useTonyHours() {
     [],
   );
 
-  /** Fire due hour milestones once each — in-app Yes/No + optional Telegram. */
+  /** Fire due hour milestones once each — in-app Yes/No + Telegram when configured. */
   const flushHourAlerts = useCallback(() => {
     const prev = stateRef.current;
     const thresholds = prev.settings.hourAlertThresholds ?? [];
     if (!thresholds.length) return;
+
+    const token = prev.settings.telegramBotToken.trim();
+    const chatId = prev.settings.telegramChatId.trim();
+    // Always ping Telegram when bot credentials are saved.
+    const telegramReady = Boolean(token && chatId);
 
     const nowMs = Date.now();
     let next: AppState | null = null;
@@ -932,38 +938,33 @@ export function useTonyHours() {
         const due = dueHourAlerts(day, thresholds, nowMs);
         if (!due.length) continue;
 
+        const nonce = newAlertNonce();
+
         for (const hours of due) {
           const msg = milestoneMessage(event.name, day.name, hours);
           if (prev.settings.browserNotifications) {
             showBrowserNotification(
               msg.title,
-              `${msg.body} Tap Yes or No in the app.`,
+              `${msg.body} Answer Yes or No in Telegram (or here).`,
             );
           }
-          if (
-            prev.settings.telegramAlertsEnabled &&
-            prev.settings.telegramBotToken.trim() &&
-            prev.settings.telegramChatId.trim()
-          ) {
-            sendTelegramMessage(
-              prev.settings.telegramBotToken,
-              prev.settings.telegramChatId,
-              msg.telegram,
-              {
-                keepUrl: telegramDecisionUrl(
-                  "keep",
-                  event.id,
-                  day.id,
-                  hours,
-                ),
-                stopUrl: telegramDecisionUrl(
-                  "stop",
-                  event.id,
-                  day.id,
-                  hours,
-                ),
-              },
-            );
+          if (telegramReady) {
+            sendTelegramMessage(token, chatId, msg.telegram, {
+              keepUrl: telegramDecisionUrl(
+                "keep",
+                event.id,
+                day.id,
+                hours,
+                nonce,
+              ),
+              stopUrl: telegramDecisionUrl(
+                "stop",
+                event.id,
+                day.id,
+                hours,
+                nonce,
+              ),
+            });
           }
           latestPrompt = {
             eventId: event.id,
@@ -984,7 +985,7 @@ export function useTonyHours() {
           ...base,
           events: base.events.map((e: HourEvent) =>
             e.id === event.id
-              ? patchDay(e, day.id, { alertedHours })
+              ? patchDay(e, day.id, { alertedHours, alertNonce: nonce })
               : e,
           ),
         };
@@ -998,7 +999,9 @@ export function useTonyHours() {
     if (latestPrompt) {
       setPendingHourAlert(latestPrompt);
       setMessage(
-        `${latestPrompt.hours}h — choose Yes (keep going) or No (clock out)`,
+        telegramReady
+          ? `${latestPrompt.hours}h — answer Yes or No in Telegram (No stops the timer)`
+          : `${latestPrompt.hours}h — choose Yes (keep) or No (clock out)`,
       );
     }
   }, []);
@@ -1066,15 +1069,16 @@ export function useTonyHours() {
       hours: number;
     } | null = null;
 
+    let nonce = "";
     outer: for (const event of stateRef.current.events) {
       for (const day of event.days) {
         if (dayPhase(day) !== "running") continue;
-        keepUrl = telegramDecisionUrl("keep", event.id, day.id, 10);
-        stopUrl = telegramDecisionUrl("stop", event.id, day.id, 10);
+        nonce = newAlertNonce();
+        keepUrl = telegramDecisionUrl("keep", event.id, day.id, 10, nonce);
+        stopUrl = telegramDecisionUrl("stop", event.id, day.id, 10, nonce);
         text =
           `hawerz — test for “${event.name} / ${day.name}”.\n\n` +
-          `Yes = keep the clock running.\n` +
-          `No = clock out now.`;
+          `Tap Yes to keep going, or No to clock out now.`;
         prompt = {
           eventId: event.id,
           dayId: day.id,
@@ -1082,6 +1086,18 @@ export function useTonyHours() {
           dayName: day.name,
           hours: 10,
         };
+        setState((prev) => ({
+          ...prev,
+          events: prev.events.map((e) =>
+            e.id === event.id
+              ? patchDay(e, day.id, { alertNonce: nonce })
+              : e,
+          ),
+          settings: {
+            ...prev.settings,
+            telegramAlertsEnabled: true,
+          },
+        }));
         break outer;
       }
     }
@@ -1095,14 +1111,6 @@ export function useTonyHours() {
           : "Add Telegram bot token + chat id in Settings (and clock in a day for Yes/No)",
       );
       return;
-    }
-
-    // Ensure alerts stay on once they test Telegram.
-    if (!s.telegramAlertsEnabled) {
-      setState((prev) => ({
-        ...prev,
-        settings: { ...prev.settings, telegramAlertsEnabled: true },
-      }));
     }
 
     const ok = sendTelegramMessage(
@@ -1132,11 +1140,18 @@ export function useTonyHours() {
       eventId: string,
       dayId: string,
       hours: number,
+      nonce?: string | null,
     ) => {
       const prev = stateRef.current;
       const event = prev.events.find((e) => e.id === eventId);
       const day = event?.days.find((d) => d.id === dayId);
       const label = Number.isInteger(hours) ? `${hours}` : String(hours);
+      const token = prev.settings.telegramBotToken.trim();
+      const chatId = prev.settings.telegramChatId.trim();
+
+      const replyTg = (text: string) => {
+        if (token && chatId) sendTelegramMessage(token, chatId, text);
+      };
 
       setPendingHourAlert((cur) =>
         cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
@@ -1144,23 +1159,50 @@ export function useTonyHours() {
 
       if (!event || !day) {
         setMessage("Couldn’t find that day on this phone");
+        replyTg("hawerz — couldn’t find that day on this phone.");
         return;
+      }
+
+      // Telegram links must carry the one-time nonce from the alert.
+      if (nonce) {
+        if (!day.alertNonce || day.alertNonce !== nonce) {
+          setMessage("That Yes/No link is expired — wait for the next ping");
+          replyTg(
+            "hawerz — that Yes/No button expired. Wait for the next hour ping.",
+          );
+          return;
+        }
+        setState((cur) => ({
+          ...cur,
+          events: cur.events.map((e) =>
+            e.id === eventId ? patchDay(e, dayId, { alertNonce: null }) : e,
+          ),
+        }));
       }
 
       if (action === "stop") {
         if (dayPhase(day) !== "running") {
           setMessage(`“${event.name} / ${day.name}” is not running anymore`);
+          replyTg(
+            `hawerz — “${event.name} / ${day.name}” is already stopped.`,
+          );
           return;
         }
         stopClock(eventId, dayId, { allowPopup: true });
         setMessage(
-          `Clocked out (${label}h check) — “${event.name} / ${day.name}”`,
+          `Clocked out from ${nonce ? "Telegram" : "app"} (${label}h) — “${event.name} / ${day.name}”`,
+        );
+        replyTg(
+          `hawerz — No selected. Clocked out “${event.name} / ${day.name}” at the ${label}h check.`,
         );
         return;
       }
 
       setMessage(
         `Yes — continuing past ${label}h (“${event.name} / ${day.name}”)`,
+      );
+      replyTg(
+        `hawerz — Yes selected. Still clocking “${event.name} / ${day.name}” past ${label}h.`,
       );
     },
     [stopClock],

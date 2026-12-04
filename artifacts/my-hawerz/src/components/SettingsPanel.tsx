@@ -102,8 +102,8 @@ export function SettingsPanel({
             }}
           />
           <p className="text-[11px] text-[var(--muted)]">
-            Example: 8, 10, 12, 14 — at each hour the app asks Yes (keep) or No
-            (clock out). Same choice can come from Telegram.
+            Example: 10, 14 — Telegram always gets Yes / No. Tap No in Telegram
+            to stop the timer. Keep hawerz open (or reopen) so pings can send.
           </p>
         </label>
         {onHourAlertTest ? (
@@ -135,10 +135,9 @@ export function SettingsPanel({
         {settings.telegramAlertsEnabled ? (
           <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
             <p className="text-xs leading-snug text-[var(--muted)]">
-              Create a bot with @BotFather, then message it and put your chat id
-              here (get it from @userinfobot). At each alert hour Telegram asks
-              Yes (keep going) or No (clock out). Token and chat stay on this
-              phone only.
+              Bot token + chat id = Telegram always pings at each alert hour
+              with Yes (keep) / No (clock out). No opens hawerz and stops the
+              timer on this phone. Token stays on-device only.
             </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">

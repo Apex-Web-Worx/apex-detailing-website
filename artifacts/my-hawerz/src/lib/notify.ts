@@ -69,11 +69,13 @@ export function telegramDecisionUrl(
   eventId: string,
   dayId: string,
   hours: number,
+  nonce: string,
 ): string {
   const q = new URLSearchParams({
     e: eventId,
     d: dayId,
     h: String(hours),
+    n: nonce,
   });
   return `${LIVE_HAWERZ_URL}/#/telegram/${action}?${q.toString()}`;
 }
@@ -83,6 +85,7 @@ export type TelegramAction = {
   eventId: string;
   dayId: string;
   hours: number;
+  nonce: string;
 };
 
 export function readTelegramActionFromHash(
@@ -95,13 +98,26 @@ export function readTelegramActionFromHash(
   const eventId = params.get("e");
   const dayId = params.get("d");
   const hours = Number(params.get("h"));
-  if (!eventId || !dayId || !Number.isFinite(hours)) return null;
+  const nonce = params.get("n") || "";
+  if (!eventId || !dayId || !Number.isFinite(hours) || !nonce) return null;
   return {
     action: match[1] as "keep" | "stop",
     eventId,
     dayId,
     hours,
+    nonce,
   };
+}
+
+export function newAlertNonce(): string {
+  try {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) {
+      return crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+    }
+  } catch {
+    /* fall through */
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function buildSendMessageUrl(

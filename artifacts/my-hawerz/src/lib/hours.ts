@@ -38,6 +38,8 @@ export type EventDay = {
   calendarSyncedAt?: string | null;
   /** Hour milestones already notified for this running/finished shift. */
   alertedHours?: number[];
+  /** One-time code for Telegram Yes/No links (stops forged clock-out links). */
+  alertNonce?: string | null;
 };
 
 export type HourEvent = {
@@ -208,6 +210,7 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
     alertedHours: Array.isArray(partial.alertedHours)
       ? [...partial.alertedHours]
       : [],
+    alertNonce: partial.alertNonce ?? null,
   };
 }
 
