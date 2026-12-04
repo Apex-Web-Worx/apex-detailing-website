@@ -211,7 +211,17 @@ export default function App() {
   return (
     <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
       {hourPrompt}
-      <div className="mb-3 flex items-center justify-end">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/hawerz-logo.png"
+            alt="hawerz"
+            width={40}
+            height={40}
+            className="h-10 w-10 rounded-xl object-cover"
+          />
+          <span className="font-display text-xl tracking-tight">hawerz</span>
+        </div>
         <button
           type="button"
           onClick={openSettings}

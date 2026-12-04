@@ -182,6 +182,30 @@ export function SettingsPanel({
             ) : null}
           </div>
         ) : null}
+
+        <div className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
+          <img
+            src="/hawerz-logo.png"
+            alt="hawerz logo"
+            width={56}
+            height={56}
+            className="h-14 w-14 rounded-xl object-cover"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold">Telegram bot picture</p>
+            <p className="text-[11px] leading-snug text-[var(--muted)]">
+              Download the logo → Telegram @BotFather → /setuserpic → choose
+              your bot → upload this image.
+            </p>
+            <a
+              href="/hawerz-logo.png"
+              download="hawerz-logo.png"
+              className="tap mt-1 inline-block text-xs font-semibold text-[var(--day)]"
+            >
+              Download hawerz logo
+            </a>
+          </div>
+        </div>
       </div>
 
       {onPurgeCalendar ? (

@@ -8,6 +8,12 @@
   "theme_color": "#12151a",
   "icons": [
     {
+      "src": "/hawerz-logo.png",
+      "sizes": "640x640",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
       "src": "/favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
