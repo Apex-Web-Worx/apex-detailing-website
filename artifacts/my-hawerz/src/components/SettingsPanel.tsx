@@ -104,16 +104,16 @@ export function SettingsPanel({
             placeholder="Same as HAWERZ_SYNC_KEY"
           />
           <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Enter the same value as your Cursor secret{" "}
+            Publish hawerz as <span className="font-semibold">Private</span>{" "}
+            (Cursor sign-in), then enter the same Cursor secret{" "}
             <span className="font-mono text-[10px]">HAWERZ_SYNC_KEY</span>{" "}
-            (12+ characters) on phone and desktop so both share the same hours
-            and Telegram.
+            (24+ mixed characters) on phone and desktop.
           </p>
         </label>
         {onSyncNow ? (
           <button
             type="button"
-            disabled={syncing || settings.cloudSyncKey.trim().length < 12}
+            disabled={syncing || settings.cloudSyncKey.trim().length < 24}
             onClick={() => {
               setSyncing(true);
               try {

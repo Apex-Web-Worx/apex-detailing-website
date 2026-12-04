@@ -9,7 +9,7 @@ import {
 } from "./storage";
 
 export const SYNC_HEADER = "x-hawerz-sync-key";
-export const MIN_SYNC_KEY_LEN = 12;
+export const MIN_SYNC_KEY_LEN = 24;
 
 export type CloudSnapshot = {
   state: AppState;
@@ -37,7 +37,10 @@ export async function fetchCloudState(
       headers: authHeaders(settings),
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      // identity_required when the live app is still Public — caller shows toast.
+      return null;
+    }
     const data = (await res.json()) as {
       ok?: boolean;
       state?: unknown;

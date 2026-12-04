@@ -1,13 +1,16 @@
 /**
- * Cloud hours vault — zero static imports (host breaks on ../server imports).
- * One vault keyed by HAWERZ_SYNC_KEY. Durable store via Neon HTTP (no TCP pg).
+ * Cloud hours vault for the signed-in Cursor viewer.
+ * Auth = Cursor identity (requireIdentity) + HAWERZ_SYNC_KEY.
+ * No ../server imports (host crashes on those). Neon HTTP for durable SQL.
  */
+
+import { requireIdentity } from "../cursor/identity";
 
 export const runtime = "nodejs";
 
 const SYNC_HEADER = "x-hawerz-sync-key";
+const MIN_SYNC_KEY_LEN = 24;
 const MAX_STATE_BYTES = 200_000;
-const rateBuckets = new Map<string, number[]>();
 
 type SqlFn = {
   query: (
@@ -22,6 +25,8 @@ const mem = new Map<
   string,
   { payload: Record<string, unknown>; version: number; updatedAt: string }
 >();
+const memOwners = new Map<string, string>();
+const memRate = new Map<string, number[]>();
 
 function env(name: string): string {
   try {
@@ -129,36 +134,27 @@ function readSyncKey(request: Request): string {
   );
 }
 
+function syncKeyStrong(key: string): boolean {
+  if (key.length < MIN_SYNC_KEY_LEN) return false;
+  if (/^(.)\1+$/.test(key)) return false;
+  if (/^(0123456789|password|hawerz|synckey)/i.test(key)) return false;
+  const classes =
+    (/[a-z]/.test(key) ? 1 : 0) +
+    (/[A-Z]/.test(key) ? 1 : 0) +
+    (/\d/.test(key) ? 1 : 0) +
+    (/[^A-Za-z0-9]/.test(key) ? 1 : 0);
+  return classes >= 2;
+}
+
 function syncOk(request: Request): boolean {
   const expected = env("HAWERZ_SYNC_KEY");
   const provided = readSyncKey(request);
-  if (!expected || expected.length < 12 || !provided) return false;
+  if (!expected || !syncKeyStrong(expected) || !provided) return false;
   return safeEqual(provided, expected);
 }
 
 function vaultId(): string {
   return sha256Hex(`hawerz-state-v1:${env("HAWERZ_SYNC_KEY")}`).slice(0, 40);
-}
-
-function originOk(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  const referer = request.headers.get("referer");
-  if (!origin && !referer) return false;
-  const reqHost = new URL(request.url).host;
-  const check = (raw: string) => {
-    try {
-      const host = new URL(raw).host;
-      if (host === reqHost) return true;
-      if (host === "localhost" || host === "127.0.0.1") return true;
-      if (host.endsWith(".apps.grok.bot") || host === "apps.grok.bot") return true;
-      return false;
-    } catch {
-      return false;
-    }
-  };
-  if (origin && check(origin)) return true;
-  if (referer && check(referer)) return true;
-  return false;
 }
 
 function clientIp(request: Request): string {
@@ -167,30 +163,133 @@ function clientIp(request: Request): string {
   return "unknown";
 }
 
-function rateOk(key: string, limit: number, windowMs = 60_000): boolean {
+function rateMem(key: string, limit: number, windowMs = 60_000): boolean {
   const now = Date.now();
-  const prev = rateBuckets.get(key) || [];
+  const prev = memRate.get(key) || [];
   const next = prev.filter((t) => now - t < windowMs);
   if (next.length >= limit) {
-    rateBuckets.set(key, next);
+    memRate.set(key, next);
     return false;
   }
   next.push(now);
-  rateBuckets.set(key, next);
+  memRate.set(key, next);
+  return true;
+}
+
+async function getSql(): Promise<SqlFn | null> {
+  const databaseUrl = env("DATABASE_URL");
+  if (!databaseUrl || sqlFailed) return null;
+  if (sqlFn) return sqlFn;
+  try {
+    const mod = await import("@neondatabase/serverless");
+    const client = mod.neon(databaseUrl);
+    sqlFn = {
+      query: async (text, params = []) =>
+        (await client.query(text, params)) as Record<string, unknown>[],
+    };
+    return sqlFn;
+  } catch {
+    sqlFailed = true;
+    return null;
+  }
+}
+
+async function sql(
+  text: string,
+  params: unknown[] = [],
+): Promise<Record<string, unknown>[] | null> {
+  const client = await getSql();
+  if (!client) return null;
+  return client.query(text, params);
+}
+
+async function ensureSchema(): Promise<boolean> {
+  const ok = await sql(`create table if not exists app_state (
+    id text primary key,
+    payload jsonb not null,
+    version bigint not null default 1,
+    updated_at timestamptz not null default now()
+  )`);
+  if (ok === null) return false;
+  await sql(`create table if not exists api_rate_limits (
+    id text primary key,
+    hit_count integer not null default 0,
+    window_start timestamptz not null default now()
+  )`);
+  await sql(`create table if not exists vault_owner (
+    vault_id text primary key,
+    owner_sub text not null,
+    updated_at timestamptz not null default now()
+  )`);
+  return true;
+}
+
+async function rateLimitGlobal(
+  id: string,
+  limit: number,
+  windowMs = 60_000,
+): Promise<boolean> {
+  const ready = await ensureSchema();
+  if (!ready) return rateMem(id, limit, windowMs);
+  const rows = await sql(
+    "select hit_count, window_start from api_rate_limits where id = $1",
+    [id],
+  );
+  if (!rows) return rateMem(id, limit, windowMs);
+  const now = Date.now();
+  const row = rows[0];
+  if (!row) {
+    await sql(
+      `insert into api_rate_limits (id, hit_count, window_start)
+       values ($1, 1, now())
+       on conflict (id) do nothing`,
+      [id],
+    );
+    return true;
+  }
+  const start =
+    row.window_start instanceof Date
+      ? row.window_start.getTime()
+      : Date.parse(String(row.window_start));
+  const count = Number(row.hit_count) || 0;
+  if (!Number.isFinite(start) || now - start >= windowMs) {
+    await sql(
+      `update api_rate_limits set hit_count = 1, window_start = now() where id = $1`,
+      [id],
+    );
+    return true;
+  }
+  if (count >= limit) return false;
+  await sql(`update api_rate_limits set hit_count = hit_count + 1 where id = $1`, [
+    id,
+  ]);
   return true;
 }
 
 function cors(request: Request): Record<string, string> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    "Cache-Control": "no-store",
+    "Cache-Control": "private, no-store",
     "Access-Control-Allow-Headers": `Content-Type, ${SYNC_HEADER}, Authorization`,
     "Access-Control-Allow-Methods": "GET, PUT, POST, OPTIONS",
   };
   const origin = request.headers.get("origin");
-  if (origin && originOk(request)) {
-    headers["Access-Control-Allow-Origin"] = origin;
-    headers["Vary"] = "Origin";
+  if (origin) {
+    try {
+      const host = new URL(origin).host;
+      const reqHost = new URL(request.url).host;
+      if (
+        host === reqHost ||
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host.endsWith(".apps.grok.bot")
+      ) {
+        headers["Access-Control-Allow-Origin"] = origin;
+        headers["Vary"] = "Origin";
+      }
+    } catch {
+      /* ignore */
+    }
   }
   return headers;
 }
@@ -203,20 +302,36 @@ function json(
   return Response.json(body, { status, headers: cors(request) });
 }
 
-function gate(
+async function gate(
   request: Request,
   bucket: string,
   limit: number,
-): Response | null {
+): Promise<Response | { sub: string }> {
   const ip = clientIp(request);
-  if (!rateOk(`pre:${bucket}:${ip}`, Math.max(limit * 4, 40))) {
+  if (!(await rateLimitGlobal(`pre:${bucket}:${ip}`, Math.max(limit * 4, 40)))) {
     return json(request, 429, { ok: false, error: "rate_limited" });
   }
-  if (!originOk(request)) {
-    return json(request, 403, { ok: false, error: "forbidden_origin" });
+
+  const identity = await requireIdentity(request);
+  if (identity instanceof Response) {
+    return json(request, 401, {
+      ok: false,
+      error: "identity_required",
+      hint: "publish_private_or_team",
+    });
   }
-  if (!env("HAWERZ_SYNC_KEY") || env("HAWERZ_SYNC_KEY").length < 12) {
-    return json(request, 503, { ok: false, error: "sync_key_unset" });
+  if (identity.stage === "preview") {
+    // Preview host must not read/write production vault.
+    return json(request, 403, { ok: false, error: "preview_blocked" });
+  }
+
+  const expected = env("HAWERZ_SYNC_KEY");
+  if (!expected || !syncKeyStrong(expected)) {
+    return json(request, 503, {
+      ok: false,
+      error: "sync_key_unset",
+      hint: "use_24plus_mixed_chars",
+    });
   }
   if (!syncOk(request)) {
     return json(request, 401, {
@@ -225,8 +340,64 @@ function gate(
       hint: "set_sync_key_in_settings",
     });
   }
-  if (!rateOk(`${bucket}:${ip}`, limit)) {
+  if (!(await rateLimitGlobal(`${bucket}:${ip}`, limit))) {
     return json(request, 429, { ok: false, error: "rate_limited" });
+  }
+  if (!(await rateLimitGlobal(`${bucket}:vault`, limit))) {
+    return json(request, 429, { ok: false, error: "rate_limited" });
+  }
+  if (!(await rateLimitGlobal(`${bucket}:sub:${identity.sub}`, limit))) {
+    return json(request, 429, { ok: false, error: "rate_limited" });
+  }
+  return { sub: identity.sub };
+}
+
+async function assertOwner(sub: string): Promise<Response | null> {
+  const id = vaultId();
+  const ready = await ensureSchema();
+  if (!ready) {
+    const existing = memOwners.get(id);
+    if (!existing) {
+      memOwners.set(id, sub);
+      return null;
+    }
+    if (existing !== sub) {
+      return Response.json(
+        { ok: false, error: "wrong_owner" },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    return null;
+  }
+  const rows = await sql(
+    "select owner_sub from vault_owner where vault_id = $1",
+    [id],
+  );
+  const owner = rows?.[0]?.owner_sub;
+  if (!owner) {
+    await sql(
+      `insert into vault_owner (vault_id, owner_sub, updated_at)
+       values ($1, $2, now())
+       on conflict (vault_id) do nothing`,
+      [id, sub],
+    );
+    const again = await sql(
+      "select owner_sub from vault_owner where vault_id = $1",
+      [id],
+    );
+    if (again?.[0] && String(again[0].owner_sub) !== sub) {
+      return Response.json(
+        { ok: false, error: "wrong_owner" },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    return null;
+  }
+  if (String(owner) !== sub) {
+    return Response.json(
+      { ok: false, error: "wrong_owner" },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
   return null;
 }
@@ -302,46 +473,6 @@ function destinySeed(): Record<string, unknown> {
   };
 }
 
-async function getSql(): Promise<SqlFn | null> {
-  const databaseUrl = env("DATABASE_URL");
-  if (!databaseUrl || sqlFailed) return null;
-  if (sqlFn) return sqlFn;
-  try {
-    const mod = await import("@neondatabase/serverless");
-    const neon = mod.neon;
-    const client = neon(databaseUrl);
-    sqlFn = {
-      query: async (text, params = []) => {
-        const rows = await client.query(text, params);
-        return rows as Record<string, unknown>[];
-      },
-    };
-    return sqlFn;
-  } catch {
-    sqlFailed = true;
-    return null;
-  }
-}
-
-async function sql(
-  text: string,
-  params: unknown[] = [],
-): Promise<Record<string, unknown>[] | null> {
-  const client = await getSql();
-  if (!client) return null;
-  return client.query(text, params);
-}
-
-async function ensureTable(): Promise<boolean> {
-  const rows = await sql(`create table if not exists app_state (
-    id text primary key,
-    payload jsonb not null,
-    version bigint not null default 1,
-    updated_at timestamptz not null default now()
-  )`);
-  return rows !== null;
-}
-
 async function readRow(
   id: string,
 ): Promise<{
@@ -349,10 +480,8 @@ async function readRow(
   version: number;
   updatedAt: string;
 } | null> {
-  const ready = await ensureTable();
-  if (!ready) {
-    return mem.get(id) || null;
-  }
+  const ready = await ensureSchema();
+  if (!ready) return mem.get(id) || null;
   const rows = await sql(
     "select payload, version, updated_at from app_state where id = $1",
     [id],
@@ -380,7 +509,7 @@ async function writeRow(
   version: number,
 ): Promise<string> {
   const updatedAt = new Date().toISOString();
-  const ready = await ensureTable();
+  const ready = await ensureSchema();
   if (!ready) {
     mem.clear();
     mem.set(id, { payload, version, updatedAt });
@@ -389,9 +518,7 @@ async function writeRow(
   const countRows = await sql("select count(*)::text as n from app_state");
   const count = Number(countRows?.[0]?.n || 0);
   const existing = await readRow(id);
-  if (!existing && count >= 1) {
-    throw new Error("vault_cap");
-  }
+  if (!existing && count >= 1) throw new Error("vault_cap");
   if (!existing) {
     await sql(
       `insert into app_state (id, payload, version, updated_at)
@@ -426,18 +553,16 @@ async function ensureSeeded(id: string) {
 }
 
 export async function OPTIONS(request: Request): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: cors(request),
-  });
+  return new Response(null, { status: 204, headers: cors(request) });
 }
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    const denied = gate(request, "state-get", 60);
-    if (denied) return denied;
-    const id = vaultId();
-    const row = await ensureSeeded(id);
+    const gated = await gate(request, "state-get", 60);
+    if (gated instanceof Response) return gated;
+    const ownerDenied = await assertOwner(gated.sub);
+    if (ownerDenied) return ownerDenied;
+    const row = await ensureSeeded(vaultId());
     return json(request, 200, {
       ok: true,
       version: row.version,
@@ -455,8 +580,10 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function PUT(request: Request): Promise<Response> {
   try {
-    const denied = gate(request, "state-put", 40);
-    if (denied) return denied;
+    const gated = await gate(request, "state-put", 40);
+    if (gated instanceof Response) return gated;
+    const ownerDenied = await assertOwner(gated.sub);
+    if (ownerDenied) return ownerDenied;
 
     const contentLength = Number(request.headers.get("content-length") || 0);
     if (contentLength > MAX_STATE_BYTES) {

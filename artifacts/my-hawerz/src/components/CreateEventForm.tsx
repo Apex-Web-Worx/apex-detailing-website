@@ -1,8 +1,15 @@
-import { Loader2, MapPin, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { searchAddress, type GeocodeHit } from "@/lib/geocode";
+import { MapPin, Plus } from "lucide-react";
+import { useState } from "react";
 import type { EventPlaceInput } from "@/lib/hours";
 import { shortTimeZoneLabel } from "@/lib/tz";
+
+function deviceTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+}
 
 export type NewEventPlace = EventPlaceInput;
 
@@ -14,64 +21,28 @@ export function CreateEventForm({
   const [name, setName] = useState("");
   const [query, setQuery] = useState("");
   const [place, setPlace] = useState<EventPlaceInput | null>(null);
-  const [hits, setHits] = useState<GeocodeHit[]>([]);
-  const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const searchSeq = useRef(0);
 
-  useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2) {
-      setHits([]);
-      setSearching(false);
+  function applyTypedPlace() {
+    const address = query.trim();
+    if (address.length < 2) {
+      setPlace(null);
       return;
     }
-    if (place && q === place.address.trim()) {
-      setHits([]);
-      return;
-    }
-
-    const seq = ++searchSeq.current;
-    setSearching(true);
-    setError(null);
-    const timer = window.setTimeout(async () => {
-      try {
-        const results = await searchAddress(q);
-        if (seq !== searchSeq.current) return;
-        setHits(results);
-        if (results.length === 0) {
-          setError("No places found — try city or street");
-        }
-      } catch (err) {
-        if (seq !== searchSeq.current) return;
-        setError(err instanceof Error ? err.message : "Search failed");
-        setHits([]);
-      } finally {
-        if (seq === searchSeq.current) setSearching(false);
-      }
-    }, 350);
-
-    return () => window.clearTimeout(timer);
-  }, [query, place]);
-
-  function pickHit(hit: GeocodeHit) {
-    const next: EventPlaceInput = {
-      name: hit.label.split(",")[0]?.trim() || hit.label,
-      address: hit.label,
-      lat: hit.lat,
-      lng: hit.lng,
-      timeZone: hit.timeZone || "",
-    };
-    setPlace(next);
-    setQuery(hit.label);
-    setHits([]);
-    setError(null);
+    const timeZone = deviceTimeZone();
+    setPlace({
+      name: address.split(",")[0]?.trim() || address,
+      address,
+      // Pin coords later with “use my location” — never geocode off-device.
+      lat: Number.NaN,
+      lng: Number.NaN,
+      timeZone,
+    });
   }
 
   function clearPlace() {
     setPlace(null);
     setQuery("");
-    setHits([]);
     setError(null);
   }
 
@@ -82,8 +53,20 @@ export function CreateEventForm({
       setError("Name the event");
       return;
     }
+    if (query.trim().length >= 2 && !place) applyTypedPlace();
+    const nextPlace =
+      place ||
+      (query.trim().length >= 2
+        ? {
+            name: query.trim().split(",")[0]?.trim() || query.trim(),
+            address: query.trim(),
+            lat: Number.NaN,
+            lng: Number.NaN,
+            timeZone: deviceTimeZone(),
+          }
+        : null);
     setError(null);
-    onCreate(trimmed, place);
+    onCreate(trimmed, nextPlace);
     setName("");
     clearPlace();
   }
@@ -116,45 +99,19 @@ export function CreateEventForm({
               setQuery(e.target.value);
               if (place) setPlace(null);
             }}
+            onBlur={applyTypedPlace}
             placeholder="Where is this event?"
-            autoComplete="off"
-            enterKeyHint="search"
+            autoComplete="street-address"
+            enterKeyHint="done"
             aria-label="City or address"
           />
-          {searching ? (
-            <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-[var(--muted)]" />
-          ) : null}
+          <MapPin className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
         </div>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
-          Optional — sets timezone and calendar location. Typing here sends the
-          search text (not your live GPS) to Open-Meteo and Photon map lookup
-          services so we can resolve the place.
+          Optional — stays on this device. Timezone uses your phone/computer
+          clock; pin the map later with your location if you want a geofence.
         </p>
       </div>
-
-      {hits.length > 0 ? (
-        <ul className="max-h-48 space-y-1 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/70 p-1">
-          {hits.map((hit) => (
-            <li key={hit.id}>
-              <button
-                type="button"
-                onClick={() => pickHit(hit)}
-                className="tap flex w-full items-start gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/5"
-              >
-                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--day)]" />
-                <span className="min-w-0">
-                  <span className="block">{hit.label}</span>
-                  {hit.timeZone ? (
-                    <span className="text-[11px] text-[var(--muted)]">
-                      {hit.timeZone} · {shortTimeZoneLabel(hit.timeZone)}
-                    </span>
-                  ) : null}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
 
       {place ? (
         <div className="rounded-xl bg-[var(--bg-0)]/60 px-3 py-2 text-xs text-[var(--muted)]">

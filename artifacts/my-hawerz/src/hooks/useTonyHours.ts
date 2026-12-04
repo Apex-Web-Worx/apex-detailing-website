@@ -173,9 +173,9 @@ export function useTonyHours() {
 
   const syncNow = useCallback(async () => {
     const key = effectiveSyncKey(stateRef.current.settings);
-    if (!key || key.length < 12) {
+    if (!key || key.length < 24) {
       setMessage(
-        "Add your HAWERZ_SYNC_KEY in Settings (12+ chars) to sync phone ↔ desktop",
+        "Add HAWERZ_SYNC_KEY in Settings (24+ mixed chars), with hawerz published Private",
       );
       return;
     }
@@ -183,7 +183,7 @@ export function useTonyHours() {
     const snap = await pullAndReconcile(true);
     if (!snap) {
       setMessage(
-        "Sync failed — check the sync key matches HAWERZ_SYNC_KEY, then try again",
+        "Sync failed — use Private publish + matching HAWERZ_SYNC_KEY, then try again",
       );
       return;
     }
@@ -203,7 +203,7 @@ export function useTonyHours() {
 
     void (async () => {
       const key = effectiveSyncKey(stateRef.current.settings);
-      if (!key || key.length < 12) {
+      if (!key || key.length < 24) {
         cloudReadyRef.current = true;
         return;
       }
@@ -274,8 +274,10 @@ export function useTonyHours() {
         name: name.trim() || "Untitled event",
         workplaceName: place?.name || "Workplace",
         workplaceAddress: place?.address || null,
-        workplaceLat: place?.lat ?? null,
-        workplaceLng: place?.lng ?? null,
+        workplaceLat:
+          place && Number.isFinite(place.lat) ? place.lat : null,
+        workplaceLng:
+          place && Number.isFinite(place.lng) ? place.lng : null,
         workplaceTimeZone: place?.timeZone || null,
         workplaceRadiusMeters: prev.settings.workplace.radiusMeters,
         days,
