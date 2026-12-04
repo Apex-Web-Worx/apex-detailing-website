@@ -455,12 +455,16 @@ function scrub(state: Record<string, unknown>): Record<string, unknown> {
 
 
 /**
- * Non-destructive merge for server writes: a stale client must not delete
- * events/days that already exist in cloud storage.
+ * Merge for server writes:
+ * - Fresh clients (version >= cloud): honor deletes — incoming event/day
+ *   membership is authoritative so mobile deletes stick.
+ * - Stale clients (version behind cloud): never delete; union only.
  */
-function mergeStateNonDestructive(
+function mergeStateForWrite(
   current: Record<string, unknown>,
   incoming: Record<string, unknown>,
+  clientVersion: number,
+  cloudVersion: number,
 ): Record<string, unknown> {
   const curEvents = Array.isArray(current.events)
     ? (current.events as Array<Record<string, unknown>>)
@@ -469,16 +473,26 @@ function mergeStateNonDestructive(
     ? (incoming.events as Array<Record<string, unknown>>)
     : [];
 
+  const stale =
+    Number.isFinite(clientVersion) &&
+    clientVersion > 0 &&
+    clientVersion < cloudVersion;
+
   const byId = new Map<string, Record<string, unknown>>();
-  for (const ev of curEvents) {
-    const id = typeof ev?.id === "string" ? ev.id : "";
-    if (id) byId.set(id, { ...ev });
+  if (stale) {
+    for (const ev of curEvents) {
+      const id = typeof ev?.id === "string" ? ev.id : "";
+      if (id) byId.set(id, { ...ev });
+    }
   }
 
   for (const ev of inEvents) {
     const id = typeof ev?.id === "string" ? ev.id : "";
     if (!id) continue;
-    const prev = byId.get(id);
+    const prev = byId.get(id) ||
+      (stale
+        ? undefined
+        : curEvents.find((e) => e?.id === id));
     if (!prev) {
       byId.set(id, { ...ev });
       continue;
@@ -490,14 +504,21 @@ function mergeStateNonDestructive(
       ? (ev.days as Array<Record<string, unknown>>)
       : [];
     const dayById = new Map<string, Record<string, unknown>>();
-    for (const d of prevDays) {
-      const did = typeof d?.id === "string" ? d.id : "";
-      if (did) dayById.set(did, { ...d });
+    // Fresh writes: incoming day list is authoritative (deletes stick).
+    // Stale writes: keep union of days.
+    if (stale) {
+      for (const d of prevDays) {
+        const did = typeof d?.id === "string" ? d.id : "";
+        if (did) dayById.set(did, { ...d });
+      }
     }
     for (const d of nextDays) {
       const did = typeof d?.id === "string" ? d.id : "";
       if (!did) continue;
-      const pd = dayById.get(did);
+      const pd = dayById.get(did) ||
+        (!stale
+          ? prevDays.find((x) => x?.id === did)
+          : undefined);
       dayById.set(did, pd ? { ...pd, ...d } : { ...d });
     }
     byId.set(id, {
@@ -510,14 +531,20 @@ function mergeStateNonDestructive(
   const incomingOrder = inEvents
     .map((e) => (typeof e?.id === "string" ? e.id : ""))
     .filter(Boolean);
-  const existingOnly = [...byId.keys()].filter((id) => !incomingOrder.includes(id));
+  const existingOnly = stale
+    ? [...byId.keys()].filter((id) => !incomingOrder.includes(id))
+    : [];
   const events = [...incomingOrder, ...existingOnly]
     .map((id) => byId.get(id))
     .filter((e): e is Record<string, unknown> => Boolean(e));
 
   const activeEventId =
-    (typeof incoming.activeEventId === "string" && incoming.activeEventId) ||
-    (typeof current.activeEventId === "string" && current.activeEventId) ||
+    (typeof incoming.activeEventId === "string" &&
+      events.some((e) => e.id === incoming.activeEventId) &&
+      incoming.activeEventId) ||
+    (typeof current.activeEventId === "string" &&
+      events.some((e) => e.id === current.activeEventId) &&
+      current.activeEventId) ||
     (events[0]?.id as string | undefined) ||
     null;
 
@@ -527,7 +554,9 @@ function mergeStateNonDestructive(
     events,
     activeEventId,
     activeDayId:
-      incoming.activeDayId ?? current.activeDayId ?? null,
+      incoming.activeDayId ??
+      (activeEventId === current.activeEventId ? current.activeDayId : null) ??
+      null,
   };
 }
 
@@ -753,11 +782,16 @@ export async function PUT(request: Request): Promise<Response> {
 
     const id = vaultIdFor(gated.sub);
     const current = await readOrInitVault(id);
-    const mergedState = mergeStateNonDestructive(current.payload, body.state);
     const clientVersion =
       typeof body.version === "number" && Number.isFinite(body.version)
         ? body.version
         : 0;
+    const mergedState = mergeStateForWrite(
+      current.payload,
+      body.state,
+      clientVersion,
+      current.version,
+    );
     const nextVersion = Math.max(current.version, clientVersion) + 1;
     const updatedAt = await writeRow(id, mergedState, nextVersion);
     return json(request, 200, {

@@ -132,6 +132,8 @@ export function useTonyHours() {
   const cloudReadyRef = useRef(false);
   const applyingCloudRef = useRef(false);
   const pushTimerRef = useRef<number | null>(null);
+  /** Pause background pull briefly after local deletes so cloud can't resurrect them. */
+  const suppressPullUntilRef = useRef(0);
 
   useEffect(() => {
     saveState(state);
@@ -151,6 +153,13 @@ export function useTonyHours() {
 
   const pullAndReconcile = useCallback(
     async (force = false) => {
+      if (!force && Date.now() < suppressPullUntilRef.current) {
+        return { ok: true as const, snap: {
+          state: stateRef.current,
+          version: cloudVersionRef.current,
+          updatedAt: new Date().toISOString(),
+        }};
+      }
       const fetched = await fetchCloudState(stateRef.current.settings);
       if (!fetched.ok) return fetched;
       const snap = fetched.snap;
@@ -1360,13 +1369,34 @@ export function useTonyHours() {
 
   const deleteEvent = useCallback((id: string) => {
     if (loadLastEventId() === id) saveLastEventId(null);
-    setState((prev) => ({
-      ...prev,
-      events: prev.events.filter((e) => e.id !== id),
-      activeEventId: prev.activeEventId === id ? null : prev.activeEventId,
-      activeDayId: prev.activeEventId === id ? null : prev.activeDayId,
-    }));
     setPendingCalendar((cur) => (cur?.eventId === id ? null : cur));
+    // Block background pulls while we flush the delete to cloud.
+    suppressPullUntilRef.current = Date.now() + 8_000;
+    if (pushTimerRef.current) {
+      window.clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+    }
+    setState((prev) => {
+      const next = {
+        ...prev,
+        events: prev.events.filter((e) => e.id !== id),
+        activeEventId: prev.activeEventId === id ? null : prev.activeEventId,
+        activeDayId: prev.activeEventId === id ? null : prev.activeDayId,
+      };
+      // Push immediately so cloud matches before the next poll.
+      void (async () => {
+        const pushed = await pushCloudState(next, cloudVersionRef.current);
+        if (pushed.ok) {
+          cloudVersionRef.current = pushed.version;
+          setMessage("Event deleted and synced");
+        } else {
+          setMessage(
+            `Deleted locally — cloud sync failed (${pushed.error}). Tap Sync hours now.`,
+          );
+        }
+      })();
+      return next;
+    });
   }, []);
 
   const pushDayToCalendar = useCallback((eventId: string, dayId: string) => {
