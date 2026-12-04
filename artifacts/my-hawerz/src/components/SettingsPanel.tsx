@@ -29,7 +29,8 @@ export function SettingsPanel({
       <div>
         <h2 className="font-display text-xl">Settings</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">
-          City and timezone are set when you create each event.
+          hawerz preferences — city and timezone are set when you create each
+          event.
         </p>
       </div>
 

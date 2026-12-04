@@ -1,3 +1,5 @@
+import { BrandMark } from "@/components/BrandMark";
+
 export type HourAlertChoice = {
   eventId: string;
   dayId: string;
@@ -28,6 +30,7 @@ export function HourAlertPrompt({
       aria-labelledby="hour-alert-title"
     >
       <div className="glass w-full max-w-lg rounded-[1.75rem] border border-[var(--live)]/40 p-5 shadow-2xl">
+        <BrandMark size="sm" className="mb-4" />
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--live)]">
           Hour check
         </p>

@@ -1,7 +1,7 @@
 {
-  "name": "My hawerz",
-  "short_name": "My hawerz",
-  "description": "Track work hours at Tony by location. Night band 10pm–6am. Sync to calendar.",
+  "name": "hawerz",
+  "short_name": "hawerz",
+  "description": "Clock shifts by day. Night hours, calendar sync, Telegram check-ins.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#12151a",

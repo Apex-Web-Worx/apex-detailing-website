@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { BrandHero, BrandMark } from "@/components/BrandMark";
 import { CreateEventForm } from "@/components/CreateEventForm";
 import { EventClockPage } from "@/components/EventClockPage";
 import { EventList } from "@/components/EventList";
@@ -172,13 +173,16 @@ export default function App() {
     return (
       <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
         {hourPrompt}
-        <button
-          type="button"
-          onClick={leaveSettings}
-          className="tap mb-3 inline-flex min-h-11 items-center gap-2 px-1 text-sm font-semibold text-[var(--muted)]"
-        >
-          ← Back
-        </button>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <BrandMark size="md" />
+          <button
+            type="button"
+            onClick={leaveSettings}
+            className="tap inline-flex min-h-11 items-center gap-2 px-1 text-sm font-semibold text-[var(--muted)]"
+          >
+            ← Back
+          </button>
+        </div>
         <SettingsPanel
           settings={tracker.settings}
           onChange={tracker.updateSettings}
@@ -211,17 +215,7 @@ export default function App() {
   return (
     <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
       {hourPrompt}
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <img
-            src="/hawerz-logo.png"
-            alt="hawerz"
-            width={40}
-            height={40}
-            className="h-10 w-10 rounded-xl object-cover"
-          />
-          <span className="font-display text-xl tracking-tight">hawerz</span>
-        </div>
+      <div className="mb-3 flex justify-end">
         <button
           type="button"
           onClick={openSettings}
@@ -231,6 +225,9 @@ export default function App() {
           Settings
         </button>
       </div>
+
+      <BrandHero weekLabel={formatDuration(weekSplit.totalMs)} />
+
       {tracker.pendingCalendarEvent ? (
         <motion.div
           initial={{ opacity: 0, y: -8 }}
@@ -284,22 +281,19 @@ export default function App() {
       ) : null}
 
       <motion.section
-        initial={{ opacity: 0, y: 14 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-        className="hero-panel mb-5 overflow-hidden rounded-[1.75rem] px-5 pb-5 pt-6"
+        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.06 }}
+        className="hero-panel mb-5 overflow-hidden rounded-[1.75rem] px-5 pb-5 pt-5"
       >
         <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[var(--muted)]">
-          This week
+          Week split
         </p>
-        <p className="font-mono-num mt-3 text-[2.75rem] font-semibold leading-none tracking-tight">
-          {formatDuration(weekSplit.totalMs)}
-        </p>
-        <p className="mt-2 text-sm text-[var(--muted)]">
-          {formatHoursDecimal(weekSplit.totalMs)} hours
+        <p className="font-mono-num mt-2 text-[2rem] font-semibold leading-none tracking-tight">
+          {formatHoursDecimal(weekSplit.totalMs)} h
         </p>
 
-        <div className="mt-5 flex h-2 overflow-hidden rounded-full bg-black/35">
+        <div className="mt-4 flex h-2 overflow-hidden rounded-full bg-black/35">
           <motion.div
             className="bg-[var(--day)]"
             initial={{ width: 0 }}

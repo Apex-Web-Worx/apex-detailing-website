@@ -121,6 +121,27 @@ body::before {
   backdrop-filter: blur(16px);
 }
 
+.brand-hero {
+  background:
+    linear-gradient(
+      155deg,
+      color-mix(in srgb, #0e141c 55%, transparent) 0%,
+      color-mix(in srgb, var(--bg-1) 88%, transparent) 48%,
+      color-mix(in srgb, var(--night) 12%, transparent) 100%
+    ),
+    radial-gradient(
+      80% 70% at 100% 0%,
+      color-mix(in srgb, #45d59a 18%, transparent),
+      transparent 60%
+    ),
+    var(--bg-1);
+  border: 1px solid color-mix(in srgb, #45d59a 28%, var(--line));
+  box-shadow:
+    0 24px 56px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(18px);
+}
+
 .safe-pad {
   padding-left: max(0.75rem, env(safe-area-inset-left));
   padding-right: max(0.75rem, env(safe-area-inset-right));

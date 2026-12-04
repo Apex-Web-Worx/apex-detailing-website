@@ -1,5 +1,6 @@
 import { ArrowLeft, ChevronDown, Play, Settings, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { BrandMark } from "@/components/BrandMark";
 import { HourMeter } from "@/components/HourMeter";
 import { RangeCalendar } from "@/components/RangeCalendar";
 import { useNow } from "@/hooks/useNow";
@@ -145,16 +146,19 @@ export function EventClockPage({
           <ArrowLeft className="h-4 w-4" />
           Events
         </button>
+        <BrandMark size="sm" />
         {onOpenSettings ? (
           <button
             type="button"
             onClick={onOpenSettings}
             className="tap inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--line)] px-3 text-sm font-semibold"
+            aria-label="Settings"
           >
             <Settings className="h-4 w-4" />
-            Settings
           </button>
-        ) : null}
+        ) : (
+          <span className="w-11" />
+        )}
       </div>
 
       <header className="mb-4">
