@@ -1,6 +1,6 @@
 /**
  * Background hour alerts when hawerz is closed.
- * Auth = HAWERZ_CRON_SECRET (or HAWERZ_SYNC_KEY fallback) — never Cursor cookies.
+ * Auth = HAWERZ_CRON_SECRET only (never HAWERZ_SYNC_KEY, never Cursor cookies).
  * Uses each vault's saved telegramChatId only (no client-supplied chat ids).
  */
 
@@ -66,9 +66,7 @@ function cronSecretOk(request: Request): boolean {
   const header = (request.headers.get("x-hawerz-cron") || "").trim();
   const provided = bearer || header;
   if (!provided || provided.length < 16) return false;
-  const primary = env("HAWERZ_CRON_SECRET");
-  const fallback = env("HAWERZ_SYNC_KEY");
-  const expected = primary || fallback;
+  const expected = env("HAWERZ_CRON_SECRET");
   if (!expected || expected.length < 16) return false;
   if (provided.length !== expected.length) return false;
   let diff = 0;

@@ -1,7 +1,6 @@
 # Fire hawerz Telegram 10h/14h alerts even when the phone app is closed.
-# Every ~2 minutes POSTs /api/alerts-tick with HAWERZ_CRON_SECRET
-# (or the same value as HAWERZ_SYNC_KEY). Add that secret under
-# Repo Settings → Secrets and variables → Actions.
+# Every ~2 minutes POSTs /api/alerts-tick with HAWERZ_CRON_SECRET only.
+# Add that secret under Repo Settings → Secrets and variables → Actions.
 name: hawerz alerts tick
 
 on:

@@ -807,14 +807,6 @@ function payloadScore(payload: Record<string, unknown> | null | undefined): numb
   return real * 10_000 + timed * 100 + days * 10 + demo;
 }
 
-function legacyVaultCandidateIds(pepper: string): string[] {
-  return [
-    "main",
-    sha256Hex(`hawerz-state-v1:${pepper}`).slice(0, 40),
-    sha256Hex(`hawerz-vault-v2:${pepper}`).slice(0, 40),
-  ];
-}
-
 function eventIdsInPayload(payload: Record<string, unknown>): string[] {
   const events = Array.isArray(payload.events) ? payload.events : [];
   const ids: string[] = [];
@@ -851,13 +843,13 @@ function refuseSparseOverwrite(
 }
 
 /**
- * Identity vaults (v3) left older sync-key / pepper rows behind. When the
- * current vault is empty, adopt the richest *allowed* legacy payload:
- * - explicit global pre-identity ids only (main / state-v1 / vault-v2), or
- * - other app_state rows already owned by this same Cursor sub.
- * Never scan arbitrary recent rows — that leaked teammates' hours.
+ * When the current identity vault is empty/sparse, adopt only from other
+ * app_state rows already bound to this same Cursor sub in vault_owner.
+ * Never adopt global pre-identity ids (main / state-v1 / vault-v2) or any
+ * unowned row — those were shared deployment vaults and would copy another
+ * user's hours into a new teammate on multi-user private apps.
  */
-async function findRichestLegacyVault(
+async function findRichestOwnedLegacyVault(
   excludeId: string,
   ownerSub: string,
 ): Promise<{
@@ -866,8 +858,7 @@ async function findRichestLegacyVault(
   updatedAt: string;
   id: string;
 } | null> {
-  const pepper = syncPepper();
-  if (!pepper || !ownerSub) return null;
+  if (!ownerSub) return null;
 
   type Cand = {
     payload: Record<string, unknown>;
@@ -892,7 +883,7 @@ async function findRichestLegacyVault(
     }
   };
 
-  const allowedIds = new Set(legacyVaultCandidateIds(pepper));
+  const ownedIds = new Set<string>();
 
   if (hasDatabase()) {
     const owned = await sql(
@@ -903,16 +894,16 @@ async function findRichestLegacyVault(
       for (const row of owned) {
         const vaultId =
           typeof row.vault_id === "string" ? row.vault_id : "";
-        if (vaultId) allowedIds.add(vaultId);
+        if (vaultId) ownedIds.add(vaultId);
       }
     }
   } else {
     for (const [vaultId, sub] of memOwners.entries()) {
-      if (sub === ownerSub) allowedIds.add(vaultId);
+      if (sub === ownerSub) ownedIds.add(vaultId);
     }
   }
 
-  for (const id of allowedIds) {
+  for (const id of ownedIds) {
     if (id === excludeId) continue;
     const row = await readRow(id);
     if (row) {
@@ -933,7 +924,7 @@ async function findRichestLegacyVault(
 /**
  * Read vault row, or create an empty one. Do NOT plant Destiny demo data —
  * the client's own events (e.g. ev_mx…) are the source of truth after Sync.
- * Empty identity vaults adopt richer legacy rows left by older vault schemes.
+ * Empty identity vaults may copy only from vaults this same user already owns.
  */
 async function readOrInitVault(
   id: string,
@@ -953,7 +944,7 @@ async function readOrInitVault(
   }
 
   const currentScore = payloadScore(existing?.payload);
-  const legacy = await findRichestLegacyVault(id, ownerSub);
+  const legacy = await findRichestOwnedLegacyVault(id, ownerSub);
   const legacyScore = legacy ? payloadScore(legacy.payload) : 0;
 
   if (legacy && legacyScore > currentScore) {
