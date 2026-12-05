@@ -12,6 +12,7 @@ import {
   isAppleMobile,
   openExternalUrl,
   shouldAvoidWindowOpen,
+  shouldUseCalendarSheet,
 } from "./platform";
 
 export {
@@ -219,7 +220,8 @@ export function downloadPlaceholderIcs(event: HourEvent): boolean {
 export function openGooglePlaceholder(event: HourEvent): boolean {
   const url = buildGooglePlaceholderUrl(event);
   if (!url) return false;
-  // Mobile / PWA: stay in app — placeholder .ics instead of navigating away.
+  // Phone: never auto-open Google (steals/blanks the tab). Caller can .ics later.
+  if (shouldUseCalendarSheet()) return false;
   if (shouldAvoidWindowOpen()) {
     return downloadPlaceholderIcs(event);
   }
@@ -284,10 +286,9 @@ export function downloadIcs(event: HourEvent, day: EventDay): boolean {
 export function openGoogleCalendar(event: HourEvent, day: EventDay): boolean {
   const url = buildGoogleCalendarUrl(event, day);
   if (!url) return false;
-  // Mobile / installed PWA: window.open replaces the WebView → white screen.
-  // Prefer .ics so Calendar.app / Files open without leaving hawerz.
-  if (shouldAvoidWindowOpen()) {
-    return downloadIcs(event, day);
+  // Phone / PWA: never auto-navigate — use CalendarOfferSheet or .ics instead.
+  if (shouldUseCalendarSheet() || shouldAvoidWindowOpen()) {
+    return false;
   }
   return openExternalUrl(url);
 }

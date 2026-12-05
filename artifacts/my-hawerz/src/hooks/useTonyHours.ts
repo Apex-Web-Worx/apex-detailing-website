@@ -78,20 +78,20 @@ function applyCalendarSync(
 ): { day: EventDay; opened: boolean } {
   if (!day.startedAt || !day.endedAt) return { day, opened: false };
   let opened = false;
-  const keepInApp = shouldAvoidWindowOpen();
+  const phoneSafe = shouldUseCalendarSheet() || shouldAvoidWindowOpen();
 
   // Cancel prior .ics import (same UID) before publishing the replacement.
   if (opts.replacePrevious && day.calendarSyncedAt) {
     opened = downloadCancelIcs(event, day) || opened;
-    // Skip day-view popup on mobile — it navigates the PWA away.
-    if (opts.allowPopup && !keepInApp) {
+    // Skip day-view popup on phone — it navigates/steals the tab.
+    if (opts.allowPopup && !phoneSafe) {
       openGoogleDayView(day.calendarDate || day.startedAt?.slice(0, 10));
     }
   }
 
-  if (keepInApp) {
-    // Installed PWA: never window.open (blanks the WebView). Prefer the
-    // calendar sheet for Add/Update; here only auto-.ics when that setting is on.
+  if (phoneSafe) {
+    // Phone: never auto-open Google (white screen / stolen tab).
+    // Timed Add/Update uses CalendarOfferSheet; here only optional .ics.
     if (settings.autoDownloadIcs || opts.replacePrevious) {
       opened = downloadIcs(event, day) || opened;
     }
@@ -398,7 +398,9 @@ export function useTonyHours() {
       };
 
       let opened = false;
-      if (prev.settings.autoAddToCalendar) {
+      const phoneSafe = shouldUseCalendarSheet();
+      // Phone: never auto-open Google on Build days (was blanking/stealing the tab).
+      if (prev.settings.autoAddToCalendar && !phoneSafe) {
         opened = openGooglePlaceholder(nextEvent) || opened;
       }
       if (prev.settings.autoDownloadIcs) {
@@ -411,6 +413,10 @@ export function useTonyHours() {
         };
         setMessage(
           `Built ${days.length} day${days.length === 1 ? "" : "s"} — planned calendar block added (no times). When each day finishes, hours are added.`,
+        );
+      } else if (prev.settings.autoAddToCalendar && phoneSafe) {
+        setMessage(
+          `Built ${days.length} day${days.length === 1 ? "" : "s"} — on phone, use Add to calendar on each finished day (keeps hawerz open)`,
         );
       } else if (prev.settings.autoAddToCalendar) {
         setPendingCalendar(null);
@@ -1761,12 +1767,22 @@ export function useTonyHours() {
       setMessage("Build calendar dates first");
       return;
     }
-    let opened = openGooglePlaceholder(event);
-    if (prev.settings.autoDownloadIcs) {
-      opened = downloadPlaceholderIcs(event) || opened;
+    const phoneSafe = shouldUseCalendarSheet();
+    let opened = false;
+    if (phoneSafe) {
+      opened = downloadPlaceholderIcs(event);
+    } else {
+      opened = openGooglePlaceholder(event);
+      if (prev.settings.autoDownloadIcs) {
+        opened = downloadPlaceholderIcs(event) || opened;
+      }
     }
     if (!opened) {
-      setMessage("Could not open calendar — check pop-up blocker");
+      setMessage(
+        phoneSafe
+          ? "Could not build .ics — try again"
+          : "Could not open calendar — check pop-up blocker",
+      );
       return;
     }
     setState({
@@ -1778,7 +1794,9 @@ export function useTonyHours() {
       ),
     });
     setMessage(
-      "Planned calendar block opened (all-day, no times). Finished days add timed hours later.",
+      phoneSafe
+        ? "Planned .ics downloaded (all-day, no times). Finished days add timed hours via Add to calendar."
+        : "Planned calendar block opened (all-day, no times). Finished days add timed hours later.",
     );
   }, []);
 
