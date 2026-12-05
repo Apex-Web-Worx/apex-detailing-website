@@ -27,6 +27,21 @@ export type AppSettings = {
   invoiceTravelRate: number;
   /** Bank / payee line printed on invoices. */
   invoiceAccountInfo: string;
+  /** Phone line on Google Sheets / print invoices. */
+  invoicePhone: string;
+  /** Federal Tax ID line on invoices. */
+  invoiceTaxId: string;
+  /** BILL TO block (multiline). */
+  invoiceBillTo: string;
+  /** Short client label for sheet tab names (e.g. Tony Robbins). */
+  invoiceClientLabel: string;
+  /** Next invoice number to stamp on export. */
+  invoiceNextNumber: number;
+  /**
+   * Deployed Apps Script web-app URL bound to your invoice workbook.
+   * hawerz POSTs a new tab payload here (one spreadsheet, one tab per invoice).
+   */
+  invoiceSheetsWebhook: string;
 };
 
 export type AppState = {
@@ -238,6 +253,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoiceDayRate: 650,
   invoiceTravelRate: 225,
   invoiceAccountInfo: "",
+  invoicePhone: "",
+  invoiceTaxId: "",
+  invoiceBillTo: "",
+  invoiceClientLabel: "",
+  invoiceNextNumber: 1,
+  invoiceSheetsWebhook: "",
 };
 
 function blankState(): AppState {
@@ -431,6 +452,31 @@ export function normalizeStatePayload(parsed: {
           typeof rawSettings.invoiceAccountInfo === "string"
             ? rawSettings.invoiceAccountInfo
             : DEFAULT_SETTINGS.invoiceAccountInfo,
+        invoicePhone:
+          typeof rawSettings.invoicePhone === "string"
+            ? rawSettings.invoicePhone
+            : DEFAULT_SETTINGS.invoicePhone,
+        invoiceTaxId:
+          typeof rawSettings.invoiceTaxId === "string"
+            ? rawSettings.invoiceTaxId
+            : DEFAULT_SETTINGS.invoiceTaxId,
+        invoiceBillTo:
+          typeof rawSettings.invoiceBillTo === "string"
+            ? rawSettings.invoiceBillTo
+            : DEFAULT_SETTINGS.invoiceBillTo,
+        invoiceClientLabel:
+          typeof rawSettings.invoiceClientLabel === "string"
+            ? rawSettings.invoiceClientLabel
+            : DEFAULT_SETTINGS.invoiceClientLabel,
+        invoiceNextNumber:
+          typeof rawSettings.invoiceNextNumber === "number" &&
+          Number.isFinite(rawSettings.invoiceNextNumber)
+            ? Math.max(1, Math.floor(rawSettings.invoiceNextNumber))
+            : DEFAULT_SETTINGS.invoiceNextNumber,
+        invoiceSheetsWebhook:
+          typeof rawSettings.invoiceSheetsWebhook === "string"
+            ? rawSettings.invoiceSheetsWebhook.trim()
+            : DEFAULT_SETTINGS.invoiceSheetsWebhook,
         workplace: {
           ...DEFAULT_SETTINGS.workplace,
           ...rawSettings.workplace,

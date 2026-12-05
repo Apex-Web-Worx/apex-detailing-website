@@ -166,3 +166,31 @@ describe("formatInvoiceText", () => {
     assert.match(text, /THANK YOU/);
   });
 });
+
+describe("buildSheetTabName", () => {
+  it("builds Month Year Client tabs like the workbook", async () => {
+    const { buildSheetTabName, buildSheetsInvoicePayload } = await import(
+      "./invoice.ts"
+    );
+    const name = buildSheetTabName(sampleEvent(), "Tony Robbins");
+    assert.equal(name, "November 2025 Tony Robbins");
+    const doc = buildInvoiceDoc(
+      sampleEvent(),
+      { dayRate: 650, travelRate: 225 },
+      {
+        accountInfo: "BANK test",
+        phone: "(417) 527-6165",
+        taxId: "84-4805066",
+        billTo: "Robbins Research International, Inc.\n9051 Mira Mesa Blvd",
+        invoiceNo: 7,
+        clientLabel: "Tony Robbins",
+      },
+      { now: new Date("2025-11-11T12:00:00.000Z") },
+    );
+    const payload = buildSheetsInvoicePayload(doc);
+    assert.equal(payload.tabName, "November 2025 Tony Robbins");
+    assert.equal(payload.invoiceNo, 7);
+    assert.equal(payload.billTo.length, 2);
+    assert.equal(payload.phone, "(417) 527-6165");
+  });
+});

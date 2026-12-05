@@ -1,7 +1,16 @@
-import { Check, Copy, Download, Plus, Printer, Trash2 } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Download,
+  Plus,
+  Printer,
+  Sheet,
+  Trash2,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   buildInvoiceDoc,
+  buildSheetsInvoicePayload,
   downloadInvoiceHtml,
   formatInvoiceText,
   formatMoney,
@@ -29,6 +38,8 @@ export function EventInvoice({
   onChangeDayRate: (dayId: string, rate: number | null) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [sheetMsg, setSheetMsg] = useState<string | null>(null);
+  const [sheetBusy, setSheetBusy] = useState(false);
   const [dayRate, setDayRate] = useState(String(settings.invoiceDayRate || 650));
   const [travelRate, setTravelRate] = useState(
     String(settings.invoiceTravelRate || 225),
@@ -36,6 +47,16 @@ export function EventInvoice({
   const [accountInfo, setAccountInfo] = useState(
     settings.invoiceAccountInfo || "",
   );
+  const [phone, setPhone] = useState(settings.invoicePhone || "");
+  const [taxId, setTaxId] = useState(settings.invoiceTaxId || "");
+  const [billTo, setBillTo] = useState(settings.invoiceBillTo || "");
+  const [clientLabel, setClientLabel] = useState(
+    settings.invoiceClientLabel || "",
+  );
+  const [invoiceNo, setInvoiceNo] = useState(
+    String(settings.invoiceNextNumber || 1),
+  );
+  const [webhook, setWebhook] = useState(settings.invoiceSheetsWebhook || "");
   const [expLabel, setExpLabel] = useState("Lyft/Uber expenses");
   const [expAmount, setExpAmount] = useState("");
 
@@ -52,10 +73,28 @@ export function EventInvoice({
         {
           accountInfo,
           eventName: event.name,
+          phone,
+          taxId,
+          billTo,
+          invoiceNo: Number(invoiceNo) || 1,
+          clientLabel,
         },
         { now, timeZone, expenses },
       ),
-    [event, dayRate, travelRate, accountInfo, now, timeZone, expenses],
+    [
+      event,
+      dayRate,
+      travelRate,
+      accountInfo,
+      phone,
+      taxId,
+      billTo,
+      invoiceNo,
+      clientLabel,
+      now,
+      timeZone,
+      expenses,
+    ],
   );
 
   function persistRates() {
@@ -63,6 +102,12 @@ export function EventInvoice({
       invoiceDayRate: Math.max(0, Number(dayRate) || 0),
       invoiceTravelRate: Math.max(0, Number(travelRate) || 0),
       invoiceAccountInfo: accountInfo.trim(),
+      invoicePhone: phone.trim(),
+      invoiceTaxId: taxId.trim(),
+      invoiceBillTo: billTo.trim(),
+      invoiceClientLabel: clientLabel.trim(),
+      invoiceNextNumber: Math.max(1, Math.floor(Number(invoiceNo) || 1)),
+      invoiceSheetsWebhook: webhook.trim(),
     });
   }
 
@@ -104,6 +149,70 @@ export function EventInvoice({
     setExpAmount("");
   }
 
+  async function pushToSheets() {
+    const url = webhook.trim();
+    if (!url) {
+      setSheetMsg("Paste your Apps Script webhook in Settings or above first");
+      return;
+    }
+    if (doc.lines.length === 0) return;
+    setSheetBusy(true);
+    setSheetMsg(null);
+    persistRates();
+    try {
+      const res = await fetch("/api/sheets-invoice", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          webhookUrl: url,
+          invoice: buildSheetsInvoicePayload(doc),
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        tabName?: string;
+        sheetUrl?: string | null;
+      };
+      if (!res.ok || !body.ok) {
+        setSheetMsg(
+          body.error === "webhook_invalid"
+            ? "Webhook must be a Google Apps Script web-app URL"
+            : body.error === "identity_required"
+              ? "Sign in to Cursor first (Settings → Cloud sync)"
+              : `Sheets export failed (${body.error || res.status})`,
+        );
+        return;
+      }
+      const nextNo = Math.max(1, Math.floor(Number(invoiceNo) || 1) + 1);
+      setInvoiceNo(String(nextNo));
+      onChangeSettings({
+        invoiceSheetsWebhook: url,
+        invoiceNextNumber: nextNo,
+        invoicePhone: phone.trim(),
+        invoiceTaxId: taxId.trim(),
+        invoiceBillTo: billTo.trim(),
+        invoiceClientLabel: clientLabel.trim(),
+        invoiceAccountInfo: accountInfo.trim(),
+      });
+      setSheetMsg(
+        body.sheetUrl
+          ? `Added tab “${body.tabName || doc.sheetTabName}” — open sheet`
+          : `Added tab “${body.tabName || doc.sheetTabName}” to your workbook`,
+      );
+      if (body.sheetUrl) {
+        window.setTimeout(() => {
+          window.open(body.sheetUrl!, "_blank", "noopener,noreferrer");
+        }, 400);
+      }
+    } catch {
+      setSheetMsg("Could not reach Google Sheets bridge");
+    } finally {
+      setSheetBusy(false);
+    }
+  }
+
   return (
     <section className="mb-4 space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
       <div>
@@ -111,7 +220,10 @@ export function EventInvoice({
           Client invoice
         </p>
         <p className="mt-0.5 text-sm font-semibold">
-          Same layout as your sample — travel, day rates, expenses, TOTAL
+          Matches your Google Sheet — one workbook, new tab per invoice
+        </p>
+        <p className="mt-1 text-[11px] text-[var(--muted)]">
+          Tab name: {doc.sheetTabName}
         </p>
       </div>
 
@@ -140,7 +252,67 @@ export function EventInvoice({
             className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
         </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Invoice no.</span>
+          <input
+            type="number"
+            min={1}
+            step="1"
+            value={invoiceNo}
+            onChange={(e) => setInvoiceNo(e.target.value)}
+            onBlur={persistRates}
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Client (tab label)</span>
+          <input
+            type="text"
+            value={clientLabel}
+            onChange={(e) => setClientLabel(e.target.value)}
+            onBlur={persistRates}
+            placeholder="Tony Robbins"
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
       </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Phone</span>
+          <input
+            type="text"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            onBlur={persistRates}
+            placeholder="(417) 527-6165"
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Federal Tax ID</span>
+          <input
+            type="text"
+            value={taxId}
+            onChange={(e) => setTaxId(e.target.value)}
+            onBlur={persistRates}
+            placeholder="84-4805066"
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+      </div>
+
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">BILL TO (one line per row)</span>
+        <textarea
+          value={billTo}
+          onChange={(e) => setBillTo(e.target.value)}
+          onBlur={persistRates}
+          rows={3}
+          placeholder={"Robbins Research International, Inc.\n9051 Mira Mesa Blvd, San Diego, CA 92196"}
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
+        />
+      </label>
 
       <label className="block space-y-1 text-xs">
         <span className="text-[var(--muted)]">Account information</span>
@@ -152,6 +324,22 @@ export function EventInvoice({
           placeholder="BANK … : account, Your Name"
           className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
         />
+      </label>
+
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">Google Sheets webhook (Apps Script)</span>
+        <input
+          type="url"
+          value={webhook}
+          onChange={(e) => setWebhook(e.target.value)}
+          onBlur={persistRates}
+          placeholder="https://script.google.com/macros/s/…/exec"
+          className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+        />
+        <span className="block text-[10px] leading-snug text-[var(--muted)]">
+          Paste once from your invoice workbook (Extensions → Apps Script →
+          deploy web app). Script file: scripts/hawerz-invoice-sheets.gs
+        </span>
       </label>
 
       {doc.lines.length === 0 ? (
@@ -203,7 +391,7 @@ export function EventInvoice({
                     ) : null}
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums">
-                    {formatMoney(line.rate)}
+                    {line.kind === "expense" ? "" : formatMoney(line.rate)}
                   </td>
                   <td className="bg-[#c5d39a]/40 px-2 py-2 text-right font-semibold tabular-nums">
                     {formatMoney(line.total)}
@@ -278,7 +466,20 @@ export function EventInvoice({
         </ul>
       ) : null}
 
+      {sheetMsg ? (
+        <p className="text-xs text-[var(--muted)]">{sheetMsg}</p>
+      ) : null}
+
       <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={doc.lines.length === 0 || sheetBusy || !webhook.trim()}
+          onClick={() => void pushToSheets()}
+          className="tap inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#0f9d58] px-3 text-sm font-bold text-white disabled:opacity-40"
+        >
+          <Sheet className="h-4 w-4" />
+          {sheetBusy ? "Adding tab…" : "Add tab to Google Sheet"}
+        </button>
         <button
           type="button"
           disabled={doc.lines.length === 0}

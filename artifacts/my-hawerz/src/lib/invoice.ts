@@ -23,6 +23,11 @@ export type InvoiceMeta = {
   accountInfo: string;
   payeeName?: string;
   eventName?: string;
+  phone?: string;
+  taxId?: string;
+  billTo?: string;
+  invoiceNo?: number;
+  clientLabel?: string;
 };
 
 export type InvoiceLine = {
@@ -45,6 +50,33 @@ export type InvoiceDoc = {
   accountInfo: string;
   payeeName: string;
   eventName: string;
+  phone: string;
+  taxId: string;
+  billTo: string;
+  invoiceNo: number;
+  /** Google Sheets tab title, e.g. "November 2026 Tony Robbins". */
+  sheetTabName: string;
+};
+
+/** Payload posted to the user's Apps Script (one workbook, new tab per invoice). */
+export type SheetsInvoicePayload = {
+  tabName: string;
+  phone: string;
+  taxId: string;
+  billTo: string[];
+  invoiceNo: number;
+  projectTitle: string;
+  accountInfo: string;
+  currency: string;
+  grandTotal: number;
+  lines: Array<{
+    dateLabel: string;
+    description: string;
+    hoursLabel: string;
+    rate: number | null;
+    total: number;
+    kind: InvoiceLine["kind"];
+  }>;
 };
 
 /** Invoice-style duration: 11h45min / 12h / 14.2h when fractional. */
@@ -163,13 +195,72 @@ export function buildInvoiceDoc(
   }
 
   const grandTotal = lines.reduce((n, l) => n + l.total, 0);
+  const eventName = meta.eventName || event.name;
+  const clientLabel =
+    (meta.clientLabel || "").trim() || eventName || "Invoice";
+  const invoiceNo =
+    typeof meta.invoiceNo === "number" && meta.invoiceNo > 0
+      ? Math.floor(meta.invoiceNo)
+      : 1;
   return {
     lines,
     grandTotal,
     currency,
     accountInfo: meta.accountInfo.trim(),
     payeeName: (meta.payeeName || "").trim(),
-    eventName: meta.eventName || event.name,
+    eventName,
+    phone: (meta.phone || "").trim(),
+    taxId: (meta.taxId || "").trim(),
+    billTo: (meta.billTo || "").trim(),
+    invoiceNo,
+    sheetTabName: buildSheetTabName(event, clientLabel),
+  };
+}
+
+/** "November 2026 Tony Robbins" from event dates + client label. */
+export function buildSheetTabName(
+  event: HourEvent,
+  clientLabel: string,
+): string {
+  const label = clientLabel.trim() || event.name || "Invoice";
+  const iso =
+    (event.rangeStart ||
+      event.days.find((d) => d.calendarDate)?.calendarDate ||
+      event.days.find((d) => d.startedAt)?.startedAt ||
+      ""
+    ).slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return label.slice(0, 80);
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
+  const monthYear = d.toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
+  return `${monthYear} ${label}`.slice(0, 90);
+}
+
+export function buildSheetsInvoicePayload(doc: InvoiceDoc): SheetsInvoicePayload {
+  return {
+    tabName: doc.sheetTabName,
+    phone: doc.phone,
+    taxId: doc.taxId,
+    billTo: doc.billTo
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean),
+    invoiceNo: doc.invoiceNo,
+    projectTitle: "PROJECT DETAILS",
+    accountInfo: doc.accountInfo,
+    currency: doc.currency,
+    grandTotal: doc.grandTotal,
+    lines: doc.lines.map((l) => ({
+      dateLabel: l.dateLabel,
+      description: l.description,
+      hoursLabel: l.hoursLabel,
+      rate: l.kind === "expense" ? null : l.rate,
+      total: l.total,
+      kind: l.kind,
+    })),
   };
 }
 
@@ -189,13 +280,21 @@ function combineDateLabels(labels: string[]): string {
 
 /** Plain text for copy/paste. */
 export function formatInvoiceText(doc: InvoiceDoc): string {
-  const rows = doc.lines.map(
-    (l) =>
-      `${l.dateLabel}\t${l.description}\t${l.hoursLabel}\t${formatMoney(l.rate, doc.currency)}\t${formatMoney(l.total, doc.currency)}`,
-  );
+  const rows = doc.lines.map((l) => {
+    const rate =
+      l.kind === "expense" ? "" : formatMoney(l.rate, doc.currency);
+    return `${l.dateLabel}\t${l.description}\t${l.hoursLabel}\t${rate}\t${formatMoney(l.total, doc.currency)}`;
+  });
+  const billTo = doc.billTo
+    ? ["BILL TO", ...doc.billTo.split(/\r?\n/).filter(Boolean), ""]
+    : [];
   return [
-    doc.eventName ? `Invoice — ${doc.eventName}` : "Invoice",
+    doc.phone,
+    doc.taxId ? `Federal Tax ID - ${doc.taxId}` : "",
+    `INVOICE NO. ${doc.invoiceNo}`,
     "",
+    ...billTo,
+    "PROJECT DETAILS",
     "Date\tDESCRIPTION OF WORK\tHours\tRATE\tTOTAL",
     ...rows,
     "",
@@ -208,7 +307,7 @@ export function formatInvoiceText(doc: InvoiceDoc): string {
     .join("\n");
 }
 
-/** Printable HTML matching the sample table (green TOTAL column). */
+/** Printable HTML matching the Google Sheets invoice layout. */
 export function formatInvoiceHtml(doc: InvoiceDoc): string {
   const money = (n: number) => formatMoney(n, doc.currency);
   const bodyRows = doc.lines
@@ -218,21 +317,31 @@ export function formatInvoiceHtml(doc: InvoiceDoc): string {
         <td>${escapeHtml(l.dateLabel)}</td>
         <td class="desc">${escapeHtml(l.description)}</td>
         <td class="num">${escapeHtml(l.hoursLabel)}</td>
-        <td class="num">${money(l.rate)}</td>
+        <td class="num">${l.kind === "expense" ? "" : money(l.rate)}</td>
         <td class="num total-col">${money(l.total)}</td>
       </tr>`,
     )
     .join("");
+  const billToHtml = doc.billTo
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((l) => escapeHtml(l))
+    .join("<br/>");
 
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Invoice — ${escapeHtml(doc.eventName || "hawerz")}</title>
+  <title>Invoice — ${escapeHtml(doc.sheetTabName || doc.eventName || "hawerz")}</title>
   <style>
     :root { color-scheme: light; }
     body { font-family: "Segoe UI", Helvetica, Arial, sans-serif; margin: 32px; color: #222; background: #fff; }
-    h1 { font-size: 18px; font-weight: 600; margin: 0 0 20px; }
+    .top { display: flex; justify-content: space-between; gap: 24px; max-width: 720px; margin-bottom: 18px; }
+    .meta { font-size: 13px; line-height: 1.45; }
+    .invoice-no { font-size: 15px; font-weight: 700; white-space: nowrap; }
+    .bill-to { margin: 0 0 18px; max-width: 720px; font-size: 13px; line-height: 1.45; }
+    .bill-to strong { display: block; letter-spacing: 0.04em; margin-bottom: 4px; }
+    h2 { font-size: 14px; font-weight: 700; letter-spacing: 0.06em; margin: 0 0 10px; }
     table { border-collapse: collapse; width: 100%; max-width: 720px; }
     th, td { border: 1px solid #c8c8c8; padding: 8px 10px; font-size: 14px; vertical-align: middle; }
     th { font-weight: 600; text-align: center; background: #fafafa; }
@@ -252,7 +361,19 @@ export function formatInvoiceHtml(doc: InvoiceDoc): string {
   </style>
 </head>
 <body>
-  <h1>${escapeHtml(doc.eventName || "Invoice")}</h1>
+  <div class="top">
+    <div class="meta">
+      ${doc.phone ? `${escapeHtml(doc.phone)}<br/>` : ""}
+      ${doc.taxId ? `Federal Tax ID - ${escapeHtml(doc.taxId)}` : ""}
+    </div>
+    <div class="invoice-no">INVOICE NO. ${doc.invoiceNo}</div>
+  </div>
+  ${
+    billToHtml
+      ? `<div class="bill-to"><strong>BILL TO</strong>${billToHtml}</div>`
+      : ""
+  }
+  <h2>PROJECT DETAILS</h2>
   <table>
     <thead>
       <tr>

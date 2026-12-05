@@ -262,6 +262,108 @@ function hawerzApiPlugin(): Plugin {
     sendJson(res, 405, { ok: false, error: "method" });
   };
 
+  const sheetsInvoice = async (
+    req: import("http").IncomingMessage,
+    res: import("http").ServerResponse,
+  ) => {
+    if (req.method === "OPTIONS") {
+      res.statusCode = 204;
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+      res.end();
+      return;
+    }
+    if (req.method !== "POST") {
+      sendJson(res, 405, { ok: false, error: "method" });
+      return;
+    }
+    const sub = await gateIdentity(req, res);
+    if (!sub) return;
+
+    let body: Record<string, unknown> = {};
+    try {
+      body = await readJson(req);
+    } catch {
+      sendJson(res, 400, { ok: false, error: "invalid_json" });
+      return;
+    }
+
+    const webhook = String(body.webhookUrl || "").trim();
+    let hostOk = false;
+    try {
+      const u = new URL(webhook);
+      const host = u.hostname.toLowerCase();
+      hostOk =
+        u.protocol === "https:" &&
+        (host === "script.google.com" ||
+          host === "script.googleusercontent.com" ||
+          host.endsWith(".googleusercontent.com"));
+      if (host === "script.google.com") {
+        hostOk = /^\/macros\/s\/[A-Za-z0-9_-]+\/(exec|dev)\/?$/.test(
+          u.pathname,
+        );
+      }
+    } catch {
+      hostOk = false;
+    }
+    if (!hostOk) {
+      sendJson(res, 400, {
+        ok: false,
+        error: "webhook_invalid",
+        hint: "deploy_apps_script_webapp",
+      });
+      return;
+    }
+    if (!body.invoice || typeof body.invoice !== "object") {
+      sendJson(res, 400, { ok: false, error: "invoice_invalid" });
+      return;
+    }
+
+    try {
+      const upstream = await fetch(webhook, {
+        method: "POST",
+        redirect: "follow",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/plain, */*",
+        },
+        body: JSON.stringify(body.invoice),
+        signal: AbortSignal.timeout(25_000),
+      });
+      const text = await upstream.text();
+      let detail: Record<string, unknown> = {};
+      try {
+        detail = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      } catch {
+        detail = { raw: text.slice(0, 500) };
+      }
+      if (!upstream.ok) {
+        sendJson(res, 502, {
+          ok: false,
+          error: "sheets_upstream",
+          status: upstream.status,
+          detail,
+        });
+        return;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        tabName:
+          typeof (body.invoice as { tabName?: string }).tabName === "string"
+            ? (body.invoice as { tabName: string }).tabName
+            : null,
+        spreadsheetUrl:
+          typeof detail.spreadsheetUrl === "string"
+            ? detail.spreadsheetUrl
+            : null,
+        sheetUrl: typeof detail.sheetUrl === "string" ? detail.sheetUrl : null,
+        detail,
+      });
+    } catch {
+      sendJson(res, 502, { ok: false, error: "sheets_unreachable" });
+    }
+  };
+
   return {
     name: "hawerz-api",
     configureServer(server) {
@@ -271,6 +373,9 @@ function hawerzApiPlugin(): Plugin {
       server.middlewares.use("/api/state", (req, res) => {
         void stateApi(req, res);
       });
+      server.middlewares.use("/api/sheets-invoice", (req, res) => {
+        void sheetsInvoice(req, res);
+      });
     },
     configurePreviewServer(server) {
       server.middlewares.use("/api/telegram", (req, res) => {
@@ -278,6 +383,9 @@ function hawerzApiPlugin(): Plugin {
       });
       server.middlewares.use("/api/state", (req, res) => {
         void stateApi(req, res);
+      });
+      server.middlewares.use("/api/sheets-invoice", (req, res) => {
+        void sheetsInvoice(req, res);
       });
     },
   };

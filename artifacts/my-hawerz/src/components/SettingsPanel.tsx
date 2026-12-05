@@ -98,8 +98,8 @@ export function SettingsPanel({
           Invoice defaults
         </p>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
-          Used when you export a client invoice from an event (day rate,
-          travel days, account footer).
+          Day rates, header fields, and the Google Sheets webhook so every
+          invoice lands as a new tab in one workbook.
         </p>
         <label className="block space-y-1 text-xs">
           <span className="text-[var(--muted)]">Work day rate ($)</span>
@@ -132,6 +132,61 @@ export function SettingsPanel({
           />
         </label>
         <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Next invoice number</span>
+          <input
+            type="number"
+            min={1}
+            step="1"
+            value={settings.invoiceNextNumber}
+            onChange={(e) =>
+              onChange({
+                invoiceNextNumber: Math.max(
+                  1,
+                  Math.floor(Number(e.target.value) || 1),
+                ),
+              })
+            }
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Client label (sheet tab)</span>
+          <input
+            type="text"
+            value={settings.invoiceClientLabel}
+            onChange={(e) => onChange({ invoiceClientLabel: e.target.value })}
+            placeholder="Tony Robbins"
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Phone</span>
+          <input
+            type="text"
+            value={settings.invoicePhone}
+            onChange={(e) => onChange({ invoicePhone: e.target.value })}
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Federal Tax ID</span>
+          <input
+            type="text"
+            value={settings.invoiceTaxId}
+            onChange={(e) => onChange({ invoiceTaxId: e.target.value })}
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">BILL TO</span>
+          <textarea
+            value={settings.invoiceBillTo}
+            onChange={(e) => onChange({ invoiceBillTo: e.target.value })}
+            rows={3}
+            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
           <span className="text-[var(--muted)]">Account information</span>
           <input
             type="text"
@@ -140,6 +195,23 @@ export function SettingsPanel({
             placeholder="BANK … : account, Your Name"
             className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Google Sheets webhook</span>
+          <input
+            type="url"
+            value={settings.invoiceSheetsWebhook}
+            onChange={(e) =>
+              onChange({ invoiceSheetsWebhook: e.target.value.trim() })
+            }
+            placeholder="https://script.google.com/macros/s/…/exec"
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+          <span className="block text-[10px] leading-snug text-[var(--muted)]">
+            In your invoice spreadsheet: paste scripts/hawerz-invoice-sheets.gs
+            into Apps Script, deploy as web app, paste the URL here. Each
+            export adds a new tab in that same workbook.
+          </span>
         </label>
       </div>
 

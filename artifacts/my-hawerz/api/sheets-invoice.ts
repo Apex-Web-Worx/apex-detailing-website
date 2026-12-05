@@ -1,0 +1,210 @@
+/**
+ * Proxy invoice payloads to the viewer's own Google Apps Script web app.
+ * Auth = Cursor identity only. Webhook URL comes from the client (their sheet)
+ * and is host-allowlisted to Google Script endpoints to block SSRF.
+ */
+
+export const runtime = "nodejs";
+
+const ALLOWED_HOSTS = new Set([
+  "script.google.com",
+  "script.googleusercontent.com",
+]);
+
+type Viewer = { sub: string };
+
+function env(name: string): string {
+  try {
+    const g = globalThis as {
+      process?: { env?: Record<string, string | undefined> };
+    };
+    return String(g.process?.env?.[name] || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function cors(): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    "Cache-Control": "private, no-store",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    Vary: "Origin",
+  };
+}
+
+function json(status: number, body: Record<string, unknown>): Response {
+  return Response.json(body, { status, headers: cors() });
+}
+
+async function requireViewer(
+  request: Request,
+): Promise<Viewer | Response> {
+  try {
+    const mod = await import("../cursor/identity.js");
+    const result = await mod.requireIdentity(request);
+    if (result instanceof Response) {
+      return json(401, {
+        ok: false,
+        error: "identity_required",
+        hint: "publish_private_or_team",
+      });
+    }
+    if (!result?.sub || typeof result.sub !== "string") {
+      return json(401, { ok: false, error: "identity_required" });
+    }
+    if (result.stage === "preview") {
+      return json(403, { ok: false, error: "preview_blocked" });
+    }
+    return { sub: result.sub };
+  } catch {
+    return json(503, {
+      ok: false,
+      error: "identity_unavailable",
+      hint: "publish_private_or_team",
+    });
+  }
+}
+
+/** Only Google Apps Script deploy URLs — no arbitrary SSRF targets. */
+export function isAllowedSheetsWebhook(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase();
+    if (!ALLOWED_HOSTS.has(host) && !host.endsWith(".googleusercontent.com")) {
+      return false;
+    }
+    // script.google.com/macros/s/.../exec or /dev
+    if (host === "script.google.com") {
+      return /^\/macros\/s\/[A-Za-z0-9_-]+\/(exec|dev)\/?$/.test(u.pathname);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizePayload(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const body = raw as Record<string, unknown>;
+  const tabName =
+    typeof body.tabName === "string" ? body.tabName.trim().slice(0, 90) : "";
+  if (!tabName) return null;
+  const lines = Array.isArray(body.lines) ? body.lines : [];
+  if (lines.length === 0 || lines.length > 200) return null;
+  const cleanLines = [];
+  for (const row of lines) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    cleanLines.push({
+      dateLabel: String(r.dateLabel || "").slice(0, 40),
+      description: String(r.description || "").slice(0, 200),
+      hoursLabel: String(r.hoursLabel || "").slice(0, 40),
+      rate:
+        typeof r.rate === "number" && Number.isFinite(r.rate) ? r.rate : null,
+      total:
+        typeof r.total === "number" && Number.isFinite(r.total)
+          ? r.total
+          : Number(r.total) || 0,
+      kind: String(r.kind || "work").slice(0, 20),
+    });
+  }
+  if (cleanLines.length === 0) return null;
+  const billTo = Array.isArray(body.billTo)
+    ? body.billTo
+        .filter((l) => typeof l === "string")
+        .map((l) => String(l).slice(0, 120))
+        .slice(0, 8)
+    : [];
+  return {
+    tabName,
+    phone: String(body.phone || "").slice(0, 40),
+    taxId: String(body.taxId || "").slice(0, 40),
+    billTo,
+    invoiceNo:
+      typeof body.invoiceNo === "number" && body.invoiceNo > 0
+        ? Math.floor(body.invoiceNo)
+        : 1,
+    projectTitle: String(body.projectTitle || "PROJECT DETAILS").slice(0, 40),
+    accountInfo: String(body.accountInfo || "").slice(0, 240),
+    currency: String(body.currency || "USD").slice(0, 8),
+    grandTotal:
+      typeof body.grandTotal === "number" && Number.isFinite(body.grandTotal)
+        ? body.grandTotal
+        : 0,
+    lines: cleanLines,
+  };
+}
+
+export async function OPTIONS(): Promise<Response> {
+  return new Response(null, { status: 204, headers: cors() });
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const viewer = await requireViewer(request);
+  if (viewer instanceof Response) return viewer;
+  // Touch env so deploy keeps DATABASE unused path honest for local.
+  void env("DATABASE_URL");
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return json(400, { ok: false, error: "invalid_json" });
+  }
+
+  const webhook =
+    typeof parsed.webhookUrl === "string" ? parsed.webhookUrl.trim() : "";
+  if (!webhook || !isAllowedSheetsWebhook(webhook)) {
+    return json(400, {
+      ok: false,
+      error: "webhook_invalid",
+      hint: "deploy_apps_script_webapp",
+    });
+  }
+
+  const payload = sanitizePayload(parsed.invoice);
+  if (!payload) {
+    return json(400, { ok: false, error: "invoice_invalid" });
+  }
+
+  try {
+    const upstream = await fetch(webhook, {
+      method: "POST",
+      redirect: "follow",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/plain, */*",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(25_000),
+    });
+    const text = await upstream.text();
+    let body: Record<string, unknown> = {};
+    try {
+      body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      body = { raw: text.slice(0, 500) };
+    }
+    if (!upstream.ok) {
+      return json(502, {
+        ok: false,
+        error: "sheets_upstream",
+        status: upstream.status,
+        detail: body,
+      });
+    }
+    return json(200, {
+      ok: true,
+      tabName: payload.tabName,
+      spreadsheetUrl:
+        typeof body.spreadsheetUrl === "string" ? body.spreadsheetUrl : null,
+      sheetUrl: typeof body.sheetUrl === "string" ? body.sheetUrl : null,
+      detail: body,
+    });
+  } catch {
+    return json(502, { ok: false, error: "sheets_unreachable" });
+  }
+}
