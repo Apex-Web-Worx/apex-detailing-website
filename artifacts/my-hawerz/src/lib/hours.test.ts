@@ -875,6 +875,101 @@ describe("merge prefers live clock over geo false-stop", () => {
     assert.equal(merged.events[0]?.days[0]?.endedAt, null);
     assert.equal(merged.activeDayId, "day_1");
   });
+
+  it("does not revive a calendar-synced finish when the other device is still running", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const syncedStop = {
+      ...run,
+      endedAt: "2026-12-05T06:30:00.000Z",
+      source: "picked" as const,
+      calendarSyncedAt: "2026-12-05T06:31:00.000Z",
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(run)],
+      activeEventId: "ev_1",
+      activeDayId: "day_1",
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(syncedStop)],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, "2026-12-05T06:30:00.000Z");
+    assert.equal(
+      merged.events[0]?.days[0]?.calendarSyncedAt,
+      "2026-12-05T06:31:00.000Z",
+    );
+  });
+
+  it("keeps the earlier clock-out when same start finished twice with same sync stamp", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const first = {
+      ...run,
+      endedAt: "2026-12-05T06:30:00.000Z",
+      source: "manual" as const,
+      calendarSyncedAt: "2026-12-05T06:31:00.000Z",
+    };
+    // Inflated end but same calendarSyncedAt (revived stop never re-synced).
+    const inflated = {
+      ...run,
+      endedAt: "2026-12-05T08:00:00.000Z",
+      source: "manual" as const,
+      calendarSyncedAt: "2026-12-05T06:31:00.000Z",
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(inflated)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(first)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, "2026-12-05T06:30:00.000Z");
+  });
+
+  it("keeps an intentional edit when calendarSyncedAt is newer", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const first = {
+      ...run,
+      endedAt: "2026-12-05T06:30:00.000Z",
+      source: "manual" as const,
+      calendarSyncedAt: "2026-12-05T06:31:00.000Z",
+    };
+    const edited = {
+      ...run,
+      endedAt: "2026-12-05T08:00:00.000Z",
+      source: "picked" as const,
+      calendarSyncedAt: "2026-12-05T09:00:00.000Z",
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(first)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(edited)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, "2026-12-05T08:00:00.000Z");
+  });
 });
 
 describe("mergeStateNonDestructive server guard parity", () => {

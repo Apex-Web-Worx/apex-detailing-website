@@ -51,6 +51,47 @@ function preferUserClear(
   };
 }
 
+/** Finished day already written to calendar — do not revive the same clock-in. */
+function isCalendarLockedStop(day: EventDay): boolean {
+  return (
+    dayPhase(day) === "finished" &&
+    Boolean(day.endedAt) &&
+    Boolean(day.calendarSyncedAt)
+  );
+}
+
+function applySameStartStop(live: EventDay, stopped: EventDay): EventDay {
+  return {
+    ...live,
+    ...stopped,
+    startedAt: live.startedAt || stopped.startedAt,
+    endedAt: stopped.endedAt,
+    calendarSyncedAt: stopped.calendarSyncedAt || live.calendarSyncedAt || null,
+    source: isAuthoritativeStop(stopped) ? "manual" : stopped.source,
+  };
+}
+
+/**
+ * Two finished copies of the same clock-in.
+ * Latest calendar write wins (so Edit hours sticks). If neither side has a
+ * newer sync marker, keep the earlier clock-out so a revived timer that was
+ * stopped again cannot silently inflate past the first timed entry.
+ */
+function preferFinishedSameStart(a: EventDay, b: EventDay): EventDay {
+  const aSync = Date.parse(a.calendarSyncedAt || "") || 0;
+  const bSync = Date.parse(b.calendarSyncedAt || "") || 0;
+  if (aSync !== bSync) return aSync > bSync ? a : b;
+
+  const aManual = isAuthoritativeStop(a);
+  const bManual = isAuthoritativeStop(b);
+  if (aManual !== bManual) return aManual ? a : b;
+
+  const aEnd = Date.parse(a.endedAt || "") || 0;
+  const bEnd = Date.parse(b.endedAt || "") || 0;
+  if (aEnd !== bEnd) return aEnd > 0 && (bEnd === 0 || aEnd < bEnd) ? a : b;
+  return a;
+}
+
 function preferDay(a: EventDay, b: EventDay): EventDay {
   const aPhase = dayPhase(a);
   const bPhase = dayPhase(b);
@@ -67,27 +108,43 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
   // phone live timer when startedAt differed.)
   if (aPhase === "running" && bPhase === "finished") {
     if (sameStart && isAuthoritativeStop(b)) {
-      return {
-        ...a,
-        ...b,
-        startedAt: a.startedAt,
-        endedAt: b.endedAt,
-        source: "manual",
-      };
+      return applySameStartStop(a, b);
+    }
+    // Already on calendar for this clock-in — never clear endedAt or hours
+    // keep growing past the timed calendar entry.
+    if (sameStart && isCalendarLockedStop(b)) {
+      return applySameStartStop(a, b);
     }
     return { ...a, endedAt: null };
   }
   if (bPhase === "running" && aPhase === "finished") {
     if (sameStart && isAuthoritativeStop(a)) {
-      return {
-        ...b,
-        ...a,
-        startedAt: b.startedAt,
-        endedAt: a.endedAt,
-        source: "manual",
-      };
+      return applySameStartStop(b, a);
+    }
+    if (sameStart && isCalendarLockedStop(a)) {
+      return applySameStartStop(b, a);
     }
     return { ...b, endedAt: null };
+  }
+
+  if (aPhase === "finished" && bPhase === "finished" && sameStart) {
+    const chosen = preferFinishedSameStart(a, b);
+    const other = chosen === a ? b : a;
+    return {
+      ...other,
+      ...chosen,
+      startedAt: chosen.startedAt,
+      endedAt: chosen.endedAt,
+      calendarSyncedAt:
+        chosen.calendarSyncedAt || other.calendarSyncedAt || null,
+      source: chosen.source || other.source,
+      alertedHours: [
+        ...new Set([
+          ...(other.alertedHours || []),
+          ...(chosen.alertedHours || []),
+        ]),
+      ],
+    };
   }
 
   const sa = dayScore(a);

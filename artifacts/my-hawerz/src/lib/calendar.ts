@@ -73,7 +73,7 @@ export function dayCalendarUid(event: HourEvent, day: EventDay): string {
 }
 
 export function dayTitle(event: HourEvent, day: EventDay): string {
-  const split = daySplit(day);
+  const split = daySplit(day, new Date(), event.workplaceTimeZone);
   const tags = flyTags(day);
   const tagPart = tags.length ? ` [${tags.join(" · ")}]` : "";
   const weekend =
@@ -88,7 +88,7 @@ export function dayTitle(event: HourEvent, day: EventDay): string {
 }
 
 export function dayDescription(event: HourEvent, day: EventDay): string {
-  const split = daySplit(day);
+  const split = daySplit(day, new Date(), event.workplaceTimeZone);
   const tags = flyTags(day);
   return [
     `Event: ${event.name}`,
