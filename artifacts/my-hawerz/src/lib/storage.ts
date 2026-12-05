@@ -35,10 +35,79 @@ export type AppState = {
 const KEY = "my-hawerz.v4";
 const LEGACY_KEYS = ["my-hawerz.v3", "tony-hours.v2", "tony-hours.v1"];
 const LAST_EVENT_KEY = "my-hawerz.last-event";
+/** Richer snapshot that sync must not erase — used to restore wiped events. */
+const BACKUP_KEY = "my-hawerz.backup.v4";
 /** Bot token stays in sessionStorage only — never written to localStorage. */
 const TOKEN_SESSION_KEY = "my-hawerz.tg-token";
 /** Sync key stays in sessionStorage only — never written to localStorage. */
 const SYNC_SESSION_KEY = "my-hawerz.sync-key";
+
+export function stateRichness(state: AppState | null | undefined): number {
+  if (!state) return 0;
+  let real = 0;
+  let timed = 0;
+  let days = 0;
+  for (const ev of state.events || []) {
+    if (ev.id === "ev_destiny") continue;
+    real += 1;
+    for (const d of ev.days || []) {
+      days += 1;
+      if (d.startedAt) timed += 1;
+    }
+  }
+  return real * 10_000 + timed * 100 + days * 10;
+}
+
+export function loadBackupState(): AppState | null {
+  try {
+    const raw = localStorage.getItem(BACKUP_KEY);
+    if (!raw) return null;
+    return migrateRaw(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Keep the richest non-empty snapshot so a bad cloud pull can be undone. */
+export function saveBackupState(state: AppState): void {
+  try {
+    const score = stateRichness(state);
+    if (score <= 0) return;
+    const prev = loadBackupState();
+    if (prev && stateRichness(prev) > score) return;
+    localStorage.setItem(
+      BACKUP_KEY,
+      JSON.stringify(stateForCloud(state)),
+    );
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+/** Prefer live state; if it was wiped empty, fall back to the local backup. */
+export function restoreFromBackupIfEmptier(state: AppState): AppState {
+  if (stateRichness(state) > 0) return state;
+  const backup = loadBackupState();
+  if (!backup || stateRichness(backup) <= 0) return state;
+  const deleted = backup.deletedEventIds || {};
+  const events = (backup.events || []).filter((e) => !deleted[e.id]);
+  if (events.length === 0) return state;
+  return {
+    ...state,
+    ...backup,
+    events,
+    deletedEventIds: {
+      ...(backup.deletedEventIds || {}),
+      ...(state.deletedEventIds || {}),
+    },
+    settings: {
+      ...backup.settings,
+      ...state.settings,
+      telegramBotToken: state.settings.telegramBotToken,
+      cloudSyncKey: state.settings.cloudSyncKey,
+    },
+  };
+}
 
 function readSessionToken(): string {
   try {
@@ -378,9 +447,10 @@ export function loadState(): AppState {
       migrateLegacySecretsOutOfDisk(raw);
       const migrated = migrateRaw(raw);
       if (migrated) {
+        const restored = restoreFromBackupIfEmptier(migrated);
         // Rewrite disk without secrets if an older build left them there.
-        saveState(migrated);
-        return attachSessionSecrets(migrated);
+        saveState(restored);
+        return attachSessionSecrets(restored);
       }
     }
     for (const legacy of LEGACY_KEYS) {
@@ -389,9 +459,15 @@ export function loadState(): AppState {
       migrateLegacySecretsOutOfDisk(old);
       const migrated = migrateRaw(old);
       if (migrated) {
-        saveState(migrated);
-        return attachSessionSecrets(migrated);
+        const restored = restoreFromBackupIfEmptier(migrated);
+        saveState(restored);
+        return attachSessionSecrets(restored);
       }
+    }
+    const fromBackup = restoreFromBackupIfEmptier(blankState());
+    if (stateRichness(fromBackup) > 0) {
+      saveState(fromBackup);
+      return attachSessionSecrets(fromBackup);
     }
     return attachSessionSecrets(blankState());
   } catch {
@@ -412,4 +488,5 @@ export function saveState(state: AppState): void {
     },
   };
   localStorage.setItem(KEY, JSON.stringify(durable));
+  saveBackupState(durable);
 }

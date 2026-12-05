@@ -47,8 +47,11 @@ import {
 import {
   loadLastEventId,
   loadState,
+  restoreFromBackupIfEmptier,
+  saveBackupState,
   saveLastEventId,
   saveState,
+  stateRichness,
   type AppSettings,
   type AppState,
 } from "@/lib/storage";
@@ -139,18 +142,22 @@ export function useTonyHours() {
 
   useEffect(() => {
     saveState(state);
+    saveBackupState(state);
   }, [state]);
 
   const applyMergedCloud = useCallback((merged: AppState, version: number) => {
+    // Never let an empty/wiped cloud snapshot erase a richer local backup.
+    const safe =
+      stateRichness(merged) > 0 ? merged : restoreFromBackupIfEmptier(merged);
     applyingCloudRef.current = true;
-    setState(merged);
+    setState(safe);
     cloudVersionRef.current = version;
-    syncedEventIdsRef.current = new Set(merged.events.map((e) => e.id));
+    syncedEventIdsRef.current = new Set(safe.events.map((e) => e.id));
     window.setTimeout(() => {
       applyingCloudRef.current = false;
     }, 0);
-    if (merged.activeEventId) {
-      saveLastEventId(merged.activeEventId);
+    if (safe.activeEventId) {
+      saveLastEventId(safe.activeEventId);
     }
   }, []);
 
@@ -173,12 +180,18 @@ export function useTonyHours() {
       }
       const local = stateRef.current;
       const knownVersion = cloudVersionRef.current;
-      const { state: merged, shouldPush, version } = reconcileCloudPull(
+      const reconciled = reconcileCloudPull(
         local,
         snap,
         knownVersion,
         syncedEventIdsRef.current,
       );
+      const merged = restoreFromBackupIfEmptier(reconciled.state);
+      // If backup restored events cloud lacked, force a push to heal the vault.
+      const shouldPush =
+        reconciled.shouldPush ||
+        stateRichness(merged) > stateRichness(snap.state);
+      const version = reconciled.version;
       applyMergedCloud(merged, version);
       // Push when local has offline creates / tombstones to share — or on
       // first connect. Avoid force-pushing a stale union after every refresh.

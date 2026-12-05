@@ -777,9 +777,132 @@ function dropDemoDestinyIfRealEvents(
   return { ...payload, events: nextEvents, activeEventId, activeDayId };
 }
 
+/** Score vault richness so we can adopt orphaned pre-identity rows. */
+function payloadScore(payload: Record<string, unknown> | null | undefined): number {
+  if (!payload || typeof payload !== "object") return 0;
+  const events = Array.isArray(payload.events) ? payload.events : [];
+  let real = 0;
+  let demo = 0;
+  let timed = 0;
+  let days = 0;
+  for (const raw of events) {
+    if (!raw || typeof raw !== "object") continue;
+    const ev = raw as Record<string, unknown>;
+    const id = typeof ev.id === "string" ? ev.id : "";
+    if (id === "ev_destiny") demo += 1;
+    else if (id) real += 1;
+    const evDays = Array.isArray(ev.days) ? ev.days : [];
+    days += evDays.length;
+    for (const d of evDays) {
+      if (
+        d &&
+        typeof d === "object" &&
+        typeof (d as { startedAt?: unknown }).startedAt === "string" &&
+        (d as { startedAt: string }).startedAt
+      ) {
+        timed += 1;
+      }
+    }
+  }
+  return real * 10_000 + timed * 100 + days * 10 + demo;
+}
+
+function legacyVaultCandidateIds(pepper: string): string[] {
+  return [
+    "main",
+    sha256Hex(`hawerz-state-v1:${pepper}`).slice(0, 40),
+    sha256Hex(`hawerz-vault-v2:${pepper}`).slice(0, 40),
+  ];
+}
+
+/**
+ * Identity vaults (v3) left older sync-key / pepper rows behind. When the
+ * current vault is empty, adopt the richest legacy payload so Destiny hours
+ * come back without wiping whatever the client still has.
+ */
+async function findRichestLegacyVault(
+  excludeId: string,
+): Promise<{
+  payload: Record<string, unknown>;
+  version: number;
+  updatedAt: string;
+  id: string;
+} | null> {
+  const pepper = syncPepper();
+  if (!pepper) return null;
+
+  type Cand = {
+    payload: Record<string, unknown>;
+    version: number;
+    updatedAt: string;
+    id: string;
+    score: number;
+  };
+  let best: Cand | null = null;
+
+  const consider = (
+    id: string,
+    payload: Record<string, unknown>,
+    version: number,
+    updatedAt: string,
+  ) => {
+    if (!id || id === excludeId) return;
+    const score = payloadScore(payload);
+    if (score <= 0) return;
+    if (!best || score > best.score) {
+      best = { id, payload, version, updatedAt, score };
+    }
+  };
+
+  for (const id of legacyVaultCandidateIds(pepper)) {
+    const row = await readRow(id);
+    if (row) {
+      consider(id, scrub(row.payload), row.version, row.updatedAt);
+    }
+  }
+
+  if (hasDatabase()) {
+    const rows = await sql(
+      `select id, payload, version, updated_at
+       from app_state
+       order by updated_at desc
+       limit 40`,
+    );
+    if (rows) {
+      for (const row of rows) {
+        const id = typeof row.id === "string" ? row.id : "";
+        if (!id || id === excludeId) continue;
+        const payload =
+          typeof row.payload === "string"
+            ? (JSON.parse(row.payload) as Record<string, unknown>)
+            : (row.payload as Record<string, unknown>);
+        const updatedAt =
+          row.updated_at instanceof Date
+            ? row.updated_at.toISOString()
+            : String(row.updated_at || new Date().toISOString());
+        consider(id, scrub(payload), Number(row.version) || 1, updatedAt);
+      }
+    }
+  } else {
+    for (const [id, row] of mem.entries()) {
+      consider(id, scrub(row.payload), row.version, row.updatedAt);
+    }
+  }
+
+  return best
+    ? {
+        id: best.id,
+        payload: best.payload,
+        version: best.version,
+        updatedAt: best.updatedAt,
+      }
+    : null;
+}
+
 /**
  * Read vault row, or create an empty one. Do NOT plant Destiny demo data —
  * the client's own events (e.g. ev_mx…) are the source of truth after Sync.
+ * Empty identity vaults adopt richer legacy rows left by older vault schemes.
  */
 async function readOrInitVault(id: string): Promise<{
   payload: Record<string, unknown>;
@@ -794,6 +917,18 @@ async function readOrInitVault(id: string): Promise<{
     );
     if (probe === null) throw new Error("storage_unavailable");
   }
+
+  const currentScore = payloadScore(existing?.payload);
+  const legacy = await findRichestLegacyVault(id);
+  const legacyScore = legacy ? payloadScore(legacy.payload) : 0;
+
+  if (legacy && legacyScore > currentScore) {
+    const cleaned = dropDemoDestinyIfRealEvents(scrub(legacy.payload));
+    const version = Math.max(existing?.version || 0, legacy.version) + 1;
+    const updatedAt = await writeRow(id, cleaned, version);
+    return { payload: cleaned, version, updatedAt };
+  }
+
   if (existing) {
     const cleaned = dropDemoDestinyIfRealEvents(scrub(existing.payload));
     if (JSON.stringify(cleaned) !== JSON.stringify(existing.payload)) {

@@ -891,3 +891,60 @@ describe("mergeStateNonDestructive server guard parity", () => {
     assert.equal(wipedCloud.shouldPush, true);
   });
 });
+
+describe("local backup restore helpers", () => {
+  it("stateRichness prefers real timed events over empty shells", async () => {
+    const { stateRichness, restoreFromBackupIfEmptier } = await import("./storage");
+    const { makeDays } = await import("./hours");
+    const baseSettings = {
+      workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "",
+      cloudSyncKey: "",
+    };
+    const empty = {
+      settings: baseSettings,
+      events: [],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const rich = {
+      settings: baseSettings,
+      events: [
+        {
+          id: "ev_mx9ctb97_mxqe27",
+          name: "Destiny",
+          workplaceName: "Workplace",
+          workplaceAddress: null,
+          workplaceLat: null,
+          workplaceLng: null,
+          workplaceTimeZone: null,
+          workplaceRadiusMeters: null,
+          days: makeDays(1).map((d) => ({
+            ...d,
+            startedAt: "2026-12-04T14:00:00.000Z",
+            endedAt: "2026-12-04T22:00:00.000Z",
+          })),
+          rangeStart: null,
+          rangeEnd: null,
+          activeDayId: null,
+          placeholderSyncedAt: null,
+        },
+      ],
+      activeEventId: "ev_mx9ctb97_mxqe27",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    assert(stateRichness(rich as any) > stateRichness(empty as any));
+    assert.equal(restoreFromBackupIfEmptier(rich as any).events[0]?.id, "ev_mx9ctb97_mxqe27");
+  });
+});
