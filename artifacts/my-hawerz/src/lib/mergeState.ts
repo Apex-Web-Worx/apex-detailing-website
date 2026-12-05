@@ -73,23 +73,25 @@ function applySameStartStop(live: EventDay, stopped: EventDay): EventDay {
 
 /**
  * Two finished copies of the same clock-in.
- * Latest calendar write wins (so Edit hours sticks). If neither side has a
- * newer sync marker, keep the earlier clock-out so a revived timer that was
- * stopped again cannot silently inflate past the first timed entry.
+ * Explicit Edit (`picked`) wins so Save & update calendar sticks. Otherwise
+ * keep the *earlier* clock-out — a phone reopen that re-pushes an inflated
+ * 18h manual stop must not beat the first 16h30 calendar day.
  */
 function preferFinishedSameStart(a: EventDay, b: EventDay): EventDay {
   const aSync = Date.parse(a.calendarSyncedAt || "") || 0;
   const bSync = Date.parse(b.calendarSyncedAt || "") || 0;
-  if (aSync !== bSync) return aSync > bSync ? a : b;
-
-  const aManual = isAuthoritativeStop(a);
-  const bManual = isAuthoritativeStop(b);
-  if (aManual !== bManual) return aManual ? a : b;
+  const aPicked = a.source === "picked";
+  const bPicked = b.source === "picked";
+  if (aPicked && !bPicked && aSync > 0) return a;
+  if (bPicked && !aPicked && bSync > 0) return b;
+  if (aPicked && bPicked && aSync !== bSync) return aSync > bSync ? a : b;
 
   const aEnd = Date.parse(a.endedAt || "") || 0;
   const bEnd = Date.parse(b.endedAt || "") || 0;
   if (aEnd !== bEnd) return aEnd > 0 && (bEnd === 0 || aEnd < bEnd) ? a : b;
-  return a;
+
+  if (aSync !== bSync) return aSync > bSync ? a : b;
+  return isAuthoritativeStop(a) && !isAuthoritativeStop(b) ? a : b;
 }
 
 function preferDay(a: EventDay, b: EventDay): EventDay {

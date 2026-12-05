@@ -538,6 +538,57 @@ function preferUserClearRaw(
   };
 }
 
+/** Finished day already on calendar — do not revive the same clock-in. */
+function isCalendarLockedStop(day: Record<string, unknown>): boolean {
+  return (
+    dayPhaseRaw(day) === "finished" &&
+    typeof day.endedAt === "string" &&
+    Boolean(day.endedAt) &&
+    typeof day.calendarSyncedAt === "string" &&
+    Boolean(day.calendarSyncedAt)
+  );
+}
+
+function applySameStartStopRaw(
+  live: Record<string, unknown>,
+  stopped: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    ...live,
+    ...stopped,
+    startedAt: live.startedAt || stopped.startedAt,
+    endedAt: stopped.endedAt,
+    calendarSyncedAt:
+      pickDayField(stopped.calendarSyncedAt, live.calendarSyncedAt),
+    source: isAuthoritativeStop(stopped) ? "manual" : stopped.source || "manual",
+  };
+}
+
+/**
+ * Same clock-in finished twice (vault vs phone reopen). Explicit Edit
+ * (`picked`) with a calendar write wins; otherwise keep the *earlier*
+ * clock-out so a revived 18h stop cannot overwrite a 16h30 calendar day.
+ */
+function preferFinishedSameStartRaw(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+): Record<string, unknown> {
+  const aSync = Date.parse(String(a.calendarSyncedAt || "")) || 0;
+  const bSync = Date.parse(String(b.calendarSyncedAt || "")) || 0;
+  const aPicked = a.source === "picked";
+  const bPicked = b.source === "picked";
+  if (aPicked && !bPicked && aSync > 0) return a;
+  if (bPicked && !aPicked && bSync > 0) return b;
+  if (aPicked && bPicked && aSync !== bSync) return aSync > bSync ? a : b;
+
+  const aEnd = Date.parse(String(a.endedAt || "")) || 0;
+  const bEnd = Date.parse(String(b.endedAt || "")) || 0;
+  if (aEnd !== bEnd) return aEnd > 0 && (bEnd === 0 || aEnd < bEnd) ? a : b;
+
+  if (aSync !== bSync) return aSync > bSync ? a : b;
+  return isAuthoritativeStop(a) && !isAuthoritativeStop(b) ? a : b;
+}
+
 function mergeDayRecords(
   a: Record<string, unknown>,
   b: Record<string, unknown>,
@@ -554,18 +605,51 @@ function mergeDayRecords(
   const clearB = preferUserClearRaw(b, a);
   if (clearB) return clearB;
 
-  // Live beats finished unless same clock-in was explicitly Clocked out.
+  // Live beats finished unless same clock-in was explicitly Clocked out
+  // or already written to calendar (phone reopen must not clear that end).
   if (aPhase === "running" && bPhase === "finished") {
     if (sameStart && isAuthoritativeStop(b)) {
-      return { ...a, ...b, startedAt: a.startedAt, endedAt: b.endedAt, source: "manual" };
+      return applySameStartStopRaw(a, b);
+    }
+    if (sameStart && isCalendarLockedStop(b)) {
+      return applySameStartStopRaw(a, b);
     }
     return { ...a, endedAt: null };
   }
   if (bPhase === "running" && aPhase === "finished") {
     if (sameStart && isAuthoritativeStop(a)) {
-      return { ...b, ...a, startedAt: b.startedAt, endedAt: a.endedAt, source: "manual" };
+      return applySameStartStopRaw(b, a);
+    }
+    if (sameStart && isCalendarLockedStop(a)) {
+      return applySameStartStopRaw(b, a);
     }
     return { ...b, endedAt: null };
+  }
+
+  if (aPhase === "finished" && bPhase === "finished" && sameStart) {
+    const chosen = preferFinishedSameStartRaw(a, b);
+    const other = chosen === a ? b : a;
+    return {
+      ...other,
+      ...chosen,
+      startedAt: chosen.startedAt,
+      endedAt: chosen.endedAt,
+      calendarSyncedAt: pickDayField(
+        chosen.calendarSyncedAt,
+        other.calendarSyncedAt,
+      ),
+      source: chosen.source || other.source || "manual",
+      alertedHours: [
+        ...new Set([
+          ...(Array.isArray(other.alertedHours) ? other.alertedHours : []),
+          ...(Array.isArray(chosen.alertedHours) ? chosen.alertedHours : []),
+        ]),
+      ],
+      name:
+        (typeof chosen.name === "string" && chosen.name) ||
+        (typeof other.name === "string" && other.name) ||
+        "Day",
+    };
   }
 
   const richer = dayRichness(b) >= dayRichness(a) ? b : a;

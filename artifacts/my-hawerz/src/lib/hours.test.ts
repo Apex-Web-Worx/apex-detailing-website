@@ -970,6 +970,38 @@ describe("merge prefers live clock over geo false-stop", () => {
     const merged = mergeAppStates(local as any, cloud as any);
     assert.equal(merged.events[0]?.days[0]?.endedAt, "2026-12-05T08:00:00.000Z");
   });
+
+  it("heals inflated manual stop on phone reopen even if its calendarSyncedAt is newer", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const first = {
+      ...run,
+      endedAt: "2026-12-05T06:30:00.000Z",
+      source: "manual" as const,
+      calendarSyncedAt: "2026-12-05T06:31:00.000Z",
+    };
+    const inflated = {
+      ...run,
+      endedAt: "2026-12-05T08:00:00.000Z",
+      source: "manual" as const,
+      calendarSyncedAt: "2026-12-05T08:01:00.000Z",
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(inflated)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(first)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, "2026-12-05T06:30:00.000Z");
+  });
 });
 
 describe("mergeStateNonDestructive server guard parity", () => {
