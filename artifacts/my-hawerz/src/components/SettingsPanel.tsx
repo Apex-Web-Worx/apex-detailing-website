@@ -2,6 +2,10 @@ import { useState } from "react";
 import type { AppSettings } from "@/lib/storage";
 import { cursorAuthorizeUrl } from "@/lib/cloudSync";
 import {
+  removeInvoiceClient,
+  upsertInvoiceClient,
+} from "@/lib/invoiceClients";
+import {
   ensureBrowserNotificationPermission,
   formatHourAlerts,
   parseHourAlerts,
@@ -110,8 +114,8 @@ export function SettingsPanel({
           Invoice defaults
         </p>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
-          Day rates, header fields, and the Google Sheets webhook so every
-          invoice lands as a new tab in one workbook.
+          Your header fields, saved clients (choose one → BILL TO fills in),
+          and the Google Sheets webhook so every invoice lands as a new tab.
         </p>
         <label className="block space-y-1 text-xs">
           <span className="text-[var(--muted)]">Work day rate ($)</span>
@@ -162,16 +166,6 @@ export function SettingsPanel({
           />
         </label>
         <label className="block space-y-1 text-xs">
-          <span className="text-[var(--muted)]">Client label (sheet tab)</span>
-          <input
-            type="text"
-            value={settings.invoiceClientLabel}
-            onChange={(e) => onChange({ invoiceClientLabel: e.target.value })}
-            placeholder="Tony Robbins"
-            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
-          />
-        </label>
-        <label className="block space-y-1 text-xs">
           <span className="text-[var(--muted)]">Your name</span>
           <input
             type="text"
@@ -208,15 +202,6 @@ export function SettingsPanel({
           />
         </label>
         <label className="block space-y-1 text-xs">
-          <span className="text-[var(--muted)]">BILL TO</span>
-          <textarea
-            value={settings.invoiceBillTo}
-            onChange={(e) => onChange({ invoiceBillTo: e.target.value })}
-            rows={3}
-            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
-          />
-        </label>
-        <label className="block space-y-1 text-xs">
           <span className="text-[var(--muted)]">Account information</span>
           <input
             type="text"
@@ -226,6 +211,111 @@ export function SettingsPanel({
             className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
         </label>
+
+        <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+            Invoice clients
+          </p>
+          <p className="text-[11px] leading-snug text-[var(--muted)]">
+            Save each client once. On the invoice screen, choose them and BILL
+            TO fills in automatically.
+          </p>
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--muted)]">Active client</span>
+            <select
+              value={settings.invoiceActiveClientId || ""}
+              onChange={(e) => {
+                const id = e.target.value;
+                const c = (settings.invoiceClients || []).find((x) => x.id === id);
+                if (!c) {
+                  onChange({ invoiceActiveClientId: "" });
+                  return;
+                }
+                onChange({
+                  invoiceActiveClientId: c.id,
+                  invoiceClientLabel: c.label,
+                  invoiceBillTo: c.billTo,
+                });
+              }}
+              className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+            >
+              <option value="">— None —</option>
+              {(settings.invoiceClients || []).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--muted)]">Client name (tab label)</span>
+            <input
+              type="text"
+              value={settings.invoiceClientLabel}
+              onChange={(e) => onChange({ invoiceClientLabel: e.target.value })}
+              placeholder="Tony Robbins"
+              className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+            />
+          </label>
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--muted)]">BILL TO</span>
+            <textarea
+              value={settings.invoiceBillTo}
+              onChange={(e) => onChange({ invoiceBillTo: e.target.value })}
+              rows={3}
+              placeholder={"Robbins Research International, Inc.\n9051 Mira Mesa Blvd, San Diego, CA 92196"}
+              className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  const { clients, client } = upsertInvoiceClient(
+                    settings.invoiceClients || [],
+                    {
+                      id: settings.invoiceActiveClientId || undefined,
+                      label: settings.invoiceClientLabel,
+                      billTo: settings.invoiceBillTo,
+                    },
+                  );
+                  onChange({
+                    invoiceClients: clients,
+                    invoiceActiveClientId: client.id,
+                    invoiceClientLabel: client.label,
+                    invoiceBillTo: client.billTo,
+                  });
+                } catch {
+                  /* need a name */
+                }
+              }}
+              className="tap min-h-11 rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
+            >
+              Save client
+            </button>
+            <button
+              type="button"
+              disabled={!settings.invoiceActiveClientId}
+              onClick={() => {
+                const next = removeInvoiceClient(
+                  settings.invoiceClients || [],
+                  settings.invoiceActiveClientId,
+                );
+                const first = next[0];
+                onChange({
+                  invoiceClients: next,
+                  invoiceActiveClientId: first?.id || "",
+                  invoiceClientLabel: first?.label || "",
+                  invoiceBillTo: first?.billTo || "",
+                });
+              }}
+              className="tap min-h-11 rounded-xl border border-[var(--line)] text-sm font-semibold text-[var(--muted)] disabled:opacity-40"
+            >
+              Remove
+            </button>
+          </div>
+        </div>
         <label className="block space-y-1 text-xs">
           <span className="text-[var(--muted)]">Google Sheets webhook</span>
           <input

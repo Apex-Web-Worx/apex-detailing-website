@@ -1,5 +1,12 @@
 import type { Workplace } from "./geo";
 import { makeDays, newDayId, type EventDay, type HourEvent } from "./hours";
+import {
+  normalizeInvoiceClients,
+  seedClientsFromLegacy,
+  type InvoiceClient,
+} from "./invoiceClients";
+
+export type { InvoiceClient };
 
 export type AppSettings = {
   workplace: Workplace;
@@ -42,10 +49,14 @@ export type AppSettings = {
   invoicePhone: string;
   /** Federal Tax ID line on invoices. */
   invoiceTaxId: string;
-  /** BILL TO block (multiline). */
+  /** BILL TO block (multiline) — mirrors the active saved client. */
   invoiceBillTo: string;
   /** Short client label for sheet tab names (e.g. Tony Robbins). */
   invoiceClientLabel: string;
+  /** Saved clients: pick one to fill label + BILL TO. */
+  invoiceClients: InvoiceClient[];
+  /** Currently selected saved client id (empty = none). */
+  invoiceActiveClientId: string;
   /** Next invoice number to stamp on export. */
   invoiceNextNumber: number;
   /**
@@ -274,6 +285,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoiceTaxId: "",
   invoiceBillTo: "",
   invoiceClientLabel: "",
+  invoiceClients: [],
+  invoiceActiveClientId: "",
   invoiceNextNumber: 1,
   invoiceSheetsWebhook: "",
 };
@@ -546,6 +559,30 @@ export function normalizeStatePayload(parsed: {
           typeof rawSettings.invoiceClientLabel === "string"
             ? rawSettings.invoiceClientLabel
             : DEFAULT_SETTINGS.invoiceClientLabel,
+        ...(() => {
+          const label =
+            typeof rawSettings.invoiceClientLabel === "string"
+              ? rawSettings.invoiceClientLabel
+              : "";
+          const billTo =
+            typeof rawSettings.invoiceBillTo === "string"
+              ? rawSettings.invoiceBillTo
+              : "";
+          const clients = seedClientsFromLegacy({
+            clients: normalizeInvoiceClients(rawSettings.invoiceClients),
+            label,
+            billTo,
+          });
+          const activeRaw =
+            typeof rawSettings.invoiceActiveClientId === "string"
+              ? rawSettings.invoiceActiveClientId.trim()
+              : "";
+          const active =
+            activeRaw && clients.some((c) => c.id === activeRaw)
+              ? activeRaw
+              : clients[0]?.id || "";
+          return { invoiceClients: clients, invoiceActiveClientId: active };
+        })(),
         invoiceNextNumber:
           typeof rawSettings.invoiceNextNumber === "number" &&
           Number.isFinite(rawSettings.invoiceNextNumber)

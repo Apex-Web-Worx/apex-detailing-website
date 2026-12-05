@@ -7,7 +7,7 @@ import {
   Sheet,
   Trash2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   buildInvoiceDoc,
   buildSheetsInvoicePayload,
@@ -17,6 +17,11 @@ import {
   openInvoicePrintWindow,
   type InvoiceExpense,
 } from "@/lib/invoice";
+import {
+  removeInvoiceClient,
+  upsertInvoiceClient,
+  type InvoiceClient,
+} from "@/lib/invoiceClients";
 import type { HourEvent } from "@/lib/hours";
 import { openExternalUrl } from "@/lib/platform";
 import type { AppSettings } from "@/lib/storage";
@@ -58,12 +63,32 @@ export function EventInvoice({
   const [clientLabel, setClientLabel] = useState(
     settings.invoiceClientLabel || "",
   );
+  const [clients, setClients] = useState<InvoiceClient[]>(
+    settings.invoiceClients || [],
+  );
+  const [activeClientId, setActiveClientId] = useState(
+    settings.invoiceActiveClientId || "",
+  );
   const [invoiceNo, setInvoiceNo] = useState(
     String(settings.invoiceNextNumber || 1),
   );
   const [webhook, setWebhook] = useState(settings.invoiceSheetsWebhook || "");
   const [expLabel, setExpLabel] = useState("Lyft/Uber expenses");
   const [expAmount, setExpAmount] = useState("");
+  const [clientMsg, setClientMsg] = useState<string | null>(null);
+
+  // Stay in sync when Settings / cloud pull updates the client directory.
+  useEffect(() => {
+    setClients(settings.invoiceClients || []);
+    setActiveClientId(settings.invoiceActiveClientId || "");
+    if (settings.invoiceClientLabel) setClientLabel(settings.invoiceClientLabel);
+    if (settings.invoiceBillTo) setBillTo(settings.invoiceBillTo);
+  }, [
+    settings.invoiceClients,
+    settings.invoiceActiveClientId,
+    settings.invoiceClientLabel,
+    settings.invoiceBillTo,
+  ]);
 
   const expenses = event.invoiceExpenses || [];
 
@@ -106,7 +131,7 @@ export function EventInvoice({
     ],
   );
 
-  function persistRates() {
+  function persistRates(extra: Partial<AppSettings> = {}) {
     onChangeSettings({
       invoiceDayRate: Math.max(0, Number(dayRate) || 0),
       invoiceTravelRate: Math.max(0, Number(travelRate) || 0),
@@ -117,9 +142,86 @@ export function EventInvoice({
       invoiceTaxId: taxId.trim(),
       invoiceBillTo: billTo.trim(),
       invoiceClientLabel: clientLabel.trim(),
+      invoiceClients: clients,
+      invoiceActiveClientId: activeClientId,
       invoiceNextNumber: Math.max(1, Math.floor(Number(invoiceNo) || 1)),
       invoiceSheetsWebhook: webhook.trim(),
+      ...extra,
     });
+  }
+
+  function onBlurPersist() {
+    persistRates();
+  }
+
+  function selectClient(id: string) {
+    if (!id) {
+      setActiveClientId("");
+      persistRates({ invoiceActiveClientId: "" });
+      return;
+    }
+    const c = clients.find((x) => x.id === id);
+    if (!c) return;
+    setActiveClientId(c.id);
+    setClientLabel(c.label);
+    setBillTo(c.billTo);
+    setClientMsg(`Loaded “${c.label}”`);
+    window.setTimeout(() => setClientMsg(null), 2000);
+    onChangeSettings({
+      invoiceActiveClientId: c.id,
+      invoiceClientLabel: c.label,
+      invoiceBillTo: c.billTo,
+      invoiceClients: clients,
+    });
+  }
+
+  function saveCurrentClient() {
+    try {
+      const { clients: next, client } = upsertInvoiceClient(clients, {
+        id: activeClientId || undefined,
+        label: clientLabel,
+        billTo,
+      });
+      setClients(next);
+      setActiveClientId(client.id);
+      setClientLabel(client.label);
+      setBillTo(client.billTo);
+      setClientMsg(`Saved “${client.label}”`);
+      window.setTimeout(() => setClientMsg(null), 2000);
+      onChangeSettings({
+        invoiceClients: next,
+        invoiceActiveClientId: client.id,
+        invoiceClientLabel: client.label,
+        invoiceBillTo: client.billTo,
+      });
+    } catch {
+      setClientMsg("Add a client name first");
+      window.setTimeout(() => setClientMsg(null), 2500);
+    }
+  }
+
+  function deleteActiveClient() {
+    if (!activeClientId) return;
+    const next = removeInvoiceClient(clients, activeClientId);
+    setClients(next);
+    setActiveClientId(next[0]?.id || "");
+    if (next[0]) {
+      setClientLabel(next[0].label);
+      setBillTo(next[0].billTo);
+      onChangeSettings({
+        invoiceClients: next,
+        invoiceActiveClientId: next[0].id,
+        invoiceClientLabel: next[0].label,
+        invoiceBillTo: next[0].billTo,
+      });
+    } else {
+      onChangeSettings({
+        invoiceClients: next,
+        invoiceActiveClientId: "",
+      });
+    }
+    setClientMsg("Client removed");
+    window.setTimeout(() => setClientMsg(null), 2000);
   }
 
   async function copyText() {
@@ -207,6 +309,8 @@ export function EventInvoice({
         invoiceTaxId: taxId.trim(),
         invoiceBillTo: billTo.trim(),
         invoiceClientLabel: clientLabel.trim(),
+        invoiceClients: clients,
+        invoiceActiveClientId: activeClientId,
         invoiceAccountInfo: accountInfo.trim(),
       });
       setSheetMsg(
@@ -254,7 +358,7 @@ export function EventInvoice({
             step="0.01"
             value={dayRate}
             onChange={(e) => setDayRate(e.target.value)}
-            onBlur={persistRates}
+            onBlur={onBlurPersist}
             className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
         </label>
@@ -266,7 +370,7 @@ export function EventInvoice({
             step="0.01"
             value={travelRate}
             onChange={(e) => setTravelRate(e.target.value)}
-            onBlur={persistRates}
+            onBlur={onBlurPersist}
             className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
         </label>
@@ -278,7 +382,7 @@ export function EventInvoice({
             step="1"
             value={invoiceNo}
             onChange={(e) => setInvoiceNo(e.target.value)}
-            onBlur={persistRates}
+            onBlur={onBlurPersist}
             className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
         </label>
@@ -288,11 +392,58 @@ export function EventInvoice({
             type="text"
             value={clientLabel}
             onChange={(e) => setClientLabel(e.target.value)}
-            onBlur={persistRates}
+            onBlur={onBlurPersist}
             placeholder="Tony Robbins"
             className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
         </label>
+      </div>
+
+      <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 p-3">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Saved clients
+        </p>
+        <p className="text-[11px] leading-snug text-[var(--muted)]">
+          Pick a client to fill the tab label and BILL TO. Save the current
+          fields to keep Tony Robbins (and others) for next invoice.
+        </p>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Choose client</span>
+          <select
+            value={activeClientId}
+            onChange={(e) => selectClient(e.target.value)}
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          >
+            <option value="">— Select or save a client —</option>
+            {clients.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={saveCurrentClient}
+            className="tap min-h-11 rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
+          >
+            Save this client
+          </button>
+          <button
+            type="button"
+            disabled={!activeClientId}
+            onClick={deleteActiveClient}
+            className="tap min-h-11 rounded-xl border border-[var(--line)] text-sm font-semibold text-[var(--muted)] disabled:opacity-40"
+          >
+            Remove
+          </button>
+        </div>
+        {clientMsg ? (
+          <p className="text-[11px] text-[var(--live)]" role="status">
+            {clientMsg}
+          </p>
+        ) : null}
       </div>
 
       <label className="block space-y-1 text-xs">
@@ -301,7 +452,7 @@ export function EventInvoice({
           type="text"
           value={fromName}
           onChange={(e) => setFromName(e.target.value)}
-          onBlur={persistRates}
+          onBlur={onBlurPersist}
           placeholder="Michail Gurov"
           className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
         />
@@ -311,7 +462,7 @@ export function EventInvoice({
         <textarea
           value={fromAddress}
           onChange={(e) => setFromAddress(e.target.value)}
-          onBlur={persistRates}
+          onBlur={onBlurPersist}
           rows={2}
           placeholder="1114 E Lakota st, Nixa, MO 65714"
           className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
@@ -324,7 +475,7 @@ export function EventInvoice({
             type="text"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            onBlur={persistRates}
+            onBlur={onBlurPersist}
             placeholder="(417) 527-6165"
             className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
@@ -335,7 +486,7 @@ export function EventInvoice({
             type="text"
             value={taxId}
             onChange={(e) => setTaxId(e.target.value)}
-            onBlur={persistRates}
+            onBlur={onBlurPersist}
             placeholder="84-4805066"
             className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
@@ -350,7 +501,7 @@ export function EventInvoice({
         <textarea
           value={billTo}
           onChange={(e) => setBillTo(e.target.value)}
-          onBlur={persistRates}
+          onBlur={onBlurPersist}
           rows={3}
           placeholder={"Robbins Research International, Inc.\n9051 Mira Mesa Blvd, San Diego, CA 92196"}
           className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
@@ -363,7 +514,7 @@ export function EventInvoice({
           type="text"
           value={accountInfo}
           onChange={(e) => setAccountInfo(e.target.value)}
-          onBlur={persistRates}
+          onBlur={onBlurPersist}
           placeholder="BANK … : account, Your Name"
           className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
         />
@@ -375,7 +526,7 @@ export function EventInvoice({
           type="url"
           value={webhook}
           onChange={(e) => setWebhook(e.target.value)}
-          onBlur={persistRates}
+          onBlur={onBlurPersist}
           placeholder="https://script.google.com/macros/s/…/exec"
           className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
         />

@@ -1,5 +1,6 @@
 /** Merge local + cloud tracker state so phone and desktop keep all hours/days. */
 import { dayPhase, type EventDay, type HourEvent } from "./hours";
+import { mergeInvoiceClients } from "./invoiceClients";
 import type { AppState } from "./storage";
 
 function dayScore(day: EventDay): number {
@@ -306,6 +307,16 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
       ?.days.find((d) => dayPhase(d) === "running")?.id ||
     null;
 
+  const invoiceClients = mergeInvoiceClients(
+    local.settings.invoiceClients || [],
+    cloud.settings.invoiceClients || [],
+  );
+  const activeClientId =
+    local.settings.invoiceActiveClientId ||
+    cloud.settings.invoiceActiveClientId ||
+    "";
+  const activeStillThere = invoiceClients.some((c) => c.id === activeClientId);
+
   return {
     settings: {
       ...cloud.settings,
@@ -315,6 +326,10 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
       // Keep chat id consistent across phone+desktop: prefer cloud value when set.
       telegramChatId:
         cloud.settings.telegramChatId || local.settings.telegramChatId || "",
+      invoiceClients,
+      invoiceActiveClientId: activeStillThere
+        ? activeClientId
+        : invoiceClients[0]?.id || "",
     },
     events,
     activeEventId,
