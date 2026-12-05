@@ -3,6 +3,10 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { createHash } from "node:crypto";
 import path from "path";
+import {
+  isAllowedSheetsWebhook,
+  postSheetsWebhook,
+} from "./api/sheets-invoice";
 import { scrubSecrets } from "./server/seedState";
 import { getIdentity } from "./cursor/identity";
 
@@ -291,24 +295,7 @@ function hawerzApiPlugin(): Plugin {
     }
 
     const webhook = String(body.webhookUrl || "").trim();
-    let hostOk = false;
-    try {
-      const u = new URL(webhook);
-      const host = u.hostname.toLowerCase();
-      hostOk =
-        u.protocol === "https:" &&
-        (host === "script.google.com" ||
-          host === "script.googleusercontent.com" ||
-          host.endsWith(".googleusercontent.com"));
-      if (host === "script.google.com") {
-        hostOk = /^\/macros\/s\/[A-Za-z0-9_-]+\/(exec|dev)\/?$/.test(
-          u.pathname,
-        );
-      }
-    } catch {
-      hostOk = false;
-    }
-    if (!hostOk) {
+    if (!webhook || !isAllowedSheetsWebhook(webhook)) {
       sendJson(res, 400, {
         ok: false,
         error: "webhook_invalid",
@@ -322,16 +309,10 @@ function hawerzApiPlugin(): Plugin {
     }
 
     try {
-      const upstream = await fetch(webhook, {
-        method: "POST",
-        redirect: "follow",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json, text/plain, */*",
-        },
-        body: JSON.stringify(body.invoice),
-        signal: AbortSignal.timeout(25_000),
-      });
+      const upstream = await postSheetsWebhook(
+        webhook,
+        body.invoice as Record<string, unknown>,
+      );
       const text = await upstream.text();
       let detail: Record<string, unknown> = {};
       try {
@@ -361,7 +342,21 @@ function hawerzApiPlugin(): Plugin {
         sheetUrl: typeof detail.sheetUrl === "string" ? detail.sheetUrl : null,
         detail,
       });
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (
+        msg === "webhook_redirect_blocked" ||
+        msg === "webhook_redirect_missing" ||
+        msg === "webhook_redirect_invalid" ||
+        msg === "webhook_redirect_limit"
+      ) {
+        sendJson(res, 400, {
+          ok: false,
+          error: msg,
+          hint: "deploy_apps_script_webapp",
+        });
+        return;
+      }
       sendJson(res, 502, { ok: false, error: "sheets_unreachable" });
     }
   };

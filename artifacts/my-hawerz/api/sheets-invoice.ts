@@ -86,6 +86,82 @@ export function isAllowedSheetsWebhook(raw: string): boolean {
   }
 }
 
+const memHits = new Map<string, { n: number; t: number }>();
+
+/** Simple per-viewer rate limit (Sheets export is heavy). */
+export function rateLimitSheetsExport(
+  id: string,
+  limit = 10,
+  windowMs = 60_000,
+): boolean {
+  const now = Date.now();
+  const cur = memHits.get(id);
+  if (!cur || now - cur.t >= windowMs) {
+    memHits.set(id, { n: 1, t: now });
+    return true;
+  }
+  if (cur.n >= limit) return false;
+  cur.n += 1;
+  return true;
+}
+
+/**
+ * POST invoice JSON to an allowlisted Apps Script URL.
+ * Never follows redirects blindly — each hop must pass isAllowedSheetsWebhook.
+ */
+export async function postSheetsWebhook(
+  webhookUrl: string,
+  payload: Record<string, unknown>,
+  opts: { maxRedirects?: number; timeoutMs?: number } = {},
+): Promise<Response> {
+  const maxRedirects = opts.maxRedirects ?? 5;
+  const timeoutMs = opts.timeoutMs ?? 25_000;
+  let current = webhookUrl.trim();
+  const body = JSON.stringify(payload);
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isAllowedSheetsWebhook(current)) {
+      throw new Error("webhook_redirect_blocked");
+    }
+    const res = await fetch(current, {
+      method: "POST",
+      // Manual so we re-check Location before any follow (SSRF).
+      redirect: "manual",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/plain, */*",
+      },
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) throw new Error("webhook_redirect_missing");
+      let next: string;
+      try {
+        next = new URL(loc, current).toString();
+      } catch {
+        throw new Error("webhook_redirect_invalid");
+      }
+      if (!isAllowedSheetsWebhook(next)) {
+        throw new Error("webhook_redirect_blocked");
+      }
+      // Drain/cancel body so the socket can close cleanly.
+      try {
+        await res.arrayBuffer();
+      } catch {
+        /* ignore */
+      }
+      current = next;
+      continue;
+    }
+
+    return res;
+  }
+  throw new Error("webhook_redirect_limit");
+}
+
 function sanitizePayload(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== "object") return null;
   const body = raw as Record<string, unknown>;
@@ -170,6 +246,10 @@ export async function POST(request: Request): Promise<Response> {
   // Touch env so deploy keeps DATABASE unused path honest for local.
   void env("DATABASE_URL");
 
+  if (!rateLimitSheetsExport(`sheets:${viewer.sub}`, 10)) {
+    return json(429, { ok: false, error: "rate_limited" });
+  }
+
   let parsed: Record<string, unknown>;
   try {
     parsed = (await request.json()) as Record<string, unknown>;
@@ -193,16 +273,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const upstream = await fetch(webhook, {
-      method: "POST",
-      redirect: "follow",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/plain, */*",
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(25_000),
-    });
+    const upstream = await postSheetsWebhook(webhook, payload);
     const text = await upstream.text();
     let body: Record<string, unknown> = {};
     try {
@@ -232,7 +303,20 @@ export async function POST(request: Request): Promise<Response> {
         typeof body.scriptVersion === "number" ? body.scriptVersion : null,
       detail: body,
     });
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (
+      msg === "webhook_redirect_blocked" ||
+      msg === "webhook_redirect_missing" ||
+      msg === "webhook_redirect_invalid" ||
+      msg === "webhook_redirect_limit"
+    ) {
+      return json(400, {
+        ok: false,
+        error: msg,
+        hint: "deploy_apps_script_webapp",
+      });
+    }
     return json(502, { ok: false, error: "sheets_unreachable" });
   }
 }
