@@ -35,6 +35,10 @@ import {
   toZonedInputValue,
   zonedWallTimeToUtc,
 } from "@/lib/tz";
+import {
+  estimateVirtualDayEarnings,
+  estimateVirtualEventEarnings,
+} from "@/lib/virtualRates";
 
 function defaultRangeStart(): string {
   return formatLocalDate(new Date());
@@ -107,6 +111,10 @@ export function EventClockPage({
     const rates = invoiceRatesFromSettings(tracker.settings);
     return estimateEventEarnings(event, rates, { now, timeZone: workTz });
   }, [event, now, workTz, tracker.settings]);
+  const virtualApprox = useMemo(
+    () => estimateVirtualEventEarnings(event, { now, timeZone: workTz }),
+    [event, now, workTz],
+  );
 
   // Accordion open state is LOCAL only — syncing it via activeDayId made
   // phone + desktop fight (close on one side → reopen on the other).
@@ -226,7 +234,7 @@ export function EventClockPage({
             </p>
           </div>
           <div className="shrink-0 text-right">
-            <div className="flex items-end justify-end gap-3">
+            <div className="flex flex-wrap items-end justify-end gap-3">
               <div>
                 <p className="font-mono-num text-lg font-semibold leading-none">
                   {formatDuration(eventHours.totalMs)}
@@ -245,6 +253,19 @@ export function EventClockPage({
                   </p>
                   <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
                     Approx earnings
+                  </p>
+                </div>
+              ) : null}
+              {virtualApprox.total > 0 ? (
+                <div>
+                  <p className="font-mono-num text-lg font-semibold leading-none text-[var(--night)]">
+                    {formatMoneyShort(
+                      virtualApprox.total,
+                      virtualApprox.currency,
+                    )}
+                  </p>
+                  <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
+                    Virtual approx
                   </p>
                 </div>
               ) : null}
@@ -486,6 +507,10 @@ function DayCard({
     () => estimateDayEarnings(day, rates, { now, timeZone }),
     [day, rates, now, timeZone],
   );
+  const virtualDayEarnings = useMemo(
+    () => estimateVirtualDayEarnings(day, { now, timeZone }),
+    [day, now, timeZone],
+  );
   const past = isPastCalendarDay(day, now);
   const defaults = useMemo(
     () => defaultsForDay(day, timeZone),
@@ -584,6 +609,14 @@ function DayCard({
                 {" · "}
                 <span className="font-semibold text-[var(--day)]">
                   ~{formatMoneyShort(dayEarnings)}
+                </span>
+              </>
+            ) : null}
+            {virtualDayEarnings > 0 ? (
+              <>
+                {" · "}
+                <span className="font-semibold text-[var(--night)]">
+                  virt ~{formatMoneyShort(virtualDayEarnings)}
                 </span>
               </>
             ) : null}

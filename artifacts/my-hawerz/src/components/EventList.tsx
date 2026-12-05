@@ -11,9 +11,9 @@ import {
 import {
   estimateEventEarnings,
   formatMoneyShort,
-  invoiceRatesFromSettings,
   type InvoiceRates,
 } from "@/lib/invoice";
+import { estimateVirtualEventEarnings } from "@/lib/virtualRates";
 
 export function EventList({
   events,
@@ -51,6 +51,10 @@ export function EventList({
           (event.workplaceName !== "Workplace" ? event.workplaceName : null);
         const confirming = confirmId === event.id;
         const earnings = estimateEventEarnings(event, rates, {
+          now,
+          timeZone: event.workplaceTimeZone,
+        });
+        const virtual = estimateVirtualEventEarnings(event, {
           now,
           timeZone: event.workplaceTimeZone,
         });
@@ -113,6 +117,15 @@ export function EventList({
                         <span className="text-[var(--muted)]"> · </span>
                         <span className="font-semibold text-[var(--day)]">
                           ~{formatMoneyShort(earnings.total, earnings.currency)}
+                        </span>
+                      </>
+                    ) : null}
+                    {virtual.total > 0 ? (
+                      <>
+                        <span className="text-[var(--muted)]"> · </span>
+                        <span className="font-semibold text-[var(--night)]">
+                          virt ~
+                          {formatMoneyShort(virtual.total, virtual.currency)}
                         </span>
                       </>
                     ) : null}
