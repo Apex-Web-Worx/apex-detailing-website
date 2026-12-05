@@ -100,7 +100,9 @@ export function SettingsPanel({
         <p className="text-[11px] leading-snug text-[var(--muted)]">
           Sign in once on phone and desktop with the same Cursor account.
           Hours, events, deletes, Destiny, and OT stay matched automatically —
-          you do not need to tap Sync every time.
+          you do not need to tap Sync every time. Publishes and empty sync
+          cannot erase richer hours: the cloud refuses wipe writes, and this
+          device keeps a local backup of your events.
         </p>
         <button
           type="button"

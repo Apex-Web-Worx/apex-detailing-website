@@ -1,8 +1,11 @@
 /** Pull / push shared tracker state so phone and desktop stay aligned. */
 import { countDays, mergeAppStates } from "./mergeState";
 import {
+  loadBackupState,
   normalizeStatePayload,
+  restoreFromBackupIfEmptier,
   stateForCloud,
+  stateRichness,
   type AppState,
   type AppSettings,
 } from "./storage";
@@ -136,6 +139,16 @@ export async function pushCloudState(
   | { ok: false; error: CloudSyncError; detail?: string }
 > {
   try {
+    // Never upload a wipe — heal from local backup first.
+    let safe = restoreFromBackupIfEmptier(state);
+    const backup = loadBackupState();
+    if (backup && stateRichness(backup) > stateRichness(safe)) {
+      safe = mergeAppStates(safe, backup);
+    }
+    if (stateRichness(safe) <= 0 && stateRichness(state) <= 0) {
+      // Allow intentional empty vault only when backup is also empty.
+      safe = state;
+    }
     const res = await fetch("/api/state", {
       method: "PUT",
       headers: {
@@ -145,7 +158,7 @@ export async function pushCloudState(
       credentials: "include",
       cache: "no-store",
       body: JSON.stringify({
-        state: stateForCloud(state),
+        state: stateForCloud(safe),
         version,
       }),
     });

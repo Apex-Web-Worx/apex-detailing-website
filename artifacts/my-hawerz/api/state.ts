@@ -815,6 +815,41 @@ function legacyVaultCandidateIds(pepper: string): string[] {
   ];
 }
 
+function eventIdsInPayload(payload: Record<string, unknown>): string[] {
+  const events = Array.isArray(payload.events) ? payload.events : [];
+  const ids: string[] = [];
+  for (const raw of events) {
+    if (!raw || typeof raw !== "object") continue;
+    const id = (raw as { id?: unknown }).id;
+    if (typeof id === "string" && id && id !== "ev_destiny") ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * If a write would drop real events without tombstones, keep the richer
+ * current vault. Intentional deletes still work when deletedEventIds lists them.
+ * Day-level null wipes are already blocked in mergeStateForWrite.
+ */
+function refuseSparseOverwrite(
+  current: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+): Record<string, unknown> {
+  const deleted = mergeDeletedEventIds(
+    current.deletedEventIds,
+    incoming.deletedEventIds,
+  );
+  const lost = eventIdsInPayload(current).filter(
+    (id) => !eventIdsInPayload(incoming).includes(id) && !deleted[id],
+  );
+  if (lost.length === 0) return incoming;
+  // Empty/partial publish sync tried to erase Destiny — refuse.
+  return {
+    ...current,
+    deletedEventIds: deleted,
+  };
+}
+
 /**
  * Identity vaults (v3) left older sync-key / pepper rows behind. When the
  * current vault is empty, adopt the richest legacy payload so Destiny hours
@@ -1004,18 +1039,22 @@ export async function PUT(request: Request): Promise<Response> {
       typeof body.version === "number" && Number.isFinite(body.version)
         ? body.version
         : 0;
-    const mergedState = mergeStateForWrite(
+    let mergedState = mergeStateForWrite(
       current.payload,
       body.state,
       clientVersion,
       current.version,
     );
+    // Hard anti-wipe: never persist a sparser vault unless every dropped
+    // real event is explicitly tombstoned (intentional delete).
+    mergedState = refuseSparseOverwrite(current.payload, mergedState);
     const nextVersion = Math.max(current.version, clientVersion) + 1;
     const updatedAt = await writeRow(id, mergedState, nextVersion);
     return json(request, 200, {
       ok: true,
       version: nextVersion,
       updatedAt,
+      protected: payloadScore(mergedState) >= payloadScore(current.payload),
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";

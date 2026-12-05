@@ -37,6 +37,8 @@ const LEGACY_KEYS = ["my-hawerz.v3", "tony-hours.v2", "tony-hours.v1"];
 const LAST_EVENT_KEY = "my-hawerz.last-event";
 /** Richer snapshot that sync must not erase — used to restore wiped events. */
 const BACKUP_KEY = "my-hawerz.backup.v4";
+/** Previous richer snapshot (rolling) — survives one bad overwrite of BACKUP_KEY. */
+const BACKUP_PREV_KEY = "my-hawerz.backup.prev.v4";
 /** Bot token stays in sessionStorage only — never written to localStorage. */
 const TOKEN_SESSION_KEY = "my-hawerz.tg-token";
 /** Sync key stays in sessionStorage only — never written to localStorage. */
@@ -58,9 +60,9 @@ export function stateRichness(state: AppState | null | undefined): number {
   return real * 10_000 + timed * 100 + days * 10;
 }
 
-export function loadBackupState(): AppState | null {
+function readBackupRaw(key: string): AppState | null {
   try {
-    const raw = localStorage.getItem(BACKUP_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     return migrateRaw(raw);
   } catch {
@@ -68,38 +70,81 @@ export function loadBackupState(): AppState | null {
   }
 }
 
-/** Keep the richest non-empty snapshot so a bad cloud pull can be undone. */
+export function loadBackupState(): AppState | null {
+  const primary = readBackupRaw(BACKUP_KEY);
+  const prev = readBackupRaw(BACKUP_PREV_KEY);
+  if (!primary) return prev;
+  if (!prev) return primary;
+  return stateRichness(prev) > stateRichness(primary) ? prev : primary;
+}
+
+/** Keep the richest non-empty snapshots so a bad cloud pull can be undone. */
 export function saveBackupState(state: AppState): void {
   try {
     const score = stateRichness(state);
     if (score <= 0) return;
-    const prev = loadBackupState();
-    if (prev && stateRichness(prev) > score) return;
-    localStorage.setItem(
-      BACKUP_KEY,
-      JSON.stringify(stateForCloud(state)),
-    );
+    const primary = readBackupRaw(BACKUP_KEY);
+    if (primary && stateRichness(primary) > score) {
+      // Incoming is weaker — do not clobber the good backup.
+      return;
+    }
+    if (primary && stateRichness(primary) > 0 && stateRichness(primary) < score) {
+      // Roll the previous good copy aside before upgrading.
+      localStorage.setItem(BACKUP_PREV_KEY, JSON.stringify(stateForCloud(primary)));
+    } else if (primary && !localStorage.getItem(BACKUP_PREV_KEY)) {
+      localStorage.setItem(BACKUP_PREV_KEY, JSON.stringify(stateForCloud(primary)));
+    }
+    localStorage.setItem(BACKUP_KEY, JSON.stringify(stateForCloud(state)));
   } catch {
     /* ignore quota / private mode */
   }
 }
 
-/** Prefer live state; if it was wiped empty, fall back to the local backup. */
+/**
+ * Prefer live state; if sync wiped events/hours, fall back to the local backup
+ * unless those events are intentionally tombstoned.
+ */
 export function restoreFromBackupIfEmptier(state: AppState): AppState {
-  if (stateRichness(state) > 0) return state;
   const backup = loadBackupState();
   if (!backup || stateRichness(backup) <= 0) return state;
-  const deleted = backup.deletedEventIds || {};
-  const events = (backup.events || []).filter((e) => !deleted[e.id]);
-  if (events.length === 0) return state;
+  if (stateRichness(state) >= stateRichness(backup)) return state;
+
+  const deleted = {
+    ...(backup.deletedEventIds || {}),
+    ...(state.deletedEventIds || {}),
+  };
+  const liveIds = new Set((state.events || []).map((e) => e.id));
+  const backupEvents = (backup.events || []).filter((e) => !deleted[e.id]);
+  // If every backup event missing from live is tombstoned, honor the wipe.
+  const unexplained = backupEvents.filter((e) => !liveIds.has(e.id));
+  if (unexplained.length === 0 && state.events.length > 0) {
+    // Same events, but backup has richer clocks — merge via caller; here keep
+    // backup days by returning backup shell with live settings/tombstones.
+    return {
+      ...backup,
+      events: backupEvents,
+      deletedEventIds: deleted,
+      settings: {
+        ...backup.settings,
+        ...state.settings,
+        telegramBotToken: state.settings.telegramBotToken,
+        cloudSyncKey: state.settings.cloudSyncKey,
+      },
+      activeEventId:
+        (state.activeEventId &&
+          backupEvents.some((e) => e.id === state.activeEventId) &&
+          state.activeEventId) ||
+        backup.activeEventId ||
+        backupEvents[0]?.id ||
+        null,
+    };
+  }
+  if (backupEvents.length === 0) return state;
   return {
     ...state,
     ...backup,
-    events,
-    deletedEventIds: {
-      ...(backup.deletedEventIds || {}),
-      ...(state.deletedEventIds || {}),
-    },
+    events: backupEvents,
+    deletedEventIds: deleted,
     settings: {
       ...backup.settings,
       ...state.settings,
