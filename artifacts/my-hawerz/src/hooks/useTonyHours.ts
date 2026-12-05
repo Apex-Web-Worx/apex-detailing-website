@@ -9,6 +9,7 @@ import {
   openGoogleMonthView,
   openGooglePlaceholder,
   shouldAvoidWindowOpen,
+  shouldUseCalendarSheet,
 } from "@/lib/calendar";
 import {
   isInsideWorkplace,
@@ -89,13 +90,9 @@ function applyCalendarSync(
   }
 
   if (keepInApp) {
-    // Phone / installed PWA: .ics only (window.open blanks the WebView).
-    // Same triggers as desktop — pushDayToCalendar forces autoAddToCalendar.
-    if (
-      (settings.autoAddToCalendar && opts.allowPopup) ||
-      settings.autoDownloadIcs ||
-      opts.replacePrevious
-    ) {
+    // Installed PWA: never window.open (blanks the WebView). Prefer the
+    // calendar sheet for Add/Update; here only auto-.ics when that setting is on.
+    if (settings.autoDownloadIcs || opts.replacePrevious) {
       opened = downloadIcs(event, day) || opened;
     }
   } else {
@@ -132,6 +129,12 @@ export function useTonyHours() {
   const [pendingCalendar, setPendingCalendar] = useState<{
     eventId: string;
     dayId: string;
+  } | null>(null);
+  /** Mobile/PWA: in-app sheet instead of window.open / silent blob download. */
+  const [calendarOffer, setCalendarOffer] = useState<{
+    eventId: string;
+    dayId: string;
+    replacing: boolean;
   } | null>(null);
   const [pendingHourAlert, setPendingHourAlert] = useState<{
     eventId: string;
@@ -1515,6 +1518,17 @@ export function useTonyHours() {
     if (!event || !day?.startedAt || !day.endedAt) return;
 
     const replacing = Boolean(day.calendarSyncedAt);
+    setPendingCalendar((cur) =>
+      cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
+    );
+
+    // Phone / PWA: show chooser with a real Google <a> + .ics — never window.open.
+    if (shouldUseCalendarSheet()) {
+      setCalendarOffer({ eventId, dayId, replacing });
+      setMessage(null);
+      return;
+    }
+
     const { day: synced } = applyCalendarSync(
       event,
       day,
@@ -1528,19 +1542,49 @@ export function useTonyHours() {
         e.id === eventId ? patchDay(e, dayId, synced) : e,
       ),
     });
-    setPendingCalendar((cur) =>
-      cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
-    );
-    const mobile = shouldAvoidWindowOpen();
     setMessage(
       replacing
-        ? mobile
-          ? "Updated .ics downloaded — open it in Calendar (cancel file removes the old entry if you imported via .ics)"
-          : "Cancelled previous .ics entry and opened updated timed hours — delete any old Google web event on that day if it remains"
-        : mobile
-          ? "Saved .ics — open the file to add this day’s timed hours to your Calendar app"
-          : "Opened Google Calendar with this day’s timed hours",
+        ? "Cancelled previous .ics entry and opened updated timed hours — delete any old Google web event on that day if it remains"
+        : "Opened Google Calendar with this day’s timed hours",
     );
+  }, []);
+
+  const confirmCalendarOffer = useCallback(
+    (via: "google" | "ics" | "copy") => {
+      const offer = calendarOffer;
+      if (!offer) return;
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === offer.eventId);
+      const day = event?.days.find((d) => d.id === offer.dayId);
+      if (!event || !day?.startedAt || !day.endedAt) {
+        setCalendarOffer(null);
+        return;
+      }
+
+      setState({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === offer.eventId
+            ? patchDay(e, offer.dayId, {
+                calendarSyncedAt: new Date().toISOString(),
+              })
+            : e,
+        ),
+      });
+      setCalendarOffer(null);
+      setMessage(
+        via === "ics"
+          ? "Calendar .ics ready — open it in Calendar / Outlook"
+          : via === "copy"
+            ? "Google Calendar link copied — paste in Safari to finish"
+            : "Opened Google Calendar with this day’s timed hours",
+      );
+    },
+    [calendarOffer],
+  );
+
+  const dismissCalendarOffer = useCallback(() => {
+    setCalendarOffer(null);
   }, []);
 
   /** Edit a finished day’s clock times, recount, and replace calendar entry. */
@@ -1817,6 +1861,18 @@ export function useTonyHours() {
     return { event, day };
   }, [state.events, pendingCalendar]);
 
+  const calendarOfferEvent = useMemo(() => {
+    if (!calendarOffer) return null;
+    const event = state.events.find((e) => e.id === calendarOffer.eventId);
+    const day = event?.days.find((d) => d.id === calendarOffer.dayId);
+    if (!event || !day) return null;
+    return {
+      event,
+      day,
+      replacing: calendarOffer.replacing,
+    };
+  }, [state.events, calendarOffer]);
+
   return {
     state,
     settings: state.settings,
@@ -1829,6 +1885,7 @@ export function useTonyHours() {
     message,
     totals,
     pendingCalendarEvent,
+    calendarOfferEvent,
     pendingHourAlert,
     createEvent,
     setEventDayCount,
@@ -1855,6 +1912,8 @@ export function useTonyHours() {
     pinEventPlaceHere,
     deleteEvent,
     pushDayToCalendar,
+    confirmCalendarOffer,
+    dismissCalendarOffer,
     pushEventPlaceholder,
     purgeCalendarEntries,
     updateFinishedHours,

@@ -9,24 +9,33 @@ export function isInstalledPwa(): boolean {
   );
 }
 
-/** Coarse phone / tablet pointer — popups are unreliable. */
+/** Coarse phone / tablet pointer. */
 export function isTouchPhone(): boolean {
   if (typeof window === "undefined") return false;
   return window.matchMedia("(max-width: 820px) and (pointer: coarse)").matches;
 }
 
+export function isAppleMobile(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent);
+}
+
 /**
- * Prefer in-app downloads (ICS / HTML) over window.open.
- * On iOS standalone and many mobile WebViews, window.open navigates the
- * current document away → blank white screen when returning.
+ * Only installed PWAs blank when window.open runs.
+ * Mobile Safari tabs can open Google in a new tab via a real <a target=_blank>.
  */
 export function shouldAvoidWindowOpen(): boolean {
-  return isInstalledPwa() || isTouchPhone();
+  return isInstalledPwa();
+}
+
+/** Phone UI should use the in-app calendar sheet (reliable user gesture). */
+export function shouldUseCalendarSheet(): boolean {
+  return isInstalledPwa() || isTouchPhone() || isAppleMobile();
 }
 
 /**
  * Open an external URL without trapping the PWA.
- * Returns false when we refuse (caller should download / show an in-app link).
+ * Returns false when we refuse (caller should show an in-app link / .ics).
  */
 export function openExternalUrl(
   url: string,
@@ -39,10 +48,12 @@ export function openExternalUrl(
     a.href = url;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
-    a.style.display = "none";
+    // Keep in DOM briefly — some mobile browsers ignore detached clicks.
+    a.style.position = "fixed";
+    a.style.left = "-9999px";
     document.body.appendChild(a);
     a.click();
-    a.remove();
+    window.setTimeout(() => a.remove(), 500);
     return true;
   } catch {
     return false;

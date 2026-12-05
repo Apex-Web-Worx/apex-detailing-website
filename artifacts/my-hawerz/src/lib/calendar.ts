@@ -8,9 +8,16 @@ import {
   parseLocalDate,
   summarizeSplit,
 } from "./hours";
-import { openExternalUrl, shouldAvoidWindowOpen } from "./platform";
+import {
+  isAppleMobile,
+  openExternalUrl,
+  shouldAvoidWindowOpen,
+} from "./platform";
 
-export { shouldAvoidWindowOpen } from "./platform";
+export {
+  shouldAvoidWindowOpen,
+  shouldUseCalendarSheet,
+} from "./platform";
 
 function pad(n: number, w = 2) {
   return String(n).padStart(w, "0");
@@ -181,20 +188,32 @@ export function buildIcsPlaceholder(event: HourEvent): string | null {
   ].join("\r\n");
 }
 
-export function downloadPlaceholderIcs(event: HourEvent): boolean {
-  const ics = buildIcsPlaceholder(event);
-  if (!ics) return false;
+function triggerIcsDownload(ics: string, filename: string): boolean {
   const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  const slug = event.name.replace(/\s+/g, "-").toLowerCase().slice(0, 40);
-  a.download = `${slug || "event"}-planned.ics`;
+  // iOS Safari often ignores blob + download; omit download so Calendar can open.
+  if (!isAppleMobile()) {
+    a.download = filename;
+  }
+  a.rel = "noopener";
+  a.style.position = "fixed";
+  a.style.left = "-9999px";
   document.body.appendChild(a);
   a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 2_000);
   return true;
+}
+
+export function downloadPlaceholderIcs(event: HourEvent): boolean {
+  const ics = buildIcsPlaceholder(event);
+  if (!ics) return false;
+  const slug = event.name.replace(/\s+/g, "-").toLowerCase().slice(0, 40);
+  return triggerIcsDownload(ics, `${slug || "event"}-planned.ics`);
 }
 
 export function openGooglePlaceholder(event: HourEvent): boolean {
@@ -255,20 +274,11 @@ export function buildIcsEvent(event: HourEvent, day: EventDay): string | null {
 export function downloadIcs(event: HourEvent, day: EventDay): boolean {
   const ics = buildIcsEvent(event, day);
   if (!ics) return false;
-  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
   const slug = `${event.name}-${day.name}`
     .replace(/\s+/g, "-")
     .toLowerCase()
     .slice(0, 50);
-  a.download = `${slug || "event"}-${day.id}.ics`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  return true;
+  return triggerIcsDownload(ics, `${slug || "event"}-${day.id}.ics`);
 }
 
 export function openGoogleCalendar(event: HourEvent, day: EventDay): boolean {
@@ -314,16 +324,7 @@ export function buildCancelIcs(event: HourEvent, day: EventDay): string | null {
 export function downloadCancelIcs(event: HourEvent, day: EventDay): boolean {
   const ics = buildCancelIcs(event, day);
   if (!ics) return false;
-  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `cancel-${day.id}.ics`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  return true;
+  return triggerIcsDownload(ics, `cancel-${day.id}.ics`);
 }
 
 export function buildCancelPlaceholderIcs(event: HourEvent): string | null {

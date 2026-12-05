@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrandHero, BrandMark } from "@/components/BrandMark";
+import { CalendarOfferSheet } from "@/components/CalendarOfferSheet";
 import { CreateEventForm } from "@/components/CreateEventForm";
 import { EventClockPage } from "@/components/EventClockPage";
 import { EventList } from "@/components/EventList";
@@ -258,11 +259,22 @@ export default function App() {
     />
   ) : null;
 
+  const calendarOffer = tracker.calendarOfferEvent ? (
+    <CalendarOfferSheet
+      event={tracker.calendarOfferEvent.event}
+      day={tracker.calendarOfferEvent.day}
+      replacing={tracker.calendarOfferEvent.replacing}
+      onSynced={tracker.confirmCalendarOffer}
+      onDismiss={tracker.dismissCalendarOffer}
+    />
+  ) : null;
+
   if (showSettings) {
     return (
       <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5 md:max-w-2xl">
         {stopConfirm}
         {hourPrompt}
+        {calendarOffer}
         <div className="mb-4 flex items-center justify-between gap-3">
           <BrandMark size="md" />
           <button
@@ -308,6 +320,7 @@ export default function App() {
       <>
         {stopConfirm}
         {hourPrompt}
+        {calendarOffer}
         <EventClockPage
           event={routeEvent}
           tracker={tracker}
@@ -323,6 +336,7 @@ export default function App() {
       <div className="safe-pad relative mx-auto flex min-h-[100dvh] max-w-lg flex-col items-center justify-center gap-3 px-3 pb-10 pt-5 text-center md:max-w-2xl">
         {stopConfirm}
         {hourPrompt}
+        {calendarOffer}
         <BrandMark size="md" />
         <p className="font-display text-xl tracking-tight">Loading event…</p>
         <p className="text-sm text-[var(--muted)]">
@@ -340,6 +354,7 @@ export default function App() {
     <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5 md:max-w-2xl">
       {stopConfirm}
       {hourPrompt}
+      {calendarOffer}
       <div className="mb-3 flex justify-end">
         <button
           type="button"
