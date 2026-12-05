@@ -16,6 +16,7 @@ import {
   sumSplits,
   type EventPlaceInput,
 } from "@/lib/hours";
+import { invoiceRatesFromSettings } from "@/lib/invoice";
 import {
   readTelegramActionFromLocation,
   type TelegramAction,
@@ -496,6 +497,7 @@ export default function App() {
         <EventList
           events={tracker.events}
           now={now}
+          rates={invoiceRatesFromSettings(tracker.settings)}
           onOpen={openEvent}
           onDelete={tracker.deleteEvent}
         />

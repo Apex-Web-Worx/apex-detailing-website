@@ -3,10 +3,13 @@ import { describe, it } from "node:test";
 import type { HourEvent } from "./hours.ts";
 import {
   buildInvoiceDoc,
+  estimateEventEarnings,
   formatInvoiceDuration,
   formatInvoiceHtml,
   formatInvoiceText,
   formatMoney,
+  formatMoneyShort,
+  invoiceRatesFromSettings,
   workDayRateForHours,
 } from "./invoice.ts";
 
@@ -112,6 +115,29 @@ describe("formatMoney", () => {
   it("formats USD with two decimals", () => {
     assert.equal(formatMoney(650), "$650.00");
     assert.equal(formatMoney(102.62), "$102.62");
+  });
+});
+
+describe("formatMoneyShort", () => {
+  it("drops .00 for whole dollars", () => {
+    assert.equal(formatMoneyShort(2050), "$2,050");
+    assert.equal(formatMoneyShort(102.62), "$102.62");
+  });
+});
+
+describe("estimateEventEarnings", () => {
+  it("matches invoice grand total from settings rates", () => {
+    const rates = invoiceRatesFromSettings({
+      invoiceDayRate: 650,
+      invoiceTravelRate: 225,
+      invoiceUnder10Rate: 450,
+      invoiceOver14Rate: 850,
+    });
+    const est = estimateEventEarnings(sampleEvent(), rates, {
+      now: new Date("2025-11-11T12:00:00.000Z"),
+    });
+    assert.equal(est.total, 450 + 650 + 850 + 102.62);
+    assert.equal(est.currency, "USD");
   });
 });
 

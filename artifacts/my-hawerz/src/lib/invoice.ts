@@ -157,6 +157,68 @@ export function formatMoney(amount: number, currency = "USD"): string {
   }
 }
 
+/** Compact $ for dashboards — drop .00 when whole dollars. */
+export function formatMoneyShort(amount: number, currency = "USD"): string {
+  const n = Math.max(0, Number(amount) || 0);
+  const whole = Math.abs(n - Math.round(n)) < 0.005;
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+      minimumFractionDigits: whole ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(n);
+  } catch {
+    return whole ? `$${Math.round(n)}` : `$${n.toFixed(2)}`;
+  }
+}
+
+/** Map saved Settings day-rate fields → invoice tier schedule. */
+export function invoiceRatesFromSettings(settings: {
+  invoiceDayRate?: number;
+  invoiceTravelRate?: number;
+  invoiceUnder10Rate?: number;
+  invoiceOver14Rate?: number;
+}): InvoiceRates {
+  const dayRate = Math.max(0, Number(settings.invoiceDayRate) || 0);
+  const travelRate = Math.max(0, Number(settings.invoiceTravelRate) || 0);
+  const under10Rate = Math.max(0, Number(settings.invoiceUnder10Rate) || 0);
+  const over14Rate = Math.max(0, Number(settings.invoiceOver14Rate) || 0);
+  return {
+    dayRate,
+    travelRate,
+    under10Rate,
+    over10Rate: dayRate,
+    over14Rate,
+    currency: "USD",
+  };
+}
+
+/**
+ * Approx event earnings from saved rates + clocked / travel days
+ * (same math as the invoice TOTAL, including expenses).
+ */
+export function estimateEventEarnings(
+  event: HourEvent,
+  rates: InvoiceRates,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+  } = {},
+): { total: number; currency: string } {
+  const doc = buildInvoiceDoc(
+    event,
+    rates,
+    { accountInfo: "" },
+    {
+      now: opts.now,
+      timeZone: opts.timeZone ?? event.workplaceTimeZone,
+      expenses: event.invoiceExpenses ?? undefined,
+    },
+  );
+  return { total: doc.grandTotal, currency: doc.currency };
+}
+
 function monthDayLabel(isoDate: string | null | undefined, fallbackIso?: string | null): string {
   const raw = (isoDate || fallbackIso || "").slice(0, 10);
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);

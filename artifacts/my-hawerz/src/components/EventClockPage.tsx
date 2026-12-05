@@ -21,6 +21,11 @@ import {
   type HourEvent,
 } from "@/lib/hours";
 import {
+  estimateEventEarnings,
+  formatMoneyShort,
+  invoiceRatesFromSettings,
+} from "@/lib/invoice";
+import {
   effectiveTimeZone,
   formatZonedDateTime,
   fromZonedInputValue,
@@ -96,6 +101,10 @@ export function EventClockPage({
     () => eventSplit(event, now, workTz),
     [event, now, workTz],
   );
+  const approxEarnings = useMemo(() => {
+    const rates = invoiceRatesFromSettings(tracker.settings);
+    return estimateEventEarnings(event, rates, { now, timeZone: workTz });
+  }, [event, now, workTz, tracker.settings]);
 
   // Accordion open state is LOCAL only — syncing it via activeDayId made
   // phone + desktop fight (close on one side → reopen on the other).
@@ -215,12 +224,29 @@ export function EventClockPage({
             </p>
           </div>
           <div className="shrink-0 text-right">
-            <p className="font-mono-num text-lg font-semibold leading-none">
-              {formatDuration(eventHours.totalMs)}
-            </p>
-            <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
-              Event total
-            </p>
+            <div className="flex items-end justify-end gap-3">
+              <div>
+                <p className="font-mono-num text-lg font-semibold leading-none">
+                  {formatDuration(eventHours.totalMs)}
+                </p>
+                <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
+                  Hours
+                </p>
+              </div>
+              {approxEarnings.total > 0 ? (
+                <div>
+                  <p className="font-mono-num text-lg font-semibold leading-none text-[var(--day)]">
+                    {formatMoneyShort(
+                      approxEarnings.total,
+                      approxEarnings.currency,
+                    )}
+                  </p>
+                  <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
+                    Approx
+                  </p>
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
         {!event.workplaceAddress ? (

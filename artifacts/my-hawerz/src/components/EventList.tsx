@@ -8,15 +8,23 @@ import {
   formatDuration,
   type HourEvent,
 } from "@/lib/hours";
+import {
+  estimateEventEarnings,
+  formatMoneyShort,
+  invoiceRatesFromSettings,
+  type InvoiceRates,
+} from "@/lib/invoice";
 
 export function EventList({
   events,
   now,
+  rates,
   onOpen,
   onDelete,
 }: {
   events: HourEvent[];
   now: Date;
+  rates: InvoiceRates;
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
   onCalendarDay?: (eventId: string, dayId: string) => void;
@@ -42,6 +50,10 @@ export function EventList({
           event.workplaceAddress?.split(",")[0]?.trim() ||
           (event.workplaceName !== "Workplace" ? event.workplaceName : null);
         const confirming = confirmId === event.id;
+        const earnings = estimateEventEarnings(event, rates, {
+          now,
+          timeZone: event.workplaceTimeZone,
+        });
 
         return (
           <li
@@ -93,6 +105,14 @@ export function EventList({
                         <span className="text-[var(--muted)]"> · </span>
                         <span className="text-[var(--ot)]">
                           OT {formatDuration(split.overtimeMs)}
+                        </span>
+                      </>
+                    ) : null}
+                    {earnings.total > 0 ? (
+                      <>
+                        <span className="text-[var(--muted)]"> · </span>
+                        <span className="font-semibold text-[var(--day)]">
+                          ~{formatMoneyShort(earnings.total, earnings.currency)}
                         </span>
                       </>
                     ) : null}
