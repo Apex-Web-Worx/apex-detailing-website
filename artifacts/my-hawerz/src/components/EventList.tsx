@@ -91,8 +91,10 @@ export function EventList({
                       : ""}
                     {event.days.length}d
                     {done ? ` · ${done} done` : ""}
+                    {travelBits.includes("SHOW") ? " · SHOW" : ""}
                     {travelBits.includes("FLY IN") ? " · IN" : ""}
                     {travelBits.includes("FLY OUT") ? " · OUT" : ""}
+                    {travelBits.includes("LOAD OUT") ? " · LOAD" : ""}
                   </p>
                   <p className="font-mono-num mt-1 text-sm">
                     {formatDuration(split.totalMs)}

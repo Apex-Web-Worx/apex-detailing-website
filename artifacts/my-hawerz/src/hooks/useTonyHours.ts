@@ -527,7 +527,12 @@ export function useTonyHours() {
     (
       eventId: string,
       dayId: string,
-      flags: { flyIn?: boolean; flyOut?: boolean },
+      flags: {
+        flyIn?: boolean;
+        flyOut?: boolean;
+        show?: boolean;
+        loadOut?: boolean;
+      },
     ) => {
       setState((prev) => ({
         ...prev,

@@ -32,7 +32,9 @@ export function EventClientReport({
   const hasHours = totals.totalMs > 0;
   if (!hasHours) return null;
 
-  const travelDays = (event.days ?? []).filter((d) => d.flyIn || d.flyOut);
+  const travelDays = (event.days ?? []).filter(
+    (d) => d.flyIn || d.flyOut || d.show || d.loadOut,
+  );
   const finished = phase === "finished";
 
   async function copyReport() {
@@ -117,12 +119,14 @@ export function EventClientReport({
 
       {travelDays.length > 0 ? (
         <p className="text-xs leading-snug text-[var(--muted)]">
-          Travel:{" "}
+          Day tags:{" "}
           {travelDays
             .map((d) => {
               const tags = [
+                d.show ? "SHOW" : null,
                 d.flyIn ? "FLY IN" : null,
                 d.flyOut ? "FLY OUT" : null,
+                d.loadOut ? "LOAD OUT" : null,
               ].filter(Boolean);
               return `${d.name} (${tags.join(", ")})`;
             })

@@ -582,6 +582,11 @@ function DayCard({
             >
               {phase === "ready" && past ? "Past" : phaseLabel(phase)}
             </span>
+            {day.show ? (
+              <span className="rounded-md bg-[var(--live)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--live)]">
+                Show
+              </span>
+            ) : null}
             {day.flyIn ? (
               <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--day)]">
                 Fly in
@@ -590,6 +595,11 @@ function DayCard({
             {day.flyOut ? (
               <span className="rounded-md bg-[var(--night)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--night)]">
                 Fly out
+              </span>
+            ) : null}
+            {day.loadOut ? (
+              <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--muted)]">
+                Load out
               </span>
             ) : null}
           </div>
@@ -662,6 +672,34 @@ function DayCard({
           </label>
 
           <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                tracker.setDayTravel(event.id, day.id, { show: !day.show })
+              }
+              className={`tap min-h-11 rounded-xl text-sm font-bold tracking-wide ${
+                day.show
+                  ? "bg-[var(--live)] text-[#041018]"
+                  : "border border-[var(--line)] text-[var(--muted)]"
+              }`}
+            >
+              SHOW
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                tracker.setDayTravel(event.id, day.id, {
+                  loadOut: !day.loadOut,
+                })
+              }
+              className={`tap min-h-11 rounded-xl text-sm font-bold tracking-wide ${
+                day.loadOut
+                  ? "bg-white/25 text-[var(--text)]"
+                  : "border border-[var(--line)] text-[var(--muted)]"
+              }`}
+            >
+              LOAD OUT
+            </button>
             <button
               type="button"
               onClick={() =>

@@ -40,6 +40,10 @@ export type EventDay = {
   calendarDate?: string | null;
   flyIn?: boolean;
   flyOut?: boolean;
+  /** Performance / show day badge. */
+  show?: boolean;
+  /** Load-out day — not virtual-billable. */
+  loadOut?: boolean;
   startedAt: string | null;
   endedAt: string | null;
   scheduledStartAt?: string | null;
@@ -261,6 +265,8 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
     calendarDate: partial.calendarDate ?? null,
     flyIn: partial.flyIn ?? false,
     flyOut: partial.flyOut ?? false,
+    show: partial.show ?? false,
+    loadOut: partial.loadOut ?? false,
     startedAt: partial.startedAt ?? null,
     endedAt: partial.endedAt ?? null,
     scheduledStartAt: partial.scheduledStartAt ?? null,
@@ -364,6 +370,8 @@ export function flyTags(day: EventDay): string[] {
   const tags: string[] = [];
   if (day.flyIn) tags.push("FLY IN");
   if (day.flyOut) tags.push("FLY OUT");
+  if (day.show) tags.push("SHOW");
+  if (day.loadOut) tags.push("LOAD OUT");
   return tags;
 }
 
@@ -649,6 +657,8 @@ export function formatEventClientReport(
   );
   const travelIn = (event.days ?? []).filter((d) => d.flyIn);
   const travelOut = (event.days ?? []).filter((d) => d.flyOut);
+  const showDays = (event.days ?? []).filter((d) => d.show);
+  const loadOutDays = (event.days ?? []).filter((d) => d.loadOut);
 
   const lines: string[] = [
     `Event hours report — ${event.name}`,
@@ -668,8 +678,18 @@ export function formatEventClientReport(
     `• Weekend hours: ${formatDuration(totals.weekendMs)} (${formatHoursDecimal(totals.weekendMs)} h)`,
   );
 
-  if (travelIn.length || travelOut.length) {
-    lines.push("", "TRAVEL");
+  if (
+    travelIn.length ||
+    travelOut.length ||
+    showDays.length ||
+    loadOutDays.length
+  ) {
+    lines.push("", "DAY TAGS");
+    if (showDays.length) {
+      lines.push(
+        `• Show: ${showDays.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
     if (travelIn.length) {
       lines.push(
         `• Fly in: ${travelIn.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
@@ -678,6 +698,11 @@ export function formatEventClientReport(
     if (travelOut.length) {
       lines.push(
         `• Fly out: ${travelOut.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
+    if (loadOutDays.length) {
+      lines.push(
+        `• Load out: ${loadOutDays.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
       );
     }
   }
@@ -717,7 +742,7 @@ export function formatEventClientReport(
     "- Overtime = time past 8 hours on that same day/shift.",
     "- Night band = 10:00 PM–6:00 AM in the event timezone.",
     "- Weekend = Saturday and Sunday in the event timezone.",
-    "- FLY IN / FLY OUT mark travel days.",
+    "- SHOW / FLY IN / FLY OUT / LOAD OUT mark day tags (fly & load-out skip virtual approx).",
     "",
     "Please turn this into a clear client-facing hours email or invoice note.",
   );

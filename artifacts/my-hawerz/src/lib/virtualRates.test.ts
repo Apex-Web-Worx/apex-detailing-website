@@ -14,6 +14,8 @@ function day(partial: Partial<EventDay> & { id: string }): EventDay {
     calendarDate: partial.calendarDate ?? null,
     flyIn: false,
     flyOut: false,
+    show: false,
+    loadOut: false,
     startedAt: partial.startedAt ?? null,
     endedAt: partial.endedAt ?? null,
     source: "manual",
@@ -100,6 +102,40 @@ describe("estimateVirtualDayEarnings", () => {
     assert.equal(
       estimateVirtualDayEarnings(d, { timeZone: "America/New_York" }),
       VIRTUAL_RATES.weekendFullDay + 2 * VIRTUAL_RATES.weekendOtPerHour,
+    );
+  });
+});
+
+describe("estimateVirtualDayEarnings exclusions", () => {
+  const clocked = {
+    calendarDate: "2026-12-02",
+    startedAt: "2026-12-02T14:00:00.000Z",
+    endedAt: "2026-12-02T21:00:00.000Z",
+  } as const;
+
+  it("fly in / fly out / load out → $0 (show still counts)", () => {
+    const tz = { timeZone: "America/New_York" };
+    assert.equal(
+      estimateVirtualDayEarnings(day({ id: "fi", ...clocked, flyIn: true }), tz),
+      0,
+    );
+    assert.equal(
+      estimateVirtualDayEarnings(
+        day({ id: "fo", ...clocked, flyOut: true }),
+        tz,
+      ),
+      0,
+    );
+    assert.equal(
+      estimateVirtualDayEarnings(
+        day({ id: "lo", ...clocked, loadOut: true }),
+        tz,
+      ),
+      0,
+    );
+    assert.equal(
+      estimateVirtualDayEarnings(day({ id: "sh", ...clocked, show: true }), tz),
+      VIRTUAL_RATES.weekdayFullDay,
     );
   });
 });

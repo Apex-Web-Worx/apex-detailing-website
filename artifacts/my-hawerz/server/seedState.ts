@@ -64,6 +64,8 @@ export function buildDestinySeed(now = new Date()): SeedPayload {
             calendarDate: eastern,
             flyIn: false,
             flyOut: false,
+            show: false,
+            loadOut: false,
             startedAt,
             endedAt: null,
             scheduledStartAt: null,

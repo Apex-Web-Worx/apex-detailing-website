@@ -672,6 +672,8 @@ function mergeDayRecords(
     resetAt: pickDayField(a.resetAt, b.resetAt),
     flyIn: Boolean(a.flyIn) || Boolean(b.flyIn),
     flyOut: Boolean(a.flyOut) || Boolean(b.flyOut),
+    show: Boolean(a.show) || Boolean(b.show),
+    loadOut: Boolean(a.loadOut) || Boolean(b.loadOut),
     alertedHours: [
       ...new Set([
         ...(Array.isArray(a.alertedHours) ? a.alertedHours : []),

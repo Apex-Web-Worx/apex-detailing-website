@@ -183,6 +183,8 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
     alertNonce: richer.alertNonce || leaner.alertNonce || null,
     flyIn: Boolean(richer.flyIn) || Boolean(leaner.flyIn),
     flyOut: Boolean(richer.flyOut) || Boolean(leaner.flyOut),
+    show: Boolean(richer.show) || Boolean(leaner.show),
+    loadOut: Boolean(richer.loadOut) || Boolean(leaner.loadOut),
     source: richer.source || leaner.source,
     resetAt: richer.resetAt || leaner.resetAt || null,
     alertedHours: [
