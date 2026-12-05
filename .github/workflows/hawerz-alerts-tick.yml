@@ -1,0 +1,43 @@
+# Fire hawerz Telegram 10h/14h alerts even when the phone app is closed.
+# Every ~2 minutes POSTs /api/alerts-tick with HAWERZ_CRON_SECRET
+# (or the same value as HAWERZ_SYNC_KEY). Add that secret under
+# Repo Settings → Secrets and variables → Actions.
+name: hawerz alerts tick
+
+on:
+  schedule:
+    - cron: "*/2 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hawerz-alerts-tick
+  cancel-in-progress: true
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping alerts-tick
+        env:
+          CRON: ${{ secrets.HAWERZ_CRON_SECRET }}
+        run: |
+          if [ -z "$CRON" ]; then
+            echo "HAWERZ_CRON_SECRET is not set in GitHub Actions secrets — skip."
+            exit 0
+          fi
+          code=$(curl -sS -o /tmp/hawerz-tick.json -w "%{http_code}" \
+            -X POST "https://hawerz.apps.grok.bot/api/alerts-tick" \
+            -H "Authorization: Bearer ${CRON}" \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            --max-time 30 || true)
+          echo "HTTP $code"
+          cat /tmp/hawerz-tick.json || true
+          echo
+          if [ "$code" != "200" ]; then
+            echo "alerts-tick failed (app closed alerts will not fire until this succeeds)"
+            exit 1
+          fi

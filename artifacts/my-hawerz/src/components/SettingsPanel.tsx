@@ -156,8 +156,9 @@ export function SettingsPanel({
           />
           <p className="text-[11px] text-[var(--muted)]">
             Example: 10, 14 — pings ~1 minute before each mark on the day
-            you’re clocked into. No stops that day’s timer. Keep hawerz open
-            (or reopen) so Telegram can send.
+            you’re clocked into. No stops that day’s timer. Telegram still
+            fires if hawerz is closed (server check ~every 2 minutes) once
+            chat id is saved and you’re clocked in with sync on.
           </p>
         </label>
         {onHourAlertTest ? (
