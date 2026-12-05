@@ -7,6 +7,7 @@ import {
   removeInvoiceClient,
   ROBBINS_CLIENT_ID,
   ROBBINS_INVOICE_CLIENT,
+  ROBBINS_RATE_SCHEDULE,
   seedClientsFromLegacy,
   upsertInvoiceClient,
   withDefaultInvoiceFrom,
@@ -24,6 +25,14 @@ describe("invoiceClients", () => {
     assert.equal(clients[0]?.label, "Tony Robbins");
     assert.match(clients[0]?.billTo || "", /Robbins Research International/);
     assert.match(clients[0]?.billTo || "", /9051 Mira Mesa Blvd/);
+    assert.deepEqual(clients[0]?.rates, ROBBINS_RATE_SCHEDULE);
+  });
+
+  it("keeps Tony Robbins rate schedule on the built-in client", () => {
+    assert.equal(ROBBINS_INVOICE_CLIENT.rates?.travel, 225);
+    assert.equal(ROBBINS_INVOICE_CLIENT.rates?.under10, 450);
+    assert.equal(ROBBINS_INVOICE_CLIENT.rates?.over10, 650);
+    assert.equal(ROBBINS_INVOICE_CLIENT.rates?.over14, 850);
   });
 
   it("keeps Robbins when seeding from matching legacy fields", () => {

@@ -117,36 +117,68 @@ export function SettingsPanel({
           Your header fields, saved clients (choose one → BILL TO fills in),
           and the Google Sheets webhook so every invoice lands as a new tab.
         </p>
-        <label className="block space-y-1 text-xs">
-          <span className="text-[var(--muted)]">Work day rate ($)</span>
-          <input
-            type="number"
-            min={0}
-            step="0.01"
-            value={settings.invoiceDayRate}
-            onChange={(e) =>
-              onChange({
-                invoiceDayRate: Math.max(0, Number(e.target.value) || 0),
-              })
-            }
-            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
-          />
-        </label>
-        <label className="block space-y-1 text-xs">
-          <span className="text-[var(--muted)]">Travel day rate ($)</span>
-          <input
-            type="number"
-            min={0}
-            step="0.01"
-            value={settings.invoiceTravelRate}
-            onChange={(e) =>
-              onChange({
-                invoiceTravelRate: Math.max(0, Number(e.target.value) || 0),
-              })
-            }
-            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
-          />
-        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--muted)]">Travel ($/day)</span>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              value={settings.invoiceTravelRate}
+              onChange={(e) =>
+                onChange({
+                  invoiceTravelRate: Math.max(0, Number(e.target.value) || 0),
+                })
+              }
+              className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+            />
+          </label>
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--muted)]">Under 10h ($/day)</span>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              value={settings.invoiceUnder10Rate}
+              onChange={(e) =>
+                onChange({
+                  invoiceUnder10Rate: Math.max(0, Number(e.target.value) || 0),
+                })
+              }
+              className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+            />
+          </label>
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--muted)]">Over 10h ($/day)</span>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              value={settings.invoiceDayRate}
+              onChange={(e) =>
+                onChange({
+                  invoiceDayRate: Math.max(0, Number(e.target.value) || 0),
+                })
+              }
+              className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+            />
+          </label>
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--muted)]">Over 14h ($/day)</span>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              value={settings.invoiceOver14Rate}
+              onChange={(e) =>
+                onChange({
+                  invoiceOver14Rate: Math.max(0, Number(e.target.value) || 0),
+                })
+              }
+              className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+            />
+          </label>
+        </div>
         <label className="block space-y-1 text-xs">
           <span className="text-[var(--muted)]">Next invoice number</span>
           <input
@@ -235,6 +267,14 @@ export function SettingsPanel({
                   invoiceActiveClientId: c.id,
                   invoiceClientLabel: c.label,
                   invoiceBillTo: c.billTo,
+                  ...(c.rates
+                    ? {
+                        invoiceTravelRate: c.rates.travel,
+                        invoiceUnder10Rate: c.rates.under10,
+                        invoiceDayRate: c.rates.over10,
+                        invoiceOver14Rate: c.rates.over14,
+                      }
+                    : {}),
                 });
               }}
               className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
@@ -278,6 +318,12 @@ export function SettingsPanel({
                       id: settings.invoiceActiveClientId || undefined,
                       label: settings.invoiceClientLabel,
                       billTo: settings.invoiceBillTo,
+                      rates: {
+                        travel: settings.invoiceTravelRate,
+                        under10: settings.invoiceUnder10Rate,
+                        over10: settings.invoiceDayRate,
+                        over14: settings.invoiceOver14Rate,
+                      },
                     },
                   );
                   onChange({
@@ -285,6 +331,14 @@ export function SettingsPanel({
                     invoiceActiveClientId: client.id,
                     invoiceClientLabel: client.label,
                     invoiceBillTo: client.billTo,
+                    ...(client.rates
+                      ? {
+                          invoiceTravelRate: client.rates.travel,
+                          invoiceUnder10Rate: client.rates.under10,
+                          invoiceDayRate: client.rates.over10,
+                          invoiceOver14Rate: client.rates.over14,
+                        }
+                      : {}),
                   });
                 } catch {
                   /* need a name */
@@ -308,6 +362,14 @@ export function SettingsPanel({
                   invoiceActiveClientId: first?.id || "",
                   invoiceClientLabel: first?.label || "",
                   invoiceBillTo: first?.billTo || "",
+                  ...(first?.rates
+                    ? {
+                        invoiceTravelRate: first.rates.travel,
+                        invoiceUnder10Rate: first.rates.under10,
+                        invoiceDayRate: first.rates.over10,
+                        invoiceOver14Rate: first.rates.over14,
+                      }
+                    : {}),
                 });
               }}
               className="tap min-h-11 rounded-xl border border-[var(--line)] text-sm font-semibold text-[var(--muted)] disabled:opacity-40"

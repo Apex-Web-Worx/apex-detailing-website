@@ -13,12 +13,41 @@ export type InvoiceExpense = {
 };
 
 export type InvoiceRates = {
-  /** Flat rate per worked day (sample: $650). */
+  /**
+   * Legacy flat worked-day rate — also the Over 10h tier when
+   * under10Rate / over14Rate are omitted.
+   */
   dayRate: number;
-  /** Flat rate per travel day (sample: $225). */
+  /** Flat rate per travel day (Tony Robbins: $225). */
   travelRate: number;
+  /** Under 10 hour days (Tony Robbins: $450). */
+  under10Rate?: number;
+  /** Over 10 hour days (Tony Robbins: $650) — defaults to dayRate. */
+  over10Rate?: number;
+  /** Over 14 hour days (Tony Robbins: $850). */
+  over14Rate?: number;
   currency?: string;
 };
+
+/** Pick $/day from hours worked using the Tony Robbins tier schedule. */
+export function workDayRateForHours(ms: number, rates: InvoiceRates): number {
+  const hours = Math.max(0, ms) / 3_600_000;
+  const under10 =
+    typeof rates.under10Rate === "number" && Number.isFinite(rates.under10Rate)
+      ? Math.max(0, rates.under10Rate)
+      : Math.max(0, Number(rates.dayRate) || 0);
+  const over10 =
+    typeof rates.over10Rate === "number" && Number.isFinite(rates.over10Rate)
+      ? Math.max(0, rates.over10Rate)
+      : Math.max(0, Number(rates.dayRate) || 0);
+  const over14 =
+    typeof rates.over14Rate === "number" && Number.isFinite(rates.over14Rate)
+      ? Math.max(0, rates.over14Rate)
+      : over10;
+  if (hours >= 14) return over14;
+  if (hours >= 10) return over10;
+  return under10;
+}
 
 export type InvoiceMeta = {
   accountInfo: string;
@@ -146,7 +175,6 @@ export function buildInvoiceDoc(
   const now = opts.now ?? new Date();
   const tz = opts.timeZone ?? event.workplaceTimeZone;
   const currency = rates.currency || "USD";
-  const dayRate = Math.max(0, Number(rates.dayRate) || 0);
   const travelRate = Math.max(0, Number(rates.travelRate) || 0);
   const lines: InvoiceLine[] = [];
 
@@ -180,7 +208,7 @@ export function buildInvoiceDoc(
     const rate =
       typeof day.invoiceRate === "number" && day.invoiceRate >= 0
         ? day.invoiceRate
-        : dayRate;
+        : workDayRateForHours(ms, rates);
     lines.push({
       id: `work_${day.id}`,
       dateLabel: monthDayLabel(day.calendarDate, day.startedAt),

@@ -1,22 +1,79 @@
 /** Saved bill-to clients for invoice autofill. */
 
+/** Flat $/day schedule by hours worked (Tony Robbins template). */
+export type InvoiceRateSchedule = {
+  /** Travel / fly-in / fly-out day */
+  travel: number;
+  /** Worked day under 10 hours */
+  under10: number;
+  /** Worked day 10h up to (but not) 14h */
+  over10: number;
+  /** Worked day 14h+ */
+  over14: number;
+};
+
 export type InvoiceClient = {
   id: string;
   /** Short label (sheet tab / picker), e.g. Tony Robbins */
   label: string;
   /** Full BILL TO block, one line per row */
   billTo: string;
+  /** Optional per-client day rates; Robbins always has the template schedule. */
+  rates?: InvoiceRateSchedule;
 };
 
 /** Stable built-in client from Michail’s Robbins Research invoice template. */
 export const ROBBINS_CLIENT_ID = "cli_robbins_research";
+
+/** Tony Robbins day-rate schedule from Michail’s invoice template. */
+export const ROBBINS_RATE_SCHEDULE: InvoiceRateSchedule = {
+  travel: 225,
+  under10: 450,
+  over10: 650,
+  over14: 850,
+};
 
 export const ROBBINS_INVOICE_CLIENT: InvoiceClient = {
   id: ROBBINS_CLIENT_ID,
   label: "Tony Robbins",
   billTo:
     "Robbins Research International, Inc.\n9051 Mira Mesa Blvd, San Diego, CA 92196",
+  rates: { ...ROBBINS_RATE_SCHEDULE },
 };
+
+export function normalizeRateSchedule(
+  raw: unknown,
+): InvoiceRateSchedule | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const o = raw as Record<string, unknown>;
+  const num = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : null;
+  const travel = num(o.travel);
+  const under10 = num(o.under10);
+  const over10 = num(o.over10);
+  const over14 = num(o.over14);
+  if (
+    travel === null ||
+    under10 === null ||
+    over10 === null ||
+    over14 === null
+  ) {
+    return undefined;
+  }
+  return { travel, under10, over10, over14 };
+}
+
+/** Robbins (and any Tony Robbins label) always keep the template rates. */
+export function withClientRates(client: InvoiceClient): InvoiceClient {
+  const isRobbins =
+    client.id === ROBBINS_CLIENT_ID ||
+    /tony robbins/i.test(client.label) ||
+    /robbins research/i.test(client.billTo);
+  const rates =
+    normalizeRateSchedule(client.rates) ||
+    (isRobbins ? { ...ROBBINS_RATE_SCHEDULE } : undefined);
+  return rates ? { ...client, rates } : { ...client, rates: undefined };
+}
 
 /**
  * Michail’s FROM / payee block from the same invoice template.
@@ -72,7 +129,12 @@ export function normalizeInvoiceClient(raw: unknown): InvoiceClient | null {
   const label = typeof o.label === "string" ? o.label.trim() : "";
   const billTo = typeof o.billTo === "string" ? o.billTo.trim() : "";
   if (!id || !label) return null;
-  return { id, label, billTo };
+  return withClientRates({
+    id,
+    label,
+    billTo,
+    rates: normalizeRateSchedule(o.rates),
+  });
 }
 
 export function normalizeInvoiceClients(raw: unknown): InvoiceClient[] {
@@ -137,7 +199,7 @@ export function seedClientsFromLegacy(opts: {
     }
   }
 
-  return normalizeInvoiceClients(clients);
+  return normalizeInvoiceClients(clients).map(withClientRates);
 }
 
 /** Union clients by id; prefer the side with more billTo / newer label when both exist. */
@@ -156,14 +218,28 @@ export function mergeInvoiceClients(
     const preferLocal =
       (c.billTo.length > prev.billTo.length) ||
       (c.billTo.length === prev.billTo.length && c.label.length >= prev.label.length);
-    map.set(c.id, preferLocal ? { ...prev, ...c } : { ...c, ...prev });
+    const merged = preferLocal ? { ...prev, ...c } : { ...c, ...prev };
+    map.set(c.id, {
+      ...merged,
+      rates:
+        normalizeRateSchedule(c.rates) ||
+        normalizeRateSchedule(prev.rates) ||
+        merged.rates,
+    });
   }
-  return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
+  return [...map.values()]
+    .map(withClientRates)
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 export function upsertInvoiceClient(
   clients: InvoiceClient[],
-  patch: { id?: string; label: string; billTo: string },
+  patch: {
+    id?: string;
+    label: string;
+    billTo: string;
+    rates?: InvoiceRateSchedule;
+  },
 ): { clients: InvoiceClient[]; client: InvoiceClient } {
   const label = patch.label.trim();
   const billTo = patch.billTo.trim();
@@ -171,7 +247,15 @@ export function upsertInvoiceClient(
     throw new Error("Client needs a name");
   }
   const id = patch.id?.trim() || newInvoiceClientId();
-  const client: InvoiceClient = { id, label, billTo };
+  const existing = clients.find((c) => c.id === id);
+  const client = withClientRates({
+    id,
+    label,
+    billTo,
+    rates:
+      normalizeRateSchedule(patch.rates) ||
+      normalizeRateSchedule(existing?.rates),
+  });
   const without = clients.filter((c) => c.id !== id);
   // Also replace by same label (case-insensitive) so Save updates Tony Robbins.
   const deduped = without.filter(

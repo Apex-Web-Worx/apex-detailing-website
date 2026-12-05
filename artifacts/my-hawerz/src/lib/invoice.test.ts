@@ -7,7 +7,16 @@ import {
   formatInvoiceHtml,
   formatInvoiceText,
   formatMoney,
+  workDayRateForHours,
 } from "./invoice.ts";
+
+const ROBBINS_RATES = {
+  dayRate: 650,
+  travelRate: 225,
+  under10Rate: 450,
+  over10Rate: 650,
+  over14Rate: 850,
+};
 
 function sampleEvent(): HourEvent {
   return {
@@ -106,11 +115,21 @@ describe("formatMoney", () => {
   });
 });
 
+describe("workDayRateForHours", () => {
+  it("uses Tony Robbins tiers: under 10 / over 10 / over 14", () => {
+    assert.equal(workDayRateForHours(9.5 * 3_600_000, ROBBINS_RATES), 450);
+    assert.equal(workDayRateForHours(10 * 3_600_000, ROBBINS_RATES), 650);
+    assert.equal(workDayRateForHours(11.75 * 3_600_000, ROBBINS_RATES), 650);
+    assert.equal(workDayRateForHours(14 * 3_600_000, ROBBINS_RATES), 850);
+    assert.equal(workDayRateForHours(16 * 3_600_000, ROBBINS_RATES), 850);
+  });
+});
+
 describe("buildInvoiceDoc", () => {
   it("builds travel + work + expense rows like the sample", () => {
     const doc = buildInvoiceDoc(
       sampleEvent(),
-      { dayRate: 650, travelRate: 225 },
+      ROBBINS_RATES,
       { accountInfo: "BANK AGCU 286582740 : 1900023943007, Michail Gurov" },
       { now: new Date("2025-11-11T12:00:00.000Z") },
     );
@@ -124,7 +143,7 @@ describe("buildInvoiceDoc", () => {
     const work = doc.lines.filter((l) => l.kind === "work");
     assert.equal(work.length, 2);
     assert.equal(work[0]?.description, "11h45min");
-    assert.equal(work[0]?.rate, 650);
+    assert.equal(work[0]?.rate, 650); // over 10h tier
     assert.equal(work[1]?.rate, 850); // per-day override
 
     const expense = doc.lines.find((l) => l.kind === "expense");
@@ -139,7 +158,7 @@ describe("formatInvoiceHtml", () => {
   it("includes green TOTAL column, account footer, and THANK YOU", () => {
     const doc = buildInvoiceDoc(
       sampleEvent(),
-      { dayRate: 650, travelRate: 225 },
+      ROBBINS_RATES,
       { accountInfo: "BANK AGCU 286582740 : 1900023943007, Michail Gurov" },
       { now: new Date("2025-11-11T12:00:00.000Z") },
     );

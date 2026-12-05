@@ -5,6 +5,7 @@ import {
   normalizeInvoiceClients,
   ROBBINS_CLIENT_ID,
   ROBBINS_INVOICE_CLIENT,
+  ROBBINS_RATE_SCHEDULE,
   seedClientsFromLegacy,
   withDefaultInvoiceFrom,
   type InvoiceClient,
@@ -39,10 +40,14 @@ export type AppSettings = {
   telegramChatId: string;
   /** Legacy unused field (scrubbed; cloud auth is Cursor identity). */
   cloudSyncKey: string;
-  /** Default flat rate per worked day on invoices. */
+  /** Over 10 hour day rate (Tony Robbins: $650). */
   invoiceDayRate: number;
-  /** Default flat rate per travel (fly in/out) day on invoices. */
+  /** Travel / fly day rate (Tony Robbins: $225). */
   invoiceTravelRate: number;
+  /** Under 10 hour day rate (Tony Robbins: $450). */
+  invoiceUnder10Rate: number;
+  /** Over 14 hour day rate (Tony Robbins: $850). */
+  invoiceOver14Rate: number;
   /** Bank / payee line printed on invoices. */
   invoiceAccountInfo: string;
   /** Your name at the top of invoices. */
@@ -280,8 +285,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   telegramBotToken: "",
   telegramChatId: "",
   cloudSyncKey: "",
-  invoiceDayRate: 650,
-  invoiceTravelRate: 225,
+  invoiceDayRate: ROBBINS_RATE_SCHEDULE.over10,
+  invoiceTravelRate: ROBBINS_RATE_SCHEDULE.travel,
+  invoiceUnder10Rate: ROBBINS_RATE_SCHEDULE.under10,
+  invoiceOver14Rate: ROBBINS_RATE_SCHEDULE.over14,
   invoiceAccountInfo: DEFAULT_INVOICE_FROM.accountInfo,
   invoiceFromName: DEFAULT_INVOICE_FROM.fromName,
   invoiceFromAddress: DEFAULT_INVOICE_FROM.fromAddress,
@@ -535,6 +542,16 @@ export function normalizeStatePayload(parsed: {
           Number.isFinite(rawSettings.invoiceTravelRate)
             ? Math.max(0, rawSettings.invoiceTravelRate)
             : DEFAULT_SETTINGS.invoiceTravelRate,
+        invoiceUnder10Rate:
+          typeof rawSettings.invoiceUnder10Rate === "number" &&
+          Number.isFinite(rawSettings.invoiceUnder10Rate)
+            ? Math.max(0, rawSettings.invoiceUnder10Rate)
+            : DEFAULT_SETTINGS.invoiceUnder10Rate,
+        invoiceOver14Rate:
+          typeof rawSettings.invoiceOver14Rate === "number" &&
+          Number.isFinite(rawSettings.invoiceOver14Rate)
+            ? Math.max(0, rawSettings.invoiceOver14Rate)
+            : DEFAULT_SETTINGS.invoiceOver14Rate,
         ...withDefaultInvoiceFrom({
           invoiceAccountInfo:
             typeof rawSettings.invoiceAccountInfo === "string"

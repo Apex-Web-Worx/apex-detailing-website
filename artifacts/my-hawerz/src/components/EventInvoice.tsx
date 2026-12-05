@@ -18,13 +18,24 @@ import {
   type InvoiceExpense,
 } from "@/lib/invoice";
 import {
+  ROBBINS_RATE_SCHEDULE,
   removeInvoiceClient,
   upsertInvoiceClient,
   type InvoiceClient,
+  type InvoiceRateSchedule,
 } from "@/lib/invoiceClients";
 import type { HourEvent } from "@/lib/hours";
 import { openExternalUrl } from "@/lib/platform";
 import type { AppSettings } from "@/lib/storage";
+
+function scheduleFromSettings(settings: AppSettings): InvoiceRateSchedule {
+  return {
+    travel: settings.invoiceTravelRate || ROBBINS_RATE_SCHEDULE.travel,
+    under10: settings.invoiceUnder10Rate || ROBBINS_RATE_SCHEDULE.under10,
+    over10: settings.invoiceDayRate || ROBBINS_RATE_SCHEDULE.over10,
+    over14: settings.invoiceOver14Rate || ROBBINS_RATE_SCHEDULE.over14,
+  };
+}
 
 export function EventInvoice({
   event,
@@ -46,10 +57,11 @@ export function EventInvoice({
   const [copied, setCopied] = useState(false);
   const [sheetMsg, setSheetMsg] = useState<string | null>(null);
   const [sheetBusy, setSheetBusy] = useState(false);
-  const [dayRate, setDayRate] = useState(String(settings.invoiceDayRate || 650));
-  const [travelRate, setTravelRate] = useState(
-    String(settings.invoiceTravelRate || 225),
-  );
+  const initialRates = scheduleFromSettings(settings);
+  const [dayRate, setDayRate] = useState(String(initialRates.over10));
+  const [travelRate, setTravelRate] = useState(String(initialRates.travel));
+  const [under10Rate, setUnder10Rate] = useState(String(initialRates.under10));
+  const [over14Rate, setOver14Rate] = useState(String(initialRates.over14));
   const [accountInfo, setAccountInfo] = useState(
     settings.invoiceAccountInfo || "",
   );
@@ -88,6 +100,14 @@ export function EventInvoice({
     if (settings.invoicePhone) setPhone(settings.invoicePhone);
     if (settings.invoiceTaxId) setTaxId(settings.invoiceTaxId);
     if (settings.invoiceAccountInfo) setAccountInfo(settings.invoiceAccountInfo);
+    if (settings.invoiceTravelRate != null)
+      setTravelRate(String(settings.invoiceTravelRate));
+    if (settings.invoiceUnder10Rate != null)
+      setUnder10Rate(String(settings.invoiceUnder10Rate));
+    if (settings.invoiceDayRate != null)
+      setDayRate(String(settings.invoiceDayRate));
+    if (settings.invoiceOver14Rate != null)
+      setOver14Rate(String(settings.invoiceOver14Rate));
   }, [
     settings.invoiceClients,
     settings.invoiceActiveClientId,
@@ -98,9 +118,27 @@ export function EventInvoice({
     settings.invoicePhone,
     settings.invoiceTaxId,
     settings.invoiceAccountInfo,
+    settings.invoiceTravelRate,
+    settings.invoiceUnder10Rate,
+    settings.invoiceDayRate,
+    settings.invoiceOver14Rate,
   ]);
 
   const expenses = event.invoiceExpenses || [];
+
+  const currentSchedule = (): InvoiceRateSchedule => ({
+    travel: Math.max(0, Number(travelRate) || 0),
+    under10: Math.max(0, Number(under10Rate) || 0),
+    over10: Math.max(0, Number(dayRate) || 0),
+    over14: Math.max(0, Number(over14Rate) || 0),
+  });
+
+  const applySchedule = (rates: InvoiceRateSchedule) => {
+    setTravelRate(String(rates.travel));
+    setUnder10Rate(String(rates.under10));
+    setDayRate(String(rates.over10));
+    setOver14Rate(String(rates.over14));
+  };
 
   const doc = useMemo(
     () =>
@@ -109,6 +147,9 @@ export function EventInvoice({
         {
           dayRate: Number(dayRate) || 0,
           travelRate: Number(travelRate) || 0,
+          under10Rate: Number(under10Rate) || 0,
+          over10Rate: Number(dayRate) || 0,
+          over14Rate: Number(over14Rate) || 0,
         },
         {
           accountInfo,
@@ -127,6 +168,8 @@ export function EventInvoice({
       event,
       dayRate,
       travelRate,
+      under10Rate,
+      over14Rate,
       accountInfo,
       fromName,
       fromAddress,
@@ -142,9 +185,12 @@ export function EventInvoice({
   );
 
   function persistRates(extra: Partial<AppSettings> = {}) {
+    const rates = currentSchedule();
     onChangeSettings({
-      invoiceDayRate: Math.max(0, Number(dayRate) || 0),
-      invoiceTravelRate: Math.max(0, Number(travelRate) || 0),
+      invoiceDayRate: rates.over10,
+      invoiceTravelRate: rates.travel,
+      invoiceUnder10Rate: rates.under10,
+      invoiceOver14Rate: rates.over14,
       invoiceAccountInfo: accountInfo.trim(),
       invoiceFromName: fromName.trim(),
       invoiceFromAddress: fromAddress.trim(),
@@ -175,6 +221,8 @@ export function EventInvoice({
     setActiveClientId(c.id);
     setClientLabel(c.label);
     setBillTo(c.billTo);
+    const rates = c.rates || scheduleFromSettings(settings);
+    applySchedule(rates);
     setClientMsg(`Loaded “${c.label}”`);
     window.setTimeout(() => setClientMsg(null), 2000);
     onChangeSettings({
@@ -182,20 +230,27 @@ export function EventInvoice({
       invoiceClientLabel: c.label,
       invoiceBillTo: c.billTo,
       invoiceClients: clients,
+      invoiceTravelRate: rates.travel,
+      invoiceUnder10Rate: rates.under10,
+      invoiceDayRate: rates.over10,
+      invoiceOver14Rate: rates.over14,
     });
   }
 
   function saveCurrentClient() {
     try {
+      const rates = currentSchedule();
       const { clients: next, client } = upsertInvoiceClient(clients, {
         id: activeClientId || undefined,
         label: clientLabel,
         billTo,
+        rates,
       });
       setClients(next);
       setActiveClientId(client.id);
       setClientLabel(client.label);
       setBillTo(client.billTo);
+      if (client.rates) applySchedule(client.rates);
       setClientMsg(`Saved “${client.label}”`);
       window.setTimeout(() => setClientMsg(null), 2000);
       onChangeSettings({
@@ -203,6 +258,10 @@ export function EventInvoice({
         invoiceActiveClientId: client.id,
         invoiceClientLabel: client.label,
         invoiceBillTo: client.billTo,
+        invoiceTravelRate: rates.travel,
+        invoiceUnder10Rate: rates.under10,
+        invoiceDayRate: rates.over10,
+        invoiceOver14Rate: rates.over14,
       });
     } catch {
       setClientMsg("Add a client name first");
@@ -218,11 +277,20 @@ export function EventInvoice({
     if (next[0]) {
       setClientLabel(next[0].label);
       setBillTo(next[0].billTo);
+      if (next[0].rates) applySchedule(next[0].rates);
       onChangeSettings({
         invoiceClients: next,
         invoiceActiveClientId: next[0].id,
         invoiceClientLabel: next[0].label,
         invoiceBillTo: next[0].billTo,
+        ...(next[0].rates
+          ? {
+              invoiceTravelRate: next[0].rates.travel,
+              invoiceUnder10Rate: next[0].rates.under10,
+              invoiceDayRate: next[0].rates.over10,
+              invoiceOver14Rate: next[0].rates.over14,
+            }
+          : {}),
       });
     } else {
       onChangeSettings({
@@ -361,7 +429,31 @@ export function EventInvoice({
 
       <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1 text-xs">
-          <span className="text-[var(--muted)]">Day rate ($)</span>
+          <span className="text-[var(--muted)]">Travel ($/day)</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={travelRate}
+            onChange={(e) => setTravelRate(e.target.value)}
+            onBlur={onBlurPersist}
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Under 10h ($/day)</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={under10Rate}
+            onChange={(e) => setUnder10Rate(e.target.value)}
+            onBlur={onBlurPersist}
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Over 10h ($/day)</span>
           <input
             type="number"
             min={0}
@@ -373,13 +465,13 @@ export function EventInvoice({
           />
         </label>
         <label className="space-y-1 text-xs">
-          <span className="text-[var(--muted)]">Travel day rate ($)</span>
+          <span className="text-[var(--muted)]">Over 14h ($/day)</span>
           <input
             type="number"
             min={0}
             step="0.01"
-            value={travelRate}
-            onChange={(e) => setTravelRate(e.target.value)}
+            value={over14Rate}
+            onChange={(e) => setOver14Rate(e.target.value)}
             onBlur={onBlurPersist}
             className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
