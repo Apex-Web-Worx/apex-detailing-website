@@ -504,7 +504,8 @@ function dayRichness(day: Record<string, unknown>): number {
   let score = 0;
   if (typeof day.startedAt === "string" && day.startedAt) score += 2;
   if (typeof day.endedAt === "string" && day.endedAt) score += 2;
-  if (day.startedAt && !day.endedAt) score += 3;
+  // Live must outrank finished so a phone timer is not hidden by a stale DONE.
+  if (day.startedAt && !day.endedAt) score += 10;
   if (day.startedAt && day.endedAt) score += 4;
   const alerts = Array.isArray(day.alertedHours) ? day.alertedHours.length : 0;
   score += alerts * 0.1;
@@ -553,15 +554,15 @@ function mergeDayRecords(
   const clearB = preferUserClearRaw(b, a);
   if (clearB) return clearB;
 
-  // Opening mobile used to apply a stale finished (picked/auto) over live.
-  if (aPhase === "running" && bPhase === "finished" && sameStart) {
-    if (isAuthoritativeStop(b)) {
+  // Live beats finished unless same clock-in was explicitly Clocked out.
+  if (aPhase === "running" && bPhase === "finished") {
+    if (sameStart && isAuthoritativeStop(b)) {
       return { ...a, ...b, startedAt: a.startedAt, endedAt: b.endedAt, source: "manual" };
     }
     return { ...a, endedAt: null };
   }
-  if (bPhase === "running" && aPhase === "finished" && sameStart) {
-    if (isAuthoritativeStop(a)) {
+  if (bPhase === "running" && aPhase === "finished") {
+    if (sameStart && isAuthoritativeStop(a)) {
       return { ...b, ...a, startedAt: b.startedAt, endedAt: a.endedAt, source: "manual" };
     }
     return { ...b, endedAt: null };

@@ -7,9 +7,9 @@ function dayScore(day: EventDay): number {
   if (day.startedAt) score += 2;
   if (day.endedAt) score += 2;
   const phase = dayPhase(day);
-  // Prefer an intentional finish over a live clock so phone/desktop converge
-  // after Clock out — but see preferDay for non-authoritative stops.
-  if (phase === "running") score += 3;
+  // Live must outrank finished in the score path — otherwise a stale DONE
+  // day on PC hid a phone live timer after re-clock / missed push.
+  if (phase === "running") score += 10;
   if (phase === "finished") score += 4;
   score += (day.alertedHours?.length ?? 0) * 0.1;
   return score;
@@ -61,10 +61,12 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
   const clearB = preferUserClear(b, a);
   if (clearB) return clearB;
 
-  // Same clock-in: live always wins over non-manual finishes (auto / picked /
-  // geo / stale vault). Manual Clock out on the other device still wins.
-  if (sameStart && aPhase === "running" && bPhase === "finished") {
-    if (isAuthoritativeStop(b)) {
+  // Live wins over finished on the same day id, unless it is the *same*
+  // clock-in that was explicitly Clocked out on the other device.
+  // (Requiring sameStart before was letting a stale DONE on PC beat a new
+  // phone live timer when startedAt differed.)
+  if (aPhase === "running" && bPhase === "finished") {
+    if (sameStart && isAuthoritativeStop(b)) {
       return {
         ...a,
         ...b,
@@ -75,8 +77,8 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
     }
     return { ...a, endedAt: null };
   }
-  if (sameStart && bPhase === "running" && aPhase === "finished") {
-    if (isAuthoritativeStop(a)) {
+  if (bPhase === "running" && aPhase === "finished") {
+    if (sameStart && isAuthoritativeStop(a)) {
       return {
         ...b,
         ...a,
@@ -212,17 +214,15 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
       .map((id) => byId.get(id))
       .filter((e): e is HourEvent => Boolean(e)),
   );
-  const localRunningEventId =
-    local.events.find((e) => e.days.some((d) => dayPhase(d) === "running"))
-      ?.id || null;
+  // Prefer any still-running day (phone or PC) so desktop opens onto the live timer.
+  const mergedRunning = events
+    .map((e) => ({
+      eventId: e.id,
+      day: e.days.find((d) => dayPhase(d) === "running") || null,
+    }))
+    .find((x) => x.day);
   let activeEventId =
-    (localRunningEventId &&
-    events.some((e) => e.id === localRunningEventId) &&
-    events
-      .find((e) => e.id === localRunningEventId)
-      ?.days.some((d) => dayPhase(d) === "running")
-      ? localRunningEventId
-      : null) ||
+    mergedRunning?.eventId ||
     local.activeEventId ||
     cloud.activeEventId ||
     events[0]?.id ||
@@ -236,25 +236,10 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
   if (activeEventId && !events.some((e) => e.id === activeEventId)) {
     activeEventId = events[0]?.id || null;
   }
-  // Keep the live day selected after republish/sync so the timer UI stays up.
-  const localLiveDayId =
-    local.activeEventId &&
-    local.activeDayId &&
-    local.events
-      .find((e) => e.id === local.activeEventId)
-      ?.days.find(
-        (d) => d.id === local.activeDayId && dayPhase(d) === "running",
-      )
-      ? local.activeDayId
-      : null;
-  const mergedStillLive =
-    localLiveDayId &&
-    activeEventId === local.activeEventId &&
-    events
-      .find((e) => e.id === activeEventId)
-      ?.days.some((d) => d.id === localLiveDayId && dayPhase(d) === "running");
   const activeDayId =
-    (mergedStillLive ? localLiveDayId : null) ||
+    (mergedRunning && mergedRunning.eventId === activeEventId
+      ? mergedRunning.day!.id
+      : null) ||
     (activeEventId === local.activeEventId ? local.activeDayId : null) ||
     (activeEventId === cloud.activeEventId ? cloud.activeDayId : null) ||
     events

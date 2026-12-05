@@ -755,6 +755,40 @@ describe("merge prefers live clock over geo false-stop", () => {
     assert.equal(merged.activeDayId, "day_1");
   });
 
+  it("keeps a new live clock over a stale finished day with different start", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const finished = {
+      ...run,
+      startedAt: "2026-12-04T12:00:00.000Z",
+      endedAt: "2026-12-04T20:00:00.000Z",
+      source: "manual" as const,
+    };
+    const live = {
+      ...run,
+      startedAt: "2026-12-05T14:00:00.000Z",
+      endedAt: null,
+      source: "manual" as const,
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(finished)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(live)],
+      activeEventId: "ev_1",
+      activeDayId: "day_1",
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, null);
+    assert.equal(merged.events[0]?.days[0]?.startedAt, "2026-12-05T14:00:00.000Z");
+    assert.equal(merged.activeDayId, "day_1");
+  });
+
   it("keeps a cleared day over a stale finished vault copy", async () => {
     const { mergeAppStates } = await import("./mergeState");
     const finished = {

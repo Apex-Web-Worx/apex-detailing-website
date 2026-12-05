@@ -260,10 +260,13 @@ export function useTonyHours() {
 
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      // After Sign in returns, force reconnect so pushes start without Sync.
-      connect(!cloudReadyRef.current);
+      // Force pull on focus so PC picks up a phone clock-in right away.
+      connect(true);
     };
-    const pollId = window.setInterval(onVisible, 3_000);
+    // Background poll (non-force) still fetches and applies newer vault versions.
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === "visible") connect(false);
+    }, 3_000);
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     window.addEventListener("pageshow", onVisible);
@@ -276,6 +279,25 @@ export function useTonyHours() {
       window.removeEventListener("pageshow", onVisible);
     };
   }, [pullAndReconcile]);
+
+  /** Push current vault ASAP — used after clock-in so PC sees the live timer. */
+  const flushCloudNow = useCallback(async () => {
+    if (!cloudReadyRef.current) return;
+    if (pushTimerRef.current) {
+      window.clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+    }
+    const pushed = await pushCloudState(
+      stateRef.current,
+      cloudVersionRef.current,
+    );
+    if (pushed.ok) {
+      cloudVersionRef.current = pushed.version;
+      syncedEventIdsRef.current = new Set(
+        stateRef.current.events.map((e) => e.id),
+      );
+    }
+  }, []);
 
   // Push local edits to the shared store (debounced).
   useEffect(() => {
@@ -294,11 +316,28 @@ export function useTonyHours() {
           );
         }
       })();
-    }, 600);
+    }, 400);
     return () => {
       if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
     };
   }, [state]);
+
+  // Flush live timer before the phone backgrounds / tab closes.
+  useEffect(() => {
+    const flush = () => {
+      if (!cloudReadyRef.current) return;
+      void flushCloudNow();
+    };
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [flushCloudNow]);
 
   const activeEvent = useMemo(
     () => state.events.find((e) => e.id === state.activeEventId) ?? null,
@@ -561,7 +600,7 @@ export function useTonyHours() {
         resetAt: null,
       };
 
-      setState({
+      const next = {
         ...prev,
         events: prev.events.map((e) =>
           e.id === eventId
@@ -573,13 +612,23 @@ export function useTonyHours() {
         ),
         activeEventId: eventId,
         activeDayId: dayId,
-      });
+      };
+      stateRef.current = next;
+      setState(next);
       const endHint = scheduledEndAt
         ? ` — auto-closes at ${new Date(scheduledEndAt).toLocaleString()}`
         : "";
       setMessage(`Clock started for “${event.name} / ${day.name}”${endHint}`);
+      // Push immediately so desktop sees the live timer without waiting.
+      void (async () => {
+        // Wait briefly for cloudReady if sign-in just finished.
+        for (let i = 0; i < 20 && !cloudReadyRef.current; i++) {
+          await new Promise((r) => window.setTimeout(r, 150));
+        }
+        await flushCloudNow();
+      })();
     },
-    [],
+    [flushCloudNow],
   );
 
   const stopClock = useCallback(
@@ -629,7 +678,7 @@ export function useTonyHours() {
         setMessage(`Stopped “${event.name} / ${day.name}” — hours counted`);
       }
 
-      setState({
+      const next = {
         ...prev,
         events: prev.events.map((e) =>
           e.id === eventId ? patchDay(e, dayId, synced) : e,
@@ -640,9 +689,12 @@ export function useTonyHours() {
             : prev.activeEventId,
         activeDayId:
           prev.activeDayId === dayId ? null : prev.activeDayId,
-      });
+      };
+      stateRef.current = next;
+      setState(next);
+      void flushCloudNow();
     },
-    [],
+    [flushCloudNow],
   );
 
   /** Enter a finished shift with start + end (past or any day). Counts + calendar. */
