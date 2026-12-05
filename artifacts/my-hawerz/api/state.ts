@@ -852,11 +852,14 @@ function refuseSparseOverwrite(
 
 /**
  * Identity vaults (v3) left older sync-key / pepper rows behind. When the
- * current vault is empty, adopt the richest legacy payload so Destiny hours
- * come back without wiping whatever the client still has.
+ * current vault is empty, adopt the richest *allowed* legacy payload:
+ * - explicit global pre-identity ids only (main / state-v1 / vault-v2), or
+ * - other app_state rows already owned by this same Cursor sub.
+ * Never scan arbitrary recent rows — that leaked teammates' hours.
  */
 async function findRichestLegacyVault(
   excludeId: string,
+  ownerSub: string,
 ): Promise<{
   payload: Record<string, unknown>;
   version: number;
@@ -864,7 +867,7 @@ async function findRichestLegacyVault(
   id: string;
 } | null> {
   const pepper = syncPepper();
-  if (!pepper) return null;
+  if (!pepper || !ownerSub) return null;
 
   type Cand = {
     payload: Record<string, unknown>;
@@ -889,37 +892,30 @@ async function findRichestLegacyVault(
     }
   };
 
-  for (const id of legacyVaultCandidateIds(pepper)) {
-    const row = await readRow(id);
-    if (row) {
-      consider(id, scrub(row.payload), row.version, row.updatedAt);
-    }
-  }
+  const allowedIds = new Set(legacyVaultCandidateIds(pepper));
 
   if (hasDatabase()) {
-    const rows = await sql(
-      `select id, payload, version, updated_at
-       from app_state
-       order by updated_at desc
-       limit 40`,
+    const owned = await sql(
+      `select vault_id from vault_owner where owner_sub = $1`,
+      [ownerSub],
     );
-    if (rows) {
-      for (const row of rows) {
-        const id = typeof row.id === "string" ? row.id : "";
-        if (!id || id === excludeId) continue;
-        const payload =
-          typeof row.payload === "string"
-            ? (JSON.parse(row.payload) as Record<string, unknown>)
-            : (row.payload as Record<string, unknown>);
-        const updatedAt =
-          row.updated_at instanceof Date
-            ? row.updated_at.toISOString()
-            : String(row.updated_at || new Date().toISOString());
-        consider(id, scrub(payload), Number(row.version) || 1, updatedAt);
+    if (owned) {
+      for (const row of owned) {
+        const vaultId =
+          typeof row.vault_id === "string" ? row.vault_id : "";
+        if (vaultId) allowedIds.add(vaultId);
       }
     }
   } else {
-    for (const [id, row] of mem.entries()) {
+    for (const [vaultId, sub] of memOwners.entries()) {
+      if (sub === ownerSub) allowedIds.add(vaultId);
+    }
+  }
+
+  for (const id of allowedIds) {
+    if (id === excludeId) continue;
+    const row = await readRow(id);
+    if (row) {
       consider(id, scrub(row.payload), row.version, row.updatedAt);
     }
   }
@@ -939,7 +935,10 @@ async function findRichestLegacyVault(
  * the client's own events (e.g. ev_mx…) are the source of truth after Sync.
  * Empty identity vaults adopt richer legacy rows left by older vault schemes.
  */
-async function readOrInitVault(id: string): Promise<{
+async function readOrInitVault(
+  id: string,
+  ownerSub: string,
+): Promise<{
   payload: Record<string, unknown>;
   version: number;
   updatedAt: string;
@@ -954,7 +953,7 @@ async function readOrInitVault(id: string): Promise<{
   }
 
   const currentScore = payloadScore(existing?.payload);
-  const legacy = await findRichestLegacyVault(id);
+  const legacy = await findRichestLegacyVault(id, ownerSub);
   const legacyScore = legacy ? payloadScore(legacy.payload) : 0;
 
   if (legacy && legacyScore > currentScore) {
@@ -992,7 +991,7 @@ export async function GET(request: Request): Promise<Response> {
     if (gated instanceof Response) return gated;
     const ownerDenied = await assertOwner(gated.sub);
     if (ownerDenied) return ownerDenied;
-    const row = await readOrInitVault(vaultIdFor(gated.sub));
+    const row = await readOrInitVault(vaultIdFor(gated.sub), gated.sub);
     return json(request, 200, {
       ok: true,
       version: row.version,
@@ -1034,7 +1033,7 @@ export async function PUT(request: Request): Promise<Response> {
     }
 
     const id = vaultIdFor(gated.sub);
-    const current = await readOrInitVault(id);
+    const current = await readOrInitVault(id, gated.sub);
     const clientVersion =
       typeof body.version === "number" && Number.isFinite(body.version)
         ? body.version
