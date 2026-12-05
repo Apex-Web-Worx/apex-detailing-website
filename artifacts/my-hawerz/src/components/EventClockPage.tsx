@@ -523,11 +523,13 @@ function DayCard({
               {phase === "ready" && past ? "Past" : phaseLabel(phase)}
             </span>
             {day.flyIn ? (
-              <span className="text-[10px] font-bold text-[var(--day)]">IN</span>
+              <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--day)]">
+                Fly in
+              </span>
             ) : null}
             {day.flyOut ? (
-              <span className="text-[10px] font-bold text-[var(--night)]">
-                OUT
+              <span className="rounded-md bg-[var(--night)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--night)]">
+                Fly out
               </span>
             ) : null}
           </div>
