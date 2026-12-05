@@ -139,6 +139,34 @@ export function fromZonedInputValue(
   );
 }
 
+/**
+ * If clock-out is at/before clock-in (e.g. 9am → 3am same date), treat it as
+ * overnight and roll the end forward one workplace calendar day.
+ */
+export function ensureEndAfterStart(
+  start: Date,
+  end: Date,
+  timeZone?: string | null,
+): { end: Date; rolledOvernight: boolean } {
+  if (end.getTime() > start.getTime()) {
+    return { end, rolledOvernight: false };
+  }
+  const tz = effectiveTimeZone(timeZone);
+  const p = zonedParts(end, tz);
+  const next = zonedWallTimeToUtc(p.y, p.m, p.day + 1, p.h, p.min, p.s, tz);
+  if (next.getTime() > start.getTime()) {
+    return { end: next, rolledOvernight: true };
+  }
+  // Fallback: +24h until after start (handles odd DST / identical times).
+  let rolled = new Date(end.getTime());
+  let guard = 0;
+  while (rolled.getTime() <= start.getTime() && guard < 3) {
+    rolled = new Date(rolled.getTime() + 24 * 60 * 60 * 1000);
+    guard += 1;
+  }
+  return { end: rolled, rolledOvernight: true };
+}
+
 export function formatZonedDateTime(date: Date, timeZone: string): string {
   return date.toLocaleString(undefined, {
     timeZone,

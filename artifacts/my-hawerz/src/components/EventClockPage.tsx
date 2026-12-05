@@ -817,6 +817,19 @@ function DayCard({
                       onChange={(e) => setPickedEnd(e.target.value)}
                     />
                   </label>
+                  {(() => {
+                    const s = parsePicker(pickedStart, timeZone);
+                    const e = parsePicker(pickedEnd, timeZone);
+                    if (s && e && e.getTime() <= s.getTime()) {
+                      return (
+                        <p className="text-[11px] leading-snug text-[var(--day)]">
+                          Clock out is earlier than clock in — Save will count
+                          it as overnight (next morning).
+                        </p>
+                      );
+                    }
+                    return null;
+                  })()}
                   <button
                     type="button"
                     onClick={() => {

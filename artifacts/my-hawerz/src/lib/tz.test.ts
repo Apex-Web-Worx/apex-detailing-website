@@ -7,6 +7,25 @@ import {
   zonedWallTimeToUtc,
 } from "./tz.ts";
 
+describe("ensureEndAfterStart", () => {
+  it("rolls 9am→3am same date to next morning", async () => {
+    const { ensureEndAfterStart, zonedWallTimeToUtc } = await import("./tz.ts");
+    const tz = "America/New_York";
+    const start = zonedWallTimeToUtc(2026, 11, 4, 9, 0, 0, tz);
+    const endSameMorning = zonedWallTimeToUtc(2026, 11, 4, 3, 0, 0, tz);
+    const { end, rolledOvernight } = ensureEndAfterStart(
+      start,
+      endSameMorning,
+      tz,
+    );
+    assert.equal(rolledOvernight, true);
+    assert.ok(end.getTime() > start.getTime());
+    // ~18 hours
+    const hours = (end.getTime() - start.getTime()) / 3_600_000;
+    assert.ok(hours > 17.5 && hours < 18.5);
+  });
+});
+
 describe("zonedWallTimeToUtc", () => {
   it("maps Chicago winter 9am to 15:00Z (CST)", () => {
     const d = zonedWallTimeToUtc(2026, 11, 4, 9, 0, 0, "America/Chicago");

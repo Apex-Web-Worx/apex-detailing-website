@@ -52,6 +52,7 @@ import {
   type AppSettings,
   type AppState,
 } from "@/lib/storage";
+import { ensureEndAfterStart } from "@/lib/tz";
 
 export type TrackerStatus =
   | "idle"
@@ -600,11 +601,17 @@ export function useTonyHours() {
       }
 
       const start = new Date(startIso);
-      const end = new Date(endIso);
+      let end = new Date(endIso);
       if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
         setMessage("Pick valid start and end times");
         return;
       }
+      const rolled = ensureEndAfterStart(
+        start,
+        end,
+        event.workplaceTimeZone || prev.settings.workplace.timeZone,
+      );
+      end = rolled.end;
       if (end.getTime() <= start.getTime()) {
         setMessage("End time must be after start time");
         return;
@@ -1491,11 +1498,17 @@ export function useTonyHours() {
         return;
       }
       const start = new Date(startIso);
-      const end = new Date(endIso);
+      let end = new Date(endIso);
       if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
         setMessage("Pick valid start and end times");
         return;
       }
+      const rolled = ensureEndAfterStart(
+        start,
+        end,
+        event.workplaceTimeZone || prev.settings.workplace.timeZone,
+      );
+      end = rolled.end;
       if (end.getTime() <= start.getTime()) {
         setMessage("End time must be after start time");
         return;
@@ -1542,8 +1555,12 @@ export function useTonyHours() {
       );
       setMessage(
         opened || prev.settings.autoAddToCalendar
-          ? "Hours updated — previous .ics cancelled; confirm the new timed calendar event (remove any old Google web copy on that day)"
-          : "Hours updated",
+          ? rolled.rolledOvernight
+            ? "Hours updated (overnight to next morning) — calendar refreshed"
+            : "Hours updated — previous .ics cancelled; confirm the new timed calendar event (remove any old Google web copy on that day)"
+          : rolled.rolledOvernight
+            ? "Hours updated — overnight shift counted into next morning"
+            : "Hours updated",
       );
     },
     [],
