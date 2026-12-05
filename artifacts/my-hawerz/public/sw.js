@@ -1,5 +1,5 @@
 /* hawerz PWA — Safari-safe: never trap the app on a stale shell. */
-const CACHE = "hawerz-static-v34";
+const CACHE = "hawerz-static-v35";
 const STATIC = [
   "/hawerz-logo.png",
   "/apple-touch-icon.png",

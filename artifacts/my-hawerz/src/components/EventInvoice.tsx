@@ -391,30 +391,24 @@ export function EventInvoice({
           your sample (travel days, day rates, expenses).
         </p>
       ) : (
-        <div className="-mx-1 overflow-x-auto rounded-xl border border-[var(--line)]">
-          <table className="w-full min-w-[22rem] border-collapse text-left text-[11px] sm:min-w-[28rem] sm:text-xs">
-            <thead>
-              <tr className="border-b border-[var(--line)] bg-[var(--bg-0)]/80">
-                <th className="px-2 py-2 font-semibold" />
-                <th className="px-2 py-2 font-semibold">DESCRIPTION OF WORK</th>
-                <th className="px-2 py-2 text-right font-semibold">RATE</th>
-                <th className="px-2 py-2 text-right font-semibold text-[#3d4f1c]">
-                  TOTAL
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {doc.lines.map((line) => (
-                <tr key={line.id} className="border-b border-[var(--line)]">
-                  <td className="px-2 py-2 whitespace-nowrap text-[var(--muted)]">
-                    {line.dateLabel}
-                  </td>
-                  <td className="px-2 py-2">
-                    {line.description}
+        <>
+          {/* Phone: stacked rows so TOTAL isn’t clipped off-screen */}
+          <ul className="space-y-2 sm:hidden">
+            {doc.lines.map((line) => (
+              <li
+                key={line.id}
+                className="rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/60 px-3 py-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-[var(--muted)]">
+                      {line.dateLabel}
+                    </p>
+                    <p className="text-xs leading-snug">{line.description}</p>
                     {line.kind === "work" ? (
                       <button
                         type="button"
-                        className="ml-2 text-[10px] text-[var(--day)]"
+                        className="mt-1 text-[10px] text-[var(--day)]"
                         onClick={() => {
                           const next = window.prompt(
                             `Rate for ${line.dateLabel} (blank = default day rate)`,
@@ -432,18 +426,75 @@ export function EventInvoice({
                         edit rate
                       </button>
                     ) : null}
-                  </td>
-                  <td className="px-2 py-2 text-right tabular-nums">
-                    {line.kind === "expense" ? "" : formatMoney(line.rate)}
-                  </td>
-                  <td className="bg-[#c5d39a]/40 px-2 py-2 text-right font-semibold tabular-nums">
-                    {formatMoney(line.total)}
-                  </td>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    {line.kind !== "expense" ? (
+                      <p className="text-[10px] text-[var(--muted)]">
+                        {formatMoney(line.rate)}
+                      </p>
+                    ) : null}
+                    <p className="rounded-md bg-[#c5d39a]/50 px-2 py-0.5 text-xs font-bold tabular-nums text-[#1a2208]">
+                      {formatMoney(line.total)}
+                    </p>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto rounded-xl border border-[var(--line)] sm:block">
+            <table className="w-full min-w-[28rem] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--line)] bg-[var(--bg-0)]/80">
+                  <th className="px-2 py-2 font-semibold" />
+                  <th className="px-2 py-2 font-semibold">DESCRIPTION OF WORK</th>
+                  <th className="px-2 py-2 text-right font-semibold">RATE</th>
+                  <th className="px-2 py-2 text-right font-semibold text-[#3d4f1c]">
+                    TOTAL
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {doc.lines.map((line) => (
+                  <tr key={line.id} className="border-b border-[var(--line)]">
+                    <td className="px-2 py-2 whitespace-nowrap text-[var(--muted)]">
+                      {line.dateLabel}
+                    </td>
+                    <td className="px-2 py-2">
+                      {line.description}
+                      {line.kind === "work" ? (
+                        <button
+                          type="button"
+                          className="ml-2 text-[10px] text-[var(--day)]"
+                          onClick={() => {
+                            const next = window.prompt(
+                              `Rate for ${line.dateLabel} (blank = default day rate)`,
+                              String(line.rate),
+                            );
+                            if (next === null) return;
+                            const dayId = line.id.replace(/^work_/, "");
+                            const n = next.trim() === "" ? null : Number(next);
+                            onChangeDayRate(
+                              dayId,
+                              n !== null && Number.isFinite(n) ? n : null,
+                            );
+                          }}
+                        >
+                          edit rate
+                        </button>
+                      ) : null}
+                    </td>
+                    <td className="px-2 py-2 text-right tabular-nums">
+                      {line.kind === "expense" ? "" : formatMoney(line.rate)}
+                    </td>
+                    <td className="bg-[#c5d39a]/40 px-2 py-2 text-right font-semibold tabular-nums">
+                      {formatMoney(line.total)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
