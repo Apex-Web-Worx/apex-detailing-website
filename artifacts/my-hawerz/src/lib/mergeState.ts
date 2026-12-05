@@ -21,6 +21,7 @@ function isAuthoritativeStop(day: EventDay): boolean {
     dayPhase(day) === "finished" &&
     (day.source === "manual" || day.source === "picked")
   );
+  // source "auto" (max hours / midnight) and "geo" must never kill a live clock.
 }
 
 function preferDay(a: EventDay, b: EventDay): EventDay {

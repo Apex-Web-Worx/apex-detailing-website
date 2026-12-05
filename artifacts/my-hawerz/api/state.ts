@@ -494,13 +494,14 @@ function dayPhaseRaw(
   return "finished";
 }
 
-/** User / schedule clock-out may stop a live timer; geo/noise must not. */
+/** User / schedule clock-out may stop a live timer; geo/auto-safety must not. */
 function isAuthoritativeStop(day: Record<string, unknown>): boolean {
   const source = typeof day.source === "string" ? day.source : "";
   return (
     dayPhaseRaw(day) === "finished" &&
     (source === "manual" || source === "picked")
   );
+  // "auto" (max hours / midnight) and "geo" never beat a still-running clock.
 }
 
 function dayRichness(day: Record<string, unknown>): number {
@@ -770,6 +771,7 @@ function emptyVaultPayload(): Record<string, unknown> {
       autoDownloadIcs: false,
       autoStopMaxHours: 0,
       autoStopAtEndOfDay: false,
+      legacyAutoStopCleared: true,
       hourAlertThresholds: [10, 14],
       browserNotifications: true,
       telegramAlertsEnabled: true,

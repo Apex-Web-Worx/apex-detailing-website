@@ -1079,12 +1079,14 @@ export function useTonyHours() {
                 endOfDay: Boolean(prev.settings.autoStopAtEndOfDay),
               });
               if (due && due.at <= nowMs) {
+                // source "auto" — sync must not let this kill a still-live clock
+                // on the other device (was stopping Destiny days “for no reason”).
                 const finished: EventDay = {
                   ...day,
                   endedAt: new Date(due.at).toISOString(),
                   scheduledStartAt: null,
                   scheduledEndAt: null,
-                  source: "picked",
+                  source: "auto",
                 };
                 const { day: synced, opened } = applyCalendarSync(
                   event,

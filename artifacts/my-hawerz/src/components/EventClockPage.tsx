@@ -922,6 +922,14 @@ function DayCard({
                     so hawerz stays on screen. Desktop opens Google when that
                     setting is on.
                   </p>
+                  {day.source === "auto" ? (
+                    <p className="text-[11px] leading-snug text-[var(--ot)]">
+                      This day was closed by a safety net (max hours or
+                      midnight), not by Clock out. Those nets are off now in
+                      Settings unless you turn them back on. Use Edit if the
+                      end time is wrong.
+                    </p>
+                  ) : null}
                 </>
               ) : null}
             </div>

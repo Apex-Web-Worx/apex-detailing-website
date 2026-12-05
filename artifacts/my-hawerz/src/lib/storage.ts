@@ -10,6 +10,11 @@ export type AppSettings = {
   autoStopMaxHours: number;
   /** Auto clock-out at midnight (event timezone) for that calendar day. */
   autoStopAtEndOfDay: boolean;
+  /**
+   * One-shot: old builds defaulted to 12h + midnight and stopped live days alone.
+   * After clear, user can turn safety nets back on in Settings.
+   */
+  legacyAutoStopCleared?: boolean;
   /** Elapsed-hour milestones that fire alerts (e.g. 10, 14). */
   hourAlertThresholds: number[];
   /** Phone / browser notification for hour milestones. */
@@ -250,6 +255,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoStopMaxHours: 0,
   /** Off by default — midnight used to stop shifts by itself. */
   autoStopAtEndOfDay: false,
+  legacyAutoStopCleared: true,
   hourAlertThresholds: [10, 14],
   browserNotifications: true,
   telegramAlertsEnabled: true,
@@ -446,9 +452,10 @@ export function normalizeStatePayload(parsed: {
             ? rawSettings.telegramChatId
             : "",
         cloudSyncKey: "",
-        // Old default was max 12h + midnight stop — that ended Destiny days
-        // alone at exactly 12h. Migrate that pair off; keep any custom values.
-        autoStopMaxHours: (() => {
+        // One-shot clear of legacy 12h / midnight nets that stopped live days
+        // alone. After legacyAutoStopCleared, honor whatever the user sets.
+        ...(() => {
+          const cleared = Boolean(rawSettings.legacyAutoStopCleared);
           const n =
             typeof rawSettings.autoStopMaxHours === "number" &&
             Number.isFinite(rawSettings.autoStopMaxHours)
@@ -458,21 +465,20 @@ export function normalizeStatePayload(parsed: {
             typeof rawSettings.autoStopAtEndOfDay === "boolean"
               ? rawSettings.autoStopAtEndOfDay
               : DEFAULT_SETTINGS.autoStopAtEndOfDay;
-          if (n === 12 && end === true) return 0;
-          return n;
-        })(),
-        autoStopAtEndOfDay: (() => {
-          const n =
-            typeof rawSettings.autoStopMaxHours === "number" &&
-            Number.isFinite(rawSettings.autoStopMaxHours)
-              ? Math.max(0, Math.min(24, rawSettings.autoStopMaxHours))
-              : DEFAULT_SETTINGS.autoStopMaxHours;
-          const end =
-            typeof rawSettings.autoStopAtEndOfDay === "boolean"
-              ? rawSettings.autoStopAtEndOfDay
-              : DEFAULT_SETTINGS.autoStopAtEndOfDay;
-          if (n === 12 && end === true) return false;
-          return end;
+          if (!cleared) {
+            return {
+              autoStopMaxHours: 0,
+              autoStopAtEndOfDay: false,
+              legacyAutoStopCleared: true,
+            };
+          }
+          // Still kill the old hard-coded 12h default if it lingered after a
+          // partial migrate (max 12 with midnight already off).
+          return {
+            autoStopMaxHours: n === 12 ? 0 : n,
+            autoStopAtEndOfDay: end,
+            legacyAutoStopCleared: true,
+          };
         })(),
         invoiceDayRate:
           typeof rawSettings.invoiceDayRate === "number" &&

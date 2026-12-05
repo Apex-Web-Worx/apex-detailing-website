@@ -49,7 +49,7 @@ export function SettingsPanel({
         />
         <p className="text-[11px] leading-snug text-[var(--muted)] -mt-2">
           Starts the day when you’re at the place — never clocks you out.
-          Clock out yourself (or use max hours / midnight safety nets below).
+          Clock out yourself. Safety nets below are off unless you turn them on.
         </p>
         <Toggle
           label="Calendar: planned block on Build days, timed hours when a day finishes"
@@ -64,8 +64,14 @@ export function SettingsPanel({
         <Toggle
           label="Auto clock-out at end of that calendar day (midnight)"
           checked={settings.autoStopAtEndOfDay}
-          onChange={(autoStopAtEndOfDay) => onChange({ autoStopAtEndOfDay })}
+          onChange={(autoStopAtEndOfDay) =>
+            onChange({ autoStopAtEndOfDay, legacyAutoStopCleared: true })
+          }
         />
+        <p className="text-[11px] leading-snug text-[var(--muted)] -mt-2">
+          Off by default. When on, a live day stops at midnight for that day —
+          that used to look like the timer dying for no reason.
+        </p>
       </div>
 
       <label className="block space-y-1">
@@ -84,12 +90,13 @@ export function SettingsPanel({
                 0,
                 Math.min(24, Number(e.target.value) || 0),
               ),
+              legacyAutoStopCleared: true,
             })
           }
         />
         <p className="text-[11px] text-[var(--muted)]">
-          0 = off (recommended). A 12h limit used to stop long days by itself.
-          Scheduled end still works if you set one.
+          0 = off (recommended for long Destiny days). Old builds used 12h and
+          stopped the clock alone. Scheduled end still works if you set one.
         </p>
       </label>
 

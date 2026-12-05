@@ -728,6 +728,32 @@ describe("merge prefers live clock over geo false-stop", () => {
     const merged = mergeAppStates(local as any, cloud as any);
     assert.equal(merged.events[0]?.days[0]?.endedAt, "2026-12-04T20:00:00.000Z");
   });
+
+  it("keeps running when cloud finished via auto safety net", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const stopped = {
+      ...run,
+      endedAt: "2026-12-04T20:00:00.000Z",
+      source: "auto" as const,
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(run)],
+      activeEventId: "ev_1",
+      activeDayId: "day_1",
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(stopped)],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, null);
+    assert.equal(merged.activeDayId, "day_1");
+  });
 });
 
 describe("mergeStateNonDestructive server guard parity", () => {

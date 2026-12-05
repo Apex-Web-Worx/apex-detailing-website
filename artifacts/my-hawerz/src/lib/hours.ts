@@ -44,7 +44,11 @@ export type EventDay = {
   endedAt: string | null;
   scheduledStartAt?: string | null;
   scheduledEndAt?: string | null;
-  source: "geo" | "manual" | "picked";
+  /**
+   * geo = geofence start; manual/picked = user (or scheduled) intent;
+   * auto = max-hours / midnight safety net (must NOT beat a live clock in sync).
+   */
+  source: "geo" | "manual" | "picked" | "auto";
   calendarSyncedAt?: string | null;
   /** Hour milestones already notified for this running/finished shift. */
   alertedHours?: number[];
