@@ -112,27 +112,52 @@ export function EventList({
               ) : null}
             </div>
             {confirming ? (
-              <div className="flex flex-col gap-2 border-t border-[var(--line)] px-3 py-2 sm:flex-row sm:items-center">
-                <p className="flex-1 text-xs text-[var(--muted)]">
-                  Delete “{event.name}” on phone and desktop?
-                </p>
+              <div
+                className="space-y-3 border-t border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3 py-3"
+                role="alertdialog"
+                aria-labelledby={`delete-event-title-${event.id}`}
+                aria-describedby={`delete-event-desc-${event.id}`}
+              >
+                <div>
+                  <p
+                    id={`delete-event-title-${event.id}`}
+                    className="text-sm font-semibold text-[var(--danger)]"
+                  >
+                    Are you sure you want to delete “{event.name}”?
+                  </p>
+                  <p
+                    id={`delete-event-desc-${event.id}`}
+                    className="mt-1 text-xs text-[var(--muted)]"
+                  >
+                    {phase === "running"
+                      ? "This event is live. Deleting stops it and removes hours on phone and desktop."
+                      : split.totalMs > 0
+                        ? `This removes ${formatDuration(split.totalMs)} of tracked time on phone and desktop.`
+                        : "This removes the event on phone and desktop."}{" "}
+                    You can’t undo this from here.
+                  </p>
+                </div>
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    className="tap min-h-11 flex-1 rounded-xl bg-[var(--danger)] px-3 text-sm font-bold text-white sm:flex-none"
+                    className="tap min-h-11 flex-1 rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm font-semibold"
+                    onClick={() => setConfirmId(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="tap min-h-11 flex-1 rounded-xl bg-[var(--danger)] px-3 text-sm font-bold text-white"
                     onClick={() => {
+                      const ok = window.confirm(
+                        `Are you sure you want to delete “${event.name}”?`,
+                      );
+                      if (!ok) return;
                       setConfirmId(null);
                       onDelete(event.id);
                     }}
                   >
-                    Delete
-                  </button>
-                  <button
-                    type="button"
-                    className="tap min-h-11 flex-1 rounded-xl border border-[var(--line)] px-3 text-sm font-semibold sm:flex-none"
-                    onClick={() => setConfirmId(null)}
-                  >
-                    Cancel
+                    Yes, delete
                   </button>
                 </div>
               </div>
