@@ -56,6 +56,11 @@ export type EventDay = {
   alertNonce?: string | null;
   /** Optional flat invoice day rate override (USD). */
   invoiceRate?: number | null;
+  /**
+   * Set when the user clears a finished day. Sync must prefer this over a
+   * stale finished copy from the other device (clear was reverting on reload).
+   */
+  resetAt?: string | null;
 };
 
 export type HourEvent = {
@@ -266,6 +271,7 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
       ? [...partial.alertedHours]
       : [],
     alertNonce: partial.alertNonce ?? null,
+    resetAt: partial.resetAt ?? null,
   };
 }
 

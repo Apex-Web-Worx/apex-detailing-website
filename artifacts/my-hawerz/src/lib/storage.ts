@@ -384,6 +384,7 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
             typeof d.invoiceRate === "number" && Number.isFinite(d.invoiceRate)
               ? d.invoiceRate
               : null,
+          resetAt: typeof d.resetAt === "string" ? d.resetAt : null,
         }),
       )
     : [];

@@ -511,6 +511,32 @@ function dayRichness(day: Record<string, unknown>): number {
   return score;
 }
 
+function preferUserClearRaw(
+  cleared: Record<string, unknown>,
+  other: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (typeof cleared.resetAt !== "string" || !cleared.resetAt) return null;
+  if (dayPhaseRaw(cleared) !== "ready") return null;
+  if (dayPhaseRaw(other) !== "finished") return null;
+  const resetMs = Date.parse(cleared.resetAt);
+  if (!Number.isFinite(resetMs)) return null;
+  const otherMs = Math.max(
+    Date.parse(typeof other.endedAt === "string" ? other.endedAt : "") || 0,
+    Date.parse(typeof other.startedAt === "string" ? other.startedAt : "") || 0,
+  );
+  if (resetMs + 1000 < otherMs) return null;
+  return {
+    ...cleared,
+    startedAt: null,
+    endedAt: null,
+    scheduledStartAt: null,
+    scheduledEndAt: null,
+    calendarSyncedAt: null,
+    resetAt: cleared.resetAt,
+    alertedHours: [],
+  };
+}
+
 function mergeDayRecords(
   a: Record<string, unknown>,
   b: Record<string, unknown>,
@@ -521,6 +547,11 @@ function mergeDayRecords(
     typeof a.startedAt === "string" &&
     a.startedAt &&
     a.startedAt === b.startedAt;
+
+  const clearA = preferUserClearRaw(a, b);
+  if (clearA) return clearA;
+  const clearB = preferUserClearRaw(b, a);
+  if (clearB) return clearB;
 
   // Opening mobile used to apply a stale finished (picked/auto) over live.
   if (aPhase === "running" && bPhase === "finished" && sameStart) {
@@ -553,6 +584,7 @@ function mergeDayRecords(
     calendarDate: pickDayField(a.calendarDate, b.calendarDate),
     calendarSyncedAt: pickDayField(a.calendarSyncedAt, b.calendarSyncedAt),
     alertNonce: pickDayField(a.alertNonce, b.alertNonce),
+    resetAt: pickDayField(a.resetAt, b.resetAt),
     flyIn: Boolean(a.flyIn) || Boolean(b.flyIn),
     flyOut: Boolean(a.flyOut) || Boolean(b.flyOut),
     alertedHours: [

@@ -558,6 +558,7 @@ export function useTonyHours() {
         scheduledEndAt,
         source: opts.source ?? "manual",
         alertedHours: [],
+        resetAt: null,
       };
 
       setState({
@@ -1486,13 +1487,15 @@ export function useTonyHours() {
   const deleteEvent = useCallback((id: string) => {
     if (loadLastEventId() === id) saveLastEventId(null);
     setPendingCalendar((cur) => (cur?.eventId === id ? null : cur));
+    setCalendarOffer((cur) => (cur?.eventId === id ? null : cur));
     // Block background pulls while we flush the delete to cloud.
-    suppressPullUntilRef.current = Date.now() + 15_000;
+    suppressPullUntilRef.current = Date.now() + 8_000;
     if (pushTimerRef.current) {
       window.clearTimeout(pushTimerRef.current);
       pushTimerRef.current = null;
     }
     setState((prev) => {
+      const deletedAt = new Date().toISOString();
       const next = {
         ...prev,
         events: prev.events.filter((e) => e.id !== id),
@@ -1500,16 +1503,49 @@ export function useTonyHours() {
         activeDayId: prev.activeEventId === id ? null : prev.activeDayId,
         deletedEventIds: {
           ...(prev.deletedEventIds || {}),
-          [id]: new Date().toISOString(),
+          [id]: deletedAt,
         },
       };
-      // Push immediately so cloud + tombstone land before the next poll.
+      // Keep ref current so a create during this push is not wiped by a stale snapshot.
+      stateRef.current = next;
       void (async () => {
-        const pushed = await pushCloudState(next, cloudVersionRef.current);
+        // Coalesce quick follow-up creates before upload.
+        await new Promise((r) => window.setTimeout(r, 120));
+        const latest = {
+          ...stateRef.current,
+          events: stateRef.current.events.filter((e) => e.id !== id),
+          deletedEventIds: {
+            ...(stateRef.current.deletedEventIds || {}),
+            [id]:
+              stateRef.current.deletedEventIds?.[id] || deletedAt,
+          },
+        };
+        stateRef.current = latest;
+        const pushed = await pushCloudState(latest, cloudVersionRef.current);
         if (pushed.ok) {
           cloudVersionRef.current = pushed.version;
-          syncedEventIdsRef.current = new Set(next.events.map((e) => e.id));
-          suppressPullUntilRef.current = Date.now() + 5_000;
+          syncedEventIdsRef.current = new Set(
+            stateRef.current.events.map((e) => e.id),
+          );
+          // If something else changed mid-flight, push again with latest.
+          if (
+            stateRef.current.events.length !== latest.events.length ||
+            stateRef.current.events.some(
+              (e, i) => e.id !== latest.events[i]?.id,
+            )
+          ) {
+            const again = await pushCloudState(
+              stateRef.current,
+              cloudVersionRef.current,
+            );
+            if (again.ok) {
+              cloudVersionRef.current = again.version;
+              syncedEventIdsRef.current = new Set(
+                stateRef.current.events.map((e) => e.id),
+              );
+            }
+          }
+          suppressPullUntilRef.current = Date.now() + 3_000;
           setMessage("Event deleted — gone on phone and desktop");
         } else {
           setMessage(
@@ -1693,14 +1729,17 @@ export function useTonyHours() {
     const day = event?.days.find((d) => d.id === dayId);
     if (!event || !day || dayPhase(day) !== "finished") return;
 
-    if (day.calendarSyncedAt) {
+    const hadCalendar = Boolean(day.calendarSyncedAt);
+    // Phone: don't auto-open Google (clunky / steals tab). Cancel .ics only.
+    if (hadCalendar) {
       downloadCancelIcs(event, day);
-      if (!shouldAvoidWindowOpen()) {
+      if (!shouldUseCalendarSheet() && !shouldAvoidWindowOpen()) {
         openGoogleDayView(day.calendarDate || day.startedAt?.slice(0, 10));
       }
     }
 
-    setState({
+    const resetAt = new Date().toISOString();
+    const next = {
       ...prev,
       events: prev.events.map((e) =>
         e.id === eventId
@@ -1712,17 +1751,40 @@ export function useTonyHours() {
               calendarSyncedAt: null,
               source: "manual",
               alertedHours: [],
+              resetAt,
             })
           : e,
       ),
-    });
+    };
+    stateRef.current = next;
+    setState(next);
     setPendingCalendar((cur) =>
       cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
     );
+    // Push immediately so reload / other device keep the clear.
+    suppressPullUntilRef.current = Date.now() + 5_000;
+    if (pushTimerRef.current) {
+      window.clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+    }
+    void (async () => {
+      const pushed = await pushCloudState(
+        stateRef.current,
+        cloudVersionRef.current,
+      );
+      if (pushed.ok) {
+        cloudVersionRef.current = pushed.version;
+        syncedEventIdsRef.current = new Set(
+          stateRef.current.events.map((e) => e.id),
+        );
+      }
+    })();
     setMessage(
-      shouldAvoidWindowOpen()
-        ? "Day cleared — cancel .ics downloaded for Calendar"
-        : "Day cleared — cancel .ics downloaded; delete any leftover Google web event on that day if needed",
+      hadCalendar
+        ? shouldUseCalendarSheet()
+          ? "Day cleared — cancel .ics saved; delete any leftover Google copy in Calendar if you added one"
+          : "Day cleared — cancel .ics downloaded; delete any leftover Google web event on that day if needed"
+        : "Day cleared — ready to clock again",
     );
   }, []);
 

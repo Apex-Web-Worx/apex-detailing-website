@@ -755,6 +755,40 @@ describe("merge prefers live clock over geo false-stop", () => {
     assert.equal(merged.activeDayId, "day_1");
   });
 
+  it("keeps a cleared day over a stale finished vault copy", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const finished = {
+      ...run,
+      endedAt: "2026-12-04T20:00:00.000Z",
+      source: "manual" as const,
+    };
+    const cleared = {
+      ...run,
+      startedAt: null,
+      endedAt: null,
+      source: "manual" as const,
+      resetAt: "2026-12-04T21:00:00.000Z",
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(cleared)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(finished)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.startedAt, null);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, null);
+    assert.equal(merged.events[0]?.days[0]?.resetAt, "2026-12-04T21:00:00.000Z");
+  });
+
   it("keeps running when phone has stale picked finish and cloud is live", async () => {
     const { mergeAppStates } = await import("./mergeState");
     const stalePhone = {

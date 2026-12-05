@@ -1,4 +1,5 @@
 import { ChevronRight, Trash2 } from "lucide-react";
+import { useState } from "react";
 import {
   dayPhase,
   eventPhase,
@@ -20,6 +21,8 @@ export function EventList({
   onDelete: (id: string) => void;
   onCalendarDay?: (eventId: string, dayId: string) => void;
 }) {
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+
   if (events.length === 0) {
     return (
       <p className="text-sm text-[var(--muted)]">
@@ -38,9 +41,13 @@ export function EventList({
         const city =
           event.workplaceAddress?.split(",")[0]?.trim() ||
           (event.workplaceName !== "Workplace" ? event.workplaceName : null);
+        const confirming = confirmId === event.id;
 
         return (
-          <li key={event.id} className="glass overflow-hidden rounded-2xl transition active:scale-[0.99]">
+          <li
+            key={event.id}
+            className="glass overflow-hidden rounded-2xl transition active:scale-[0.99]"
+          >
             <button
               type="button"
               onClick={() => onOpen(event.id)}
@@ -93,14 +100,41 @@ export function EventList({
               <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)]" />
             </button>
             <div className="border-t border-[var(--line)] px-3 py-2">
-              <button
-                type="button"
-                onClick={() => onDelete(event.id)}
-                className="tap inline-flex min-h-10 items-center gap-1.5 text-xs font-semibold text-[var(--danger)]"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete
-              </button>
+              {confirming ? (
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <p className="flex-1 text-xs text-[var(--muted)]">
+                    Delete “{event.name}” on phone and desktop?
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="tap min-h-11 flex-1 rounded-xl bg-[var(--danger)] px-3 text-sm font-bold text-white sm:flex-none"
+                      onClick={() => {
+                        setConfirmId(null);
+                        onDelete(event.id);
+                      }}
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      className="tap min-h-11 flex-1 rounded-xl border border-[var(--line)] px-3 text-sm font-semibold sm:flex-none"
+                      onClick={() => setConfirmId(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmId(event.id)}
+                  className="tap inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[var(--danger)]/35 px-3 text-sm font-semibold text-[var(--danger)] sm:w-auto sm:justify-start"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete event
+                </button>
+              )}
             </div>
           </li>
         );

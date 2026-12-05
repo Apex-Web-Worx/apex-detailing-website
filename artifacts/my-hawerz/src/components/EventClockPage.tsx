@@ -331,6 +331,48 @@ export function EventClockPage({
   );
 }
 
+function ClearDayButton({ onClear }: { onClear: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  if (!confirm) {
+    return (
+      <button
+        type="button"
+        onClick={() => setConfirm(true)}
+        className="tap min-h-11 w-full rounded-xl border border-[var(--danger)]/35 text-sm font-semibold text-[var(--danger)]"
+      >
+        Clear day & cancel calendar entry
+      </button>
+    );
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/8 p-3">
+      <p className="text-xs text-[var(--muted)]">
+        Wipe this day’s hours so you can clock again? This syncs to your other
+        devices.
+      </p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setConfirm(false);
+            onClear();
+          }}
+          className="tap min-h-11 flex-1 rounded-xl bg-[var(--danger)] text-sm font-bold text-white"
+        >
+          Clear day
+        </button>
+        <button
+          type="button"
+          onClick={() => setConfirm(false)}
+          className="tap min-h-11 flex-1 rounded-xl border border-[var(--line)] text-sm font-semibold"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function DayCard({
   event,
   day,
@@ -907,15 +949,11 @@ function DayCard({
                     </button>
                   </div>
                   {phase === "finished" ? (
-                    <button
-                      type="button"
-                      onClick={() =>
+                    <ClearDayButton
+                      onClear={() =>
                         tracker.clearFinishedDay(event.id, day.id)
                       }
-                      className="tap min-h-10 w-full text-xs font-semibold text-[var(--danger)]"
-                    >
-                      Clear day & cancel calendar entry
-                    </button>
+                    />
                   ) : null}
                   <p className="text-[11px] leading-snug text-[var(--muted)]">
                     On phone, tap opens a chooser (Google Calendar link or .ics)

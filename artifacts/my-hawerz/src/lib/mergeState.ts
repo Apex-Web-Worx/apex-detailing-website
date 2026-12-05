@@ -24,10 +24,42 @@ function isAuthoritativeStop(day: EventDay): boolean {
   return dayPhase(day) === "finished" && day.source === "manual";
 }
 
+/** User cleared a finished day — must beat a stale finished copy in the vault. */
+function preferUserClear(
+  cleared: EventDay,
+  other: EventDay,
+): EventDay | null {
+  if (!cleared.resetAt) return null;
+  if (dayPhase(cleared) !== "ready") return null;
+  if (dayPhase(other) !== "finished") return null;
+  const resetMs = Date.parse(cleared.resetAt);
+  if (!Number.isFinite(resetMs)) return null;
+  const otherMs = Math.max(
+    Date.parse(other.endedAt || "") || 0,
+    Date.parse(other.startedAt || "") || 0,
+  );
+  if (resetMs + 1000 < otherMs) return null;
+  return {
+    ...cleared,
+    startedAt: null,
+    endedAt: null,
+    scheduledStartAt: null,
+    scheduledEndAt: null,
+    calendarSyncedAt: null,
+    resetAt: cleared.resetAt,
+    alertedHours: [],
+  };
+}
+
 function preferDay(a: EventDay, b: EventDay): EventDay {
   const aPhase = dayPhase(a);
   const bPhase = dayPhase(b);
   const sameStart = Boolean(a.startedAt && a.startedAt === b.startedAt);
+
+  const clearA = preferUserClear(a, b);
+  if (clearA) return clearA;
+  const clearB = preferUserClear(b, a);
+  if (clearB) return clearB;
 
   // Same clock-in: live always wins over non-manual finishes (auto / picked /
   // geo / stale vault). Manual Clock out on the other device still wins.
@@ -85,6 +117,7 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
     flyIn: Boolean(richer.flyIn) || Boolean(leaner.flyIn),
     flyOut: Boolean(richer.flyOut) || Boolean(leaner.flyOut),
     source: richer.source || leaner.source,
+    resetAt: richer.resetAt || leaner.resetAt || null,
     alertedHours: [
       ...new Set([...(leaner.alertedHours || []), ...(richer.alertedHours || [])]),
     ],
