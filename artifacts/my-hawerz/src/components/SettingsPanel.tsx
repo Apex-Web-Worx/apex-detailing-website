@@ -160,6 +160,24 @@ export function SettingsPanel({
           />
         </label>
         <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Your name</span>
+          <input
+            type="text"
+            value={settings.invoiceFromName}
+            onChange={(e) => onChange({ invoiceFromName: e.target.value })}
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Your address</span>
+          <textarea
+            value={settings.invoiceFromAddress}
+            onChange={(e) => onChange({ invoiceFromAddress: e.target.value })}
+            rows={2}
+            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
           <span className="text-[var(--muted)]">Phone</span>
           <input
             type="text"

@@ -2,7 +2,8 @@
  * hawerz → Google Sheets bridge
  *
  * One workbook holds every invoice. Each push creates (or replaces) a tab
- * named like "November 2026 Tony Robbins".
+ * named like "November 2026 Tony Robbins", laid out like your template:
+ * from-block, date + invoice no, BILL TO, PROJECT DETAILS, TOTAL, THANK YOU.
  *
  * Setup (once):
  * 1. Open your invoice Google Sheet.
@@ -11,7 +12,13 @@
  *    - Execute as: Me
  *    - Who has access: Anyone (the hawerz server posts; only you have the URL)
  * 4. Copy the Web app URL into hawerz Settings → Invoice → Google Sheets webhook.
+ * 5. Redeploy after pasting updates to this script.
  */
+
+var COLOR_TOTAL_COL = "#d5dfb8";
+var COLOR_TOTAL_LABEL = "#e6e2d8";
+var COLOR_TOTAL_VALUE = "#8fad4f";
+var COLOR_LINE = "#c9c9c9";
 
 function doPost(e) {
   try {
@@ -43,32 +50,88 @@ function writeInvoiceTab_(data) {
   if (existing) ss.deleteSheet(existing);
   var sheet = ss.insertSheet(tabName);
 
+  var fromName = String(data.fromName || "");
+  var fromAddress = Array.isArray(data.fromAddress) ? data.fromAddress : [];
   var phone = String(data.phone || "");
   var taxId = String(data.taxId || "");
   var invoiceNo = Number(data.invoiceNo) || 1;
+  var invoiceDate = String(data.invoiceDate || "");
   var billTo = Array.isArray(data.billTo) ? data.billTo : [];
   var lines = Array.isArray(data.lines) ? data.lines : [];
   var accountInfo = String(data.accountInfo || "");
   var grandTotal = Number(data.grandTotal) || 0;
 
-  sheet.getRange("A1").setValue(phone);
-  sheet.getRange("A2").setValue(taxId ? "Federal Tax ID - " + taxId : "");
-  sheet.getRange("E1").setValue("INVOICE NO. " + invoiceNo).setFontWeight("bold");
+  sheet.setHiddenGridlines(true);
+  sheet.setColumnWidth(1, 120);
+  sheet.setColumnWidth(2, 240);
+  sheet.setColumnWidth(3, 72);
+  sheet.setColumnWidth(4, 96);
+  sheet.setColumnWidth(5, 108);
 
-  sheet.getRange("A4").setValue("BILL TO").setFontWeight("bold");
-  for (var i = 0; i < billTo.length; i++) {
-    sheet.getRange(5 + i, 1).setValue(String(billTo[i]));
+  // —— Header: from block (A) + date / invoice no (D–E) ——
+  var row = 1;
+  if (fromName) {
+    sheet.getRange(row, 1).setValue(fromName).setFontWeight("bold");
+    row++;
   }
+  for (var a = 0; a < fromAddress.length; a++) {
+    sheet.getRange(row, 1).setValue(String(fromAddress[a]));
+    row++;
+  }
+  if (phone) {
+    sheet.getRange(row, 1).setValue(phone);
+    row++;
+  }
+  if (taxId) {
+    sheet.getRange(row, 1).setValue("Federal Tax ID - " + taxId);
+    row++;
+  }
+  var fromEnd = Math.max(row - 1, 1);
 
-  var headerRow = 5 + Math.max(billTo.length, 1) + 2;
-  sheet.getRange(headerRow, 1).setValue("PROJECT DETAILS").setFontWeight("bold");
-  headerRow += 1;
+  sheet.getRange(2, 4, 1, 2).merge().setValue(invoiceDate).setHorizontalAlignment("center");
+  sheet
+    .getRange(2, 4, 1, 2)
+    .setBorder(true, false, true, false, false, false, COLOR_LINE, SpreadsheetApp.BorderStyle.SOLID);
+  sheet
+    .getRange(4, 4, 1, 2)
+    .merge()
+    .setValue("INVOICE NO. " + invoiceNo)
+    .setFontWeight("bold")
+    .setHorizontalAlignment("center");
+  sheet
+    .getRange(4, 4, 1, 2)
+    .setBorder(false, false, true, false, false, false, COLOR_LINE, SpreadsheetApp.BorderStyle.SOLID);
 
+  row = Math.max(fromEnd + 2, 7);
+
+  // —— BILL TO ——
+  sheet.getRange(row, 1).setValue("BILL TO").setFontWeight("bold").setFontSize(11);
+  row++;
+  for (var b = 0; b < billTo.length; b++) {
+    sheet.getRange(row, 1).setValue(String(billTo[b]));
+    row++;
+  }
+  row += 2;
+
+  // —— PROJECT DETAILS ——
+  sheet.getRange(row, 1).setValue("PROJECT DETAILS").setFontWeight("bold").setFontSize(11);
+  row++;
+  var headerRow = row;
   sheet
     .getRange(headerRow, 1, 1, 5)
     .setValues([["", "DESCRIPTION OF WORK", "Hours", "RATE", "TOTAL"]])
-    .setFontWeight("bold");
-  sheet.getRange(headerRow, 3, 1, 3).setHorizontalAlignment("right");
+    .setFontWeight("bold")
+    .setHorizontalAlignment("center");
+  sheet.getRange(headerRow, 1, 1, 5).setBorder(
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    COLOR_LINE,
+    SpreadsheetApp.BorderStyle.SOLID,
+  );
 
   var money = function (n) {
     if (n === null || n === undefined || n === "") return "";
@@ -95,39 +158,52 @@ function writeInvoiceTab_(data) {
 
   var end = start + Math.max(lines.length, 1) - 1;
   if (lines.length > 0) {
+    sheet
+      .getRange(start, 1, lines.length, 5)
+      .setBorder(true, true, true, true, true, true, COLOR_LINE, SpreadsheetApp.BorderStyle.SOLID);
     sheet.getRange(start, 4, lines.length, 2).setNumberFormat("$#,##0.00");
     sheet
       .getRange(start, 5, lines.length, 1)
-      .setBackground("#c5d39a")
+      .setBackground(COLOR_TOTAL_COL)
       .setFontWeight("bold");
     sheet.getRange(start, 3, lines.length, 3).setHorizontalAlignment("right");
   }
 
   var totalRow = end + 2;
-  sheet.getRange(totalRow, 4).setValue("TOTAL").setFontWeight("bold");
+  sheet
+    .getRange(totalRow, 4)
+    .setValue("TOTAL")
+    .setFontWeight("bold")
+    .setBackground(COLOR_TOTAL_LABEL)
+    .setHorizontalAlignment("center")
+    .setBorder(true, true, true, true, false, false, COLOR_LINE, SpreadsheetApp.BorderStyle.SOLID);
   sheet
     .getRange(totalRow, 5)
     .setValue(grandTotal)
     .setNumberFormat("$#,##0.00")
-    .setBackground("#7f9e45")
-    .setFontWeight("bold");
+    .setBackground(COLOR_TOTAL_VALUE)
+    .setFontWeight("bold")
+    .setHorizontalAlignment("right")
+    .setBorder(true, true, true, true, false, false, COLOR_LINE, SpreadsheetApp.BorderStyle.SOLID);
 
   if (accountInfo) {
-    sheet.getRange(totalRow + 1, 1).setValue("Account information: " + accountInfo);
+    sheet
+      .getRange(totalRow, 1, 1, 3)
+      .merge()
+      .setValue("Account information: " + accountInfo)
+      .setWrap(true)
+      .setVerticalAlignment("middle");
   }
+
   sheet
     .getRange(totalRow + 4, 1, 1, 5)
     .merge()
     .setValue("THANK YOU")
     .setFontWeight("bold")
-    .setFontSize(18)
+    .setFontSize(22)
     .setHorizontalAlignment("center");
 
-  sheet.setColumnWidth(1, 110);
-  sheet.setColumnWidth(2, 220);
-  sheet.setColumnWidth(3, 70);
-  sheet.setColumnWidth(4, 90);
-  sheet.setColumnWidth(5, 100);
+  sheet.getRange(1, 1, Math.max(fromEnd, 1), 1).setFontSize(11);
 
   var sheetUrl =
     "https://docs.google.com/spreadsheets/d/" +

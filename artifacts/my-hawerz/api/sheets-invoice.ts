@@ -118,8 +118,16 @@ function sanitizePayload(raw: unknown): Record<string, unknown> | null {
         .map((l) => String(l).slice(0, 120))
         .slice(0, 8)
     : [];
+  const fromAddress = Array.isArray(body.fromAddress)
+    ? body.fromAddress
+        .filter((l) => typeof l === "string")
+        .map((l) => String(l).slice(0, 120))
+        .slice(0, 6)
+    : [];
   return {
     tabName,
+    fromName: String(body.fromName || "").slice(0, 80),
+    fromAddress,
     phone: String(body.phone || "").slice(0, 40),
     taxId: String(body.taxId || "").slice(0, 40),
     billTo,
@@ -127,6 +135,7 @@ function sanitizePayload(raw: unknown): Record<string, unknown> | null {
       typeof body.invoiceNo === "number" && body.invoiceNo > 0
         ? Math.floor(body.invoiceNo)
         : 1,
+    invoiceDate: String(body.invoiceDate || "").slice(0, 20),
     projectTitle: String(body.projectTitle || "PROJECT DETAILS").slice(0, 40),
     accountInfo: String(body.accountInfo || "").slice(0, 240),
     currency: String(body.currency || "USD").slice(0, 8),

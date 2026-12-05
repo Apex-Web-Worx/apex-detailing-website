@@ -27,6 +27,10 @@ export type AppSettings = {
   invoiceTravelRate: number;
   /** Bank / payee line printed on invoices. */
   invoiceAccountInfo: string;
+  /** Your name at the top of invoices. */
+  invoiceFromName: string;
+  /** Your mailing address (multiline OK). */
+  invoiceFromAddress: string;
   /** Phone line on Google Sheets / print invoices. */
   invoicePhone: string;
   /** Federal Tax ID line on invoices. */
@@ -253,6 +257,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoiceDayRate: 650,
   invoiceTravelRate: 225,
   invoiceAccountInfo: "",
+  invoiceFromName: "",
+  invoiceFromAddress: "",
   invoicePhone: "",
   invoiceTaxId: "",
   invoiceBillTo: "",
@@ -452,6 +458,14 @@ export function normalizeStatePayload(parsed: {
           typeof rawSettings.invoiceAccountInfo === "string"
             ? rawSettings.invoiceAccountInfo
             : DEFAULT_SETTINGS.invoiceAccountInfo,
+        invoiceFromName:
+          typeof rawSettings.invoiceFromName === "string"
+            ? rawSettings.invoiceFromName
+            : DEFAULT_SETTINGS.invoiceFromName,
+        invoiceFromAddress:
+          typeof rawSettings.invoiceFromAddress === "string"
+            ? rawSettings.invoiceFromAddress
+            : DEFAULT_SETTINGS.invoiceFromAddress,
         invoicePhone:
           typeof rawSettings.invoicePhone === "string"
             ? rawSettings.invoicePhone

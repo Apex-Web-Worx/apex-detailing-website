@@ -145,7 +145,7 @@ describe("formatInvoiceHtml", () => {
     );
     const html = formatInvoiceHtml(doc);
     assert.match(html, /DESCRIPTION OF WORK/);
-    assert.match(html, /#c5d39a/);
+    assert.match(html, /#d5dfb8/);
     assert.match(html, /Account information: BANK AGCU/);
     assert.match(html, /THANK YOU/);
     assert.match(html, /\$2,?052\.62/);
@@ -179,6 +179,8 @@ describe("buildSheetTabName", () => {
       { dayRate: 650, travelRate: 225 },
       {
         accountInfo: "BANK test",
+        fromName: "Michail Gurov",
+        fromAddress: "1114 E Lakota st, Nixa, MO 65714",
         phone: "(417) 527-6165",
         taxId: "84-4805066",
         billTo: "Robbins Research International, Inc.\n9051 Mira Mesa Blvd",
@@ -190,7 +192,13 @@ describe("buildSheetTabName", () => {
     const payload = buildSheetsInvoicePayload(doc);
     assert.equal(payload.tabName, "November 2025 Tony Robbins");
     assert.equal(payload.invoiceNo, 7);
+    assert.equal(payload.invoiceDate, "2025/11/10");
+    assert.equal(payload.fromName, "Michail Gurov");
     assert.equal(payload.billTo.length, 2);
     assert.equal(payload.phone, "(417) 527-6165");
+    const html = formatInvoiceHtml(doc);
+    assert.match(html, /Michail Gurov/);
+    assert.match(html, /BILL TO/);
+    assert.match(html, /2025\/11\/10/);
   });
 });

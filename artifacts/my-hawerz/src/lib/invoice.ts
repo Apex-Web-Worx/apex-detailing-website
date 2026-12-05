@@ -23,10 +23,14 @@ export type InvoiceMeta = {
   accountInfo: string;
   payeeName?: string;
   eventName?: string;
+  fromName?: string;
+  fromAddress?: string;
   phone?: string;
   taxId?: string;
   billTo?: string;
   invoiceNo?: number;
+  /** Invoice date as YYYY/MM/DD (sheet style). */
+  invoiceDate?: string;
   clientLabel?: string;
 };
 
@@ -50,10 +54,14 @@ export type InvoiceDoc = {
   accountInfo: string;
   payeeName: string;
   eventName: string;
+  fromName: string;
+  fromAddress: string;
   phone: string;
   taxId: string;
   billTo: string;
   invoiceNo: number;
+  /** Display date like 2026/11/10 */
+  invoiceDate: string;
   /** Google Sheets tab title, e.g. "November 2026 Tony Robbins". */
   sheetTabName: string;
 };
@@ -61,10 +69,13 @@ export type InvoiceDoc = {
 /** Payload posted to the user's Apps Script (one workbook, new tab per invoice). */
 export type SheetsInvoicePayload = {
   tabName: string;
+  fromName: string;
+  fromAddress: string[];
   phone: string;
   taxId: string;
   billTo: string[];
   invoiceNo: number;
+  invoiceDate: string;
   projectTitle: string;
   accountInfo: string;
   currency: string;
@@ -209,12 +220,37 @@ export function buildInvoiceDoc(
     accountInfo: meta.accountInfo.trim(),
     payeeName: (meta.payeeName || "").trim(),
     eventName,
+    fromName: (meta.fromName || "").trim(),
+    fromAddress: (meta.fromAddress || "").trim(),
     phone: (meta.phone || "").trim(),
     taxId: (meta.taxId || "").trim(),
     billTo: (meta.billTo || "").trim(),
     invoiceNo,
+    invoiceDate:
+      (meta.invoiceDate || "").trim() ||
+      inferInvoiceDate(event, opts.now ?? now),
     sheetTabName: buildSheetTabName(event, clientLabel),
   };
+}
+
+/** Prefer event end / last worked day; fallback today. Format YYYY/MM/DD. */
+export function inferInvoiceDate(event: HourEvent, now: Date = new Date()): string {
+  const iso =
+    (event.rangeEnd ||
+      [...(event.days || [])]
+        .map((d) => d.calendarDate || (d.endedAt || "").slice(0, 10) || "")
+        .filter(Boolean)
+        .sort()
+        .at(-1) ||
+      event.rangeStart ||
+      ""
+    ).slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (m) return `${m[1]}/${m[2]}/${m[3]}`;
+  const y = now.getFullYear();
+  const mo = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}/${mo}/${d}`;
 }
 
 /** "November 2026 Tony Robbins" from event dates + client label. */
@@ -240,15 +276,20 @@ export function buildSheetTabName(
 }
 
 export function buildSheetsInvoicePayload(doc: InvoiceDoc): SheetsInvoicePayload {
-  return {
-    tabName: doc.sheetTabName,
-    phone: doc.phone,
-    taxId: doc.taxId,
-    billTo: doc.billTo
+  const splitLines = (s: string) =>
+    s
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter(Boolean),
+      .filter(Boolean);
+  return {
+    tabName: doc.sheetTabName,
+    fromName: doc.fromName,
+    fromAddress: splitLines(doc.fromAddress),
+    phone: doc.phone,
+    taxId: doc.taxId,
+    billTo: splitLines(doc.billTo),
     invoiceNo: doc.invoiceNo,
+    invoiceDate: doc.invoiceDate,
     projectTitle: "PROJECT DETAILS",
     accountInfo: doc.accountInfo,
     currency: doc.currency,
@@ -285,12 +326,19 @@ export function formatInvoiceText(doc: InvoiceDoc): string {
       l.kind === "expense" ? "" : formatMoney(l.rate, doc.currency);
     return `${l.dateLabel}\t${l.description}\t${l.hoursLabel}\t${rate}\t${formatMoney(l.total, doc.currency)}`;
   });
+  const from = [
+    doc.fromName,
+    ...doc.fromAddress.split(/\r?\n/).filter(Boolean),
+    doc.phone,
+    doc.taxId ? `Federal Tax ID - ${doc.taxId}` : "",
+  ].filter(Boolean);
   const billTo = doc.billTo
     ? ["BILL TO", ...doc.billTo.split(/\r?\n/).filter(Boolean), ""]
     : [];
   return [
-    doc.phone,
-    doc.taxId ? `Federal Tax ID - ${doc.taxId}` : "",
+    ...from,
+    "",
+    doc.invoiceDate,
     `INVOICE NO. ${doc.invoiceNo}`,
     "",
     ...billTo,
@@ -322,11 +370,21 @@ export function formatInvoiceHtml(doc: InvoiceDoc): string {
       </tr>`,
     )
     .join("");
-  const billToHtml = doc.billTo
-    .split(/\r?\n/)
+  const linesHtml = (s: string) =>
+    s
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((l) => escapeHtml(l))
+      .join("<br/>");
+  const fromHtml = [
+    doc.fromName ? escapeHtml(doc.fromName) : "",
+    linesHtml(doc.fromAddress),
+    doc.phone ? escapeHtml(doc.phone) : "",
+    doc.taxId ? `Federal Tax ID - ${escapeHtml(doc.taxId)}` : "",
+  ]
     .filter(Boolean)
-    .map((l) => escapeHtml(l))
     .join("<br/>");
+  const billToHtml = linesHtml(doc.billTo);
 
   return `<!doctype html>
 <html lang="en">
@@ -335,25 +393,28 @@ export function formatInvoiceHtml(doc: InvoiceDoc): string {
   <title>Invoice — ${escapeHtml(doc.sheetTabName || doc.eventName || "hawerz")}</title>
   <style>
     :root { color-scheme: light; }
-    body { font-family: "Segoe UI", Helvetica, Arial, sans-serif; margin: 32px; color: #222; background: #fff; }
-    .top { display: flex; justify-content: space-between; gap: 24px; max-width: 720px; margin-bottom: 18px; }
-    .meta { font-size: 13px; line-height: 1.45; }
-    .invoice-no { font-size: 15px; font-weight: 700; white-space: nowrap; }
-    .bill-to { margin: 0 0 18px; max-width: 720px; font-size: 13px; line-height: 1.45; }
-    .bill-to strong { display: block; letter-spacing: 0.04em; margin-bottom: 4px; }
-    h2 { font-size: 14px; font-weight: 700; letter-spacing: 0.06em; margin: 0 0 10px; }
-    table { border-collapse: collapse; width: 100%; max-width: 720px; }
-    th, td { border: 1px solid #c8c8c8; padding: 8px 10px; font-size: 14px; vertical-align: middle; }
-    th { font-weight: 600; text-align: center; background: #fafafa; }
+    body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; margin: 36px; color: #1a1a1a; background: #fff; }
+    .page { max-width: 720px; }
+    .top { display: grid; grid-template-columns: 1.2fr 0.9fr; gap: 24px; margin-bottom: 8px; }
+    .from { font-size: 13px; line-height: 1.5; }
+    .meta-box { text-align: center; padding-top: 4px; }
+    .meta-box .date { font-size: 14px; padding: 8px 0; border-top: 1px solid #bbb; border-bottom: 1px solid #bbb; margin-bottom: 10px; }
+    .meta-box .invoice-no { font-size: 15px; font-weight: 700; letter-spacing: 0.02em; padding-bottom: 8px; border-bottom: 1px solid #bbb; }
+    .bill-to { margin: 22px 0 20px; font-size: 13px; line-height: 1.5; }
+    .bill-to strong { display: block; letter-spacing: 0.08em; font-size: 12px; margin-bottom: 6px; }
+    h2 { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; margin: 0 0 10px; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #c9c9c9; padding: 8px 10px; font-size: 13px; vertical-align: middle; }
+    th { font-weight: 600; text-align: center; background: #f7f7f7; }
     td.desc { text-align: left; }
     td.num, th.num { text-align: right; }
-    .total-col { background: #c5d39a; font-weight: 600; }
-    .footer { margin-top: 18px; max-width: 720px; display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
-    .account { font-size: 13px; max-width: 55%; line-height: 1.4; }
+    .total-col { background: #d5dfb8; font-weight: 600; }
+    .footer { margin-top: 16px; display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+    .account { font-size: 12px; max-width: 58%; line-height: 1.4; }
     .grand { display: flex; align-items: stretch; margin-left: auto; }
-    .grand .label { background: #e8e4dc; border: 1px solid #c8c8c8; padding: 10px 28px; font-weight: 700; letter-spacing: 0.04em; }
-    .grand .value { background: #7f9e45; color: #111; border: 1px solid #c8c8c8; border-left: none; padding: 10px 18px; font-weight: 700; min-width: 7rem; text-align: right; }
-    .thanks { margin-top: 48px; text-align: center; font-size: 28px; font-weight: 800; letter-spacing: 0.06em; }
+    .grand .label { background: #e6e2d8; border: 1px solid #c9c9c9; padding: 10px 26px; font-weight: 700; letter-spacing: 0.06em; }
+    .grand .value { background: #8fad4f; color: #111; border: 1px solid #c9c9c9; border-left: none; padding: 10px 16px; font-weight: 700; min-width: 7rem; text-align: right; }
+    .thanks { margin-top: 56px; text-align: center; font-size: 26px; font-weight: 800; letter-spacing: 0.08em; }
     @media print {
       body { margin: 12mm; }
       .no-print { display: none !important; }
@@ -361,45 +422,47 @@ export function formatInvoiceHtml(doc: InvoiceDoc): string {
   </style>
 </head>
 <body>
-  <div class="top">
-    <div class="meta">
-      ${doc.phone ? `${escapeHtml(doc.phone)}<br/>` : ""}
-      ${doc.taxId ? `Federal Tax ID - ${escapeHtml(doc.taxId)}` : ""}
+  <div class="page">
+    <div class="top">
+      <div class="from">${fromHtml}</div>
+      <div class="meta-box">
+        <div class="date">${escapeHtml(doc.invoiceDate)}</div>
+        <div class="invoice-no">INVOICE NO. ${doc.invoiceNo}</div>
+      </div>
     </div>
-    <div class="invoice-no">INVOICE NO. ${doc.invoiceNo}</div>
-  </div>
-  ${
-    billToHtml
-      ? `<div class="bill-to"><strong>BILL TO</strong>${billToHtml}</div>`
-      : ""
-  }
-  <h2>PROJECT DETAILS</h2>
-  <table>
-    <thead>
-      <tr>
-        <th style="width:18%"></th>
-        <th>DESCRIPTION OF WORK</th>
-        <th class="num" style="width:12%">Hours</th>
-        <th class="num" style="width:14%">RATE</th>
-        <th class="num" style="width:16%">TOTAL</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${bodyRows}
-    </tbody>
-  </table>
-  <div class="footer">
-    <div class="account">${
-      doc.accountInfo
-        ? `Account information: ${escapeHtml(doc.accountInfo)}`
+    ${
+      billToHtml
+        ? `<div class="bill-to"><strong>BILL TO</strong>${billToHtml}</div>`
         : ""
-    }</div>
-    <div class="grand">
-      <div class="label">TOTAL</div>
-      <div class="value">${money(doc.grandTotal)}</div>
+    }
+    <h2>PROJECT DETAILS</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:16%"></th>
+          <th>DESCRIPTION OF WORK</th>
+          <th class="num" style="width:12%">Hours</th>
+          <th class="num" style="width:14%">RATE</th>
+          <th class="num" style="width:16%">TOTAL</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${bodyRows}
+      </tbody>
+    </table>
+    <div class="footer">
+      <div class="account">${
+        doc.accountInfo
+          ? `Account information: ${escapeHtml(doc.accountInfo)}`
+          : ""
+      }</div>
+      <div class="grand">
+        <div class="label">TOTAL</div>
+        <div class="value">${money(doc.grandTotal)}</div>
+      </div>
     </div>
+    <div class="thanks">THANK YOU</div>
   </div>
-  <div class="thanks">THANK YOU</div>
 </body>
 </html>`;
 }

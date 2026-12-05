@@ -47,6 +47,10 @@ export function EventInvoice({
   const [accountInfo, setAccountInfo] = useState(
     settings.invoiceAccountInfo || "",
   );
+  const [fromName, setFromName] = useState(settings.invoiceFromName || "");
+  const [fromAddress, setFromAddress] = useState(
+    settings.invoiceFromAddress || "",
+  );
   const [phone, setPhone] = useState(settings.invoicePhone || "");
   const [taxId, setTaxId] = useState(settings.invoiceTaxId || "");
   const [billTo, setBillTo] = useState(settings.invoiceBillTo || "");
@@ -73,6 +77,8 @@ export function EventInvoice({
         {
           accountInfo,
           eventName: event.name,
+          fromName,
+          fromAddress,
           phone,
           taxId,
           billTo,
@@ -86,6 +92,8 @@ export function EventInvoice({
       dayRate,
       travelRate,
       accountInfo,
+      fromName,
+      fromAddress,
       phone,
       taxId,
       billTo,
@@ -102,6 +110,8 @@ export function EventInvoice({
       invoiceDayRate: Math.max(0, Number(dayRate) || 0),
       invoiceTravelRate: Math.max(0, Number(travelRate) || 0),
       invoiceAccountInfo: accountInfo.trim(),
+      invoiceFromName: fromName.trim(),
+      invoiceFromAddress: fromAddress.trim(),
       invoicePhone: phone.trim(),
       invoiceTaxId: taxId.trim(),
       invoiceBillTo: billTo.trim(),
@@ -190,6 +200,8 @@ export function EventInvoice({
       onChangeSettings({
         invoiceSheetsWebhook: url,
         invoiceNextNumber: nextNo,
+        invoiceFromName: fromName.trim(),
+        invoiceFromAddress: fromAddress.trim(),
         invoicePhone: phone.trim(),
         invoiceTaxId: taxId.trim(),
         invoiceBillTo: billTo.trim(),
@@ -277,6 +289,28 @@ export function EventInvoice({
         </label>
       </div>
 
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">Your name (top of invoice)</span>
+        <input
+          type="text"
+          value={fromName}
+          onChange={(e) => setFromName(e.target.value)}
+          onBlur={persistRates}
+          placeholder="Michail Gurov"
+          className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+        />
+      </label>
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">Your address</span>
+        <textarea
+          value={fromAddress}
+          onChange={(e) => setFromAddress(e.target.value)}
+          onBlur={persistRates}
+          rows={2}
+          placeholder="1114 E Lakota st, Nixa, MO 65714"
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
+        />
+      </label>
       <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1 text-xs">
           <span className="text-[var(--muted)]">Phone</span>
@@ -301,6 +335,9 @@ export function EventInvoice({
           />
         </label>
       </div>
+      <p className="text-[11px] text-[var(--muted)]">
+        Invoice date on sheet: {doc.invoiceDate}
+      </p>
 
       <label className="block space-y-1 text-xs">
         <span className="text-[var(--muted)]">BILL TO (one line per row)</span>
