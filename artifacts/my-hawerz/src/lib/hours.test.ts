@@ -395,9 +395,13 @@ describe("parseHourAlerts", () => {
   });
 });
 
-describe("readTelegramActionFromHash", () => {
+describe("readTelegramActionFromHash / search", () => {
   it("parses keep/stop deep links with nonce", async () => {
-    const { readTelegramActionFromHash } = await import("./notify.ts");
+    const {
+      readTelegramActionFromHash,
+      readTelegramActionFromSearch,
+      readTelegramActionFromLocation,
+    } = await import("./notify.ts");
     assert.deepEqual(
       readTelegramActionFromHash(
         "#/telegram/stop?e=ev1&d=day1&h=10&n=abc123",
@@ -425,6 +429,29 @@ describe("readTelegramActionFromHash", () => {
     assert.equal(
       readTelegramActionFromHash("#/telegram/stop?e=ev1&d=day1&h=10"),
       null,
+    );
+    assert.deepEqual(
+      readTelegramActionFromSearch("?tg=keep&e=ev1&d=day1&h=10&n=abc123"),
+      {
+        action: "keep",
+        eventId: "ev1",
+        dayId: "day1",
+        hours: 10,
+        nonce: "abc123",
+      },
+    );
+    assert.deepEqual(
+      readTelegramActionFromLocation(
+        "?tg=stop&e=ev1&d=day1&h=14&n=zz",
+        "#/telegram/keep?e=other&d=other&h=10&n=xx",
+      ),
+      {
+        action: "stop",
+        eventId: "ev1",
+        dayId: "day1",
+        hours: 14,
+        nonce: "zz",
+      },
     );
   });
 });

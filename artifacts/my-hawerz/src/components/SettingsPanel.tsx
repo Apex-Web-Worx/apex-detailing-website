@@ -308,9 +308,11 @@ export function SettingsPanel({
           />
           <p className="text-[11px] text-[var(--muted)]">
             Example: 10, 14 — pings ~1 minute before each mark on the day
-            you’re clocked into. No stops that day’s timer. Telegram still
-            fires if hawerz is closed (server check ~every 2 minutes) once
-            chat id is saved and you’re clocked in with sync on.
+            you’re clocked into. No stops that day’s timer. With hawerz open
+            (phone or desktop, same Cursor account), alerts fire in the
+            browser. With the app closed, server cron (~every 2 min) needs
+            chat id saved + HAWERZ_CRON_SECRET and CURSOR_API_KEY in GitHub
+            Actions after PR #139 merges to main.
           </p>
         </label>
         {onHourAlertTest ? (
@@ -345,7 +347,10 @@ export function SettingsPanel({
               Bot token is the Cursor secret{" "}
               <span className="font-mono text-[10px]">TELEGRAM_BOT_TOKEN</span>{" "}
               (server only). Open your bot in Telegram → Start → paste your
-              numeric chat id here → Send. Stay signed in on the Private app.
+              numeric chat id here → Send. Same chat id syncs phone ↔ desktop
+              via the vault. Yes/No links open hawerz — use a browser where
+              you’re already signed into Cursor (on phone: Open in Safari, not
+              only Telegram’s in-app browser).
             </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">

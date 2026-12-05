@@ -68,6 +68,10 @@ export function appBaseUrl(): string {
   return "https://hawerz.apps.grok.bot";
 }
 
+/**
+ * Yes/No deep links use query params (not hash). Telegram’s in-app browser
+ * on phone often drops or mishandles `#…` fragments; `?tg=` survives.
+ */
 export function telegramDecisionUrl(
   action: "keep" | "stop",
   eventId: string,
@@ -76,12 +80,13 @@ export function telegramDecisionUrl(
   nonce: string,
 ): string {
   const q = new URLSearchParams({
+    tg: action,
     e: eventId,
     d: dayId,
     h: String(hours),
     n: nonce,
   });
-  return `${appBaseUrl()}/#/telegram/${action}?${q.toString()}`;
+  return `${appBaseUrl()}/?${q.toString()}`;
 }
 
 export type TelegramAction = {
@@ -92,25 +97,43 @@ export type TelegramAction = {
   nonce: string;
 };
 
+function parseTelegramParams(
+  action: string | null,
+  params: URLSearchParams,
+): TelegramAction | null {
+  if (action !== "keep" && action !== "stop") return null;
+  const eventId = params.get("e");
+  const dayId = params.get("d");
+  const hours = Number(params.get("h"));
+  const nonce = params.get("n") || "";
+  if (!eventId || !dayId || !Number.isFinite(hours) || !nonce) return null;
+  return { action, eventId, dayId, hours, nonce };
+}
+
+/** Prefer `?tg=keep|stop&…` (phone-safe); fall back to legacy `#/telegram/…`. */
 export function readTelegramActionFromHash(
   hash = typeof window !== "undefined" ? window.location.hash : "",
 ): TelegramAction | null {
   const raw = hash.replace(/^#/, "");
   const match = /^\/telegram\/(keep|stop)\?(.+)$/.exec(raw);
   if (!match) return null;
-  const params = new URLSearchParams(match[2]);
-  const eventId = params.get("e");
-  const dayId = params.get("d");
-  const hours = Number(params.get("h"));
-  const nonce = params.get("n") || "";
-  if (!eventId || !dayId || !Number.isFinite(hours) || !nonce) return null;
-  return {
-    action: match[1] as "keep" | "stop",
-    eventId,
-    dayId,
-    hours,
-    nonce,
-  };
+  return parseTelegramParams(match[1]!, new URLSearchParams(match[2]));
+}
+
+export function readTelegramActionFromSearch(
+  search = typeof window !== "undefined" ? window.location.search : "",
+): TelegramAction | null {
+  const params = new URLSearchParams(
+    search.startsWith("?") ? search.slice(1) : search,
+  );
+  return parseTelegramParams(params.get("tg"), params);
+}
+
+export function readTelegramActionFromLocation(
+  search = typeof window !== "undefined" ? window.location.search : "",
+  hash = typeof window !== "undefined" ? window.location.hash : "",
+): TelegramAction | null {
+  return readTelegramActionFromSearch(search) || readTelegramActionFromHash(hash);
 }
 
 export function newAlertNonce(): string {

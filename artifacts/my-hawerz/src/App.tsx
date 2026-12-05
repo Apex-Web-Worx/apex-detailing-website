@@ -17,7 +17,7 @@ import {
   type EventPlaceInput,
 } from "@/lib/hours";
 import {
-  readTelegramActionFromHash,
+  readTelegramActionFromLocation,
   type TelegramAction,
 } from "@/lib/notify";
 import { loadLastEventId, saveLastEventId } from "@/lib/storage";
@@ -25,7 +25,7 @@ import { browserTimeZone } from "@/lib/tz";
 
 function readRoute(): { eventId: string | null; settings: boolean } {
   const hash = window.location.hash.replace(/^#/, "");
-  if (hash.startsWith("/telegram/")) {
+  if (hash.startsWith("/telegram/") || readTelegramActionFromLocation()) {
     return { eventId: null, settings: false };
   }
   if (hash === "/settings" || hash.startsWith("/settings?")) {
@@ -39,7 +39,7 @@ function initialRoute(): { eventId: string | null; settings: boolean } {
   if (typeof window === "undefined") {
     return { eventId: null, settings: false };
   }
-  if (readTelegramActionFromHash()) {
+  if (readTelegramActionFromLocation()) {
     return { eventId: null, settings: false };
   }
   const route = readRoute();
@@ -68,17 +68,18 @@ export default function App() {
   const handleTelegramDecisionRef = useRef(tracker.handleTelegramDecision);
   handleTelegramDecisionRef.current = tracker.handleTelegramDecision;
 
-  const clearTelegramHash = useCallback((eventId: string) => {
+  const clearTelegramDeepLink = useCallback((eventId: string) => {
     saveLastEventId(eventId);
+    // Drop ?tg=… query (and legacy hash) so refresh doesn’t re-apply.
     window.location.replace(
-      `${window.location.pathname}${window.location.search}#/event/${eventId}`,
+      `${window.location.pathname}#/event/${eventId}`,
     );
   }, []);
 
   // Yes from Telegram applies immediately; No asks for an on-screen confirm first.
   useEffect(() => {
     const applyTelegram = () => {
-      const decision = readTelegramActionFromHash();
+      const decision = readTelegramActionFromLocation();
       if (!decision) return;
       if (decision.action === "stop") {
         setPendingTelegramStop(decision);
@@ -91,17 +92,21 @@ export default function App() {
         decision.hours,
         decision.nonce,
       );
-      clearTelegramHash(decision.eventId);
+      clearTelegramDeepLink(decision.eventId);
     };
     applyTelegram();
     window.addEventListener("hashchange", applyTelegram);
-    return () => window.removeEventListener("hashchange", applyTelegram);
-  }, [clearTelegramHash]);
+    window.addEventListener("popstate", applyTelegram);
+    return () => {
+      window.removeEventListener("hashchange", applyTelegram);
+      window.removeEventListener("popstate", applyTelegram);
+    };
+  }, [clearTelegramDeepLink]);
 
   // Reopen the same event after leaving the site (no hash → restore last event).
   useEffect(() => {
     if (showSettings) return;
-    if (readTelegramActionFromHash() || pendingTelegramStop) return;
+    if (readTelegramActionFromLocation() || pendingTelegramStop) return;
     if (!routeEventId) return;
     saveLastEventId(routeEventId);
     const current = readRoute();
@@ -154,14 +159,14 @@ export default function App() {
       decision.hours,
       decision.nonce,
     );
-    clearTelegramHash(decision.eventId);
-  }, [pendingTelegramStop, clearTelegramHash]);
+    clearTelegramDeepLink(decision.eventId);
+  }, [pendingTelegramStop, clearTelegramDeepLink]);
 
   const cancelTelegramStop = useCallback(() => {
     const decision = pendingTelegramStop;
     setPendingTelegramStop(null);
-    if (decision) clearTelegramHash(decision.eventId);
-  }, [pendingTelegramStop, clearTelegramHash]);
+    if (decision) clearTelegramDeepLink(decision.eventId);
+  }, [pendingTelegramStop, clearTelegramDeepLink]);
 
   const routeEvent = useMemo(
     () =>

@@ -184,13 +184,15 @@ function decisionUrl(
   hours: number,
   nonce: string,
 ): string {
+  // Query params (not hash) — Telegram phone in-app browser keeps `?tg=`.
   const q = new URLSearchParams({
+    tg: action,
     e: eventId,
     d: dayId,
     h: String(hours),
     n: nonce,
   });
-  return `${APP_ORIGIN}/#/telegram/${action}?${q.toString()}`;
+  return `${APP_ORIGIN}/?${q.toString()}`;
 }
 
 function milestoneTelegram(
