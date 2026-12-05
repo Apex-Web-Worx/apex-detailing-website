@@ -253,9 +253,9 @@ export function SettingsPanel({
           </p>
           <p className="text-xs leading-snug text-[var(--muted)]">
             Use Safari (not Chrome). Open https://hawerz.apps.grok.bot → Share →
-            Add to Home Screen → Add. You should see the hawerz logo (not a
-            stock “H”). If an old H icon is already on your Home Screen, delete
-            it first, then Add again. Blank page: Settings → Safari → Clear
+            Add to Home Screen → Add. The icon must be the hawerz logo (teal
+            mark + word), not a grey “H”. Delete any old H shortcut first, then
+            Add again after this update. Blank page: Settings → Safari → Clear
             History and Website Data for hawerz, then reopen the link.
           </p>
         </div>
