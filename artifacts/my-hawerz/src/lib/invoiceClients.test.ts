@@ -10,6 +10,7 @@ import {
   ROBBINS_RATE_SCHEDULE,
   seedClientsFromLegacy,
   upsertInvoiceClient,
+  invoiceFromNeedsSeed,
   withDefaultInvoiceFrom,
 } from "./invoiceClients.ts";
 
@@ -91,6 +92,8 @@ describe("invoiceClients", () => {
     assert.equal(filled.invoicePhone, DEFAULT_INVOICE_FROM.phone);
     assert.equal(filled.invoiceTaxId, DEFAULT_INVOICE_FROM.taxId);
     assert.equal(filled.invoiceAccountInfo, DEFAULT_INVOICE_FROM.accountInfo);
+    assert.equal(invoiceFromNeedsSeed({}), true);
+    assert.equal(invoiceFromNeedsSeed(filled), false);
 
     const kept = withDefaultInvoiceFrom({
       invoiceFromName: "Custom Name",

@@ -18,9 +18,11 @@ import {
   type InvoiceExpense,
 } from "@/lib/invoice";
 import {
+  invoiceFromNeedsSeed,
   ROBBINS_RATE_SCHEDULE,
   removeInvoiceClient,
   upsertInvoiceClient,
+  withDefaultInvoiceFrom,
   type InvoiceClient,
   type InvoiceRateSchedule,
 } from "@/lib/invoiceClients";
@@ -35,6 +37,16 @@ function scheduleFromSettings(settings: AppSettings): InvoiceRateSchedule {
     over10: settings.invoiceDayRate || ROBBINS_RATE_SCHEDULE.over10,
     over14: settings.invoiceOver14Rate || ROBBINS_RATE_SCHEDULE.over14,
   };
+}
+
+function fromFieldsFromSettings(settings: AppSettings) {
+  return withDefaultInvoiceFrom({
+    invoiceFromName: settings.invoiceFromName,
+    invoiceFromAddress: settings.invoiceFromAddress,
+    invoicePhone: settings.invoicePhone,
+    invoiceTaxId: settings.invoiceTaxId,
+    invoiceAccountInfo: settings.invoiceAccountInfo,
+  });
 }
 
 export function EventInvoice({
@@ -58,19 +70,16 @@ export function EventInvoice({
   const [sheetMsg, setSheetMsg] = useState<string | null>(null);
   const [sheetBusy, setSheetBusy] = useState(false);
   const initialRates = scheduleFromSettings(settings);
+  const initialFrom = fromFieldsFromSettings(settings);
   const [dayRate, setDayRate] = useState(String(initialRates.over10));
   const [travelRate, setTravelRate] = useState(String(initialRates.travel));
   const [under10Rate, setUnder10Rate] = useState(String(initialRates.under10));
   const [over14Rate, setOver14Rate] = useState(String(initialRates.over14));
-  const [accountInfo, setAccountInfo] = useState(
-    settings.invoiceAccountInfo || "",
-  );
-  const [fromName, setFromName] = useState(settings.invoiceFromName || "");
-  const [fromAddress, setFromAddress] = useState(
-    settings.invoiceFromAddress || "",
-  );
-  const [phone, setPhone] = useState(settings.invoicePhone || "");
-  const [taxId, setTaxId] = useState(settings.invoiceTaxId || "");
+  const [accountInfo, setAccountInfo] = useState(initialFrom.invoiceAccountInfo);
+  const [fromName, setFromName] = useState(initialFrom.invoiceFromName);
+  const [fromAddress, setFromAddress] = useState(initialFrom.invoiceFromAddress);
+  const [phone, setPhone] = useState(initialFrom.invoicePhone);
+  const [taxId, setTaxId] = useState(initialFrom.invoiceTaxId);
   const [billTo, setBillTo] = useState(settings.invoiceBillTo || "");
   const [clientLabel, setClientLabel] = useState(
     settings.invoiceClientLabel || "",
@@ -89,17 +98,24 @@ export function EventInvoice({
   const [expAmount, setExpAmount] = useState("");
   const [clientMsg, setClientMsg] = useState<string | null>(null);
 
+  // Persist template FROM into settings when vault still has blanks.
+  useEffect(() => {
+    if (!invoiceFromNeedsSeed(settings)) return;
+    onChangeSettings(fromFieldsFromSettings(settings));
+  }, [settings, onChangeSettings]);
+
   // Stay in sync when Settings / cloud pull updates invoice defaults.
   useEffect(() => {
+    const from = fromFieldsFromSettings(settings);
     setClients(settings.invoiceClients || []);
     setActiveClientId(settings.invoiceActiveClientId || "");
     if (settings.invoiceClientLabel) setClientLabel(settings.invoiceClientLabel);
     if (settings.invoiceBillTo) setBillTo(settings.invoiceBillTo);
-    if (settings.invoiceFromName) setFromName(settings.invoiceFromName);
-    if (settings.invoiceFromAddress) setFromAddress(settings.invoiceFromAddress);
-    if (settings.invoicePhone) setPhone(settings.invoicePhone);
-    if (settings.invoiceTaxId) setTaxId(settings.invoiceTaxId);
-    if (settings.invoiceAccountInfo) setAccountInfo(settings.invoiceAccountInfo);
+    setFromName(from.invoiceFromName);
+    setFromAddress(from.invoiceFromAddress);
+    setPhone(from.invoicePhone);
+    setTaxId(from.invoiceTaxId);
+    setAccountInfo(from.invoiceAccountInfo);
     if (settings.invoiceTravelRate != null)
       setTravelRate(String(settings.invoiceTravelRate));
     if (settings.invoiceUnder10Rate != null)

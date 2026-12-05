@@ -118,6 +118,23 @@ export function withDefaultInvoiceFrom(fields: {
   };
 }
 
+/** True when any FROM / payee field is still blank (needs template seed). */
+export function invoiceFromNeedsSeed(fields: {
+  invoiceFromName?: string;
+  invoiceFromAddress?: string;
+  invoicePhone?: string;
+  invoiceTaxId?: string;
+  invoiceAccountInfo?: string;
+}): boolean {
+  return (
+    !(fields.invoiceFromName || "").trim() ||
+    !(fields.invoiceFromAddress || "").trim() ||
+    !(fields.invoicePhone || "").trim() ||
+    !(fields.invoiceTaxId || "").trim() ||
+    !(fields.invoiceAccountInfo || "").trim()
+  );
+}
+
 export function newInvoiceClientId(): string {
   return `cli_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }

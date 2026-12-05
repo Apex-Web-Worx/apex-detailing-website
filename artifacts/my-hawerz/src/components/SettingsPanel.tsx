@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AppSettings } from "@/lib/storage";
 import { cursorAuthorizeUrl } from "@/lib/cloudSync";
 import {
+  invoiceFromNeedsSeed,
   removeInvoiceClient,
   upsertInvoiceClient,
+  withDefaultInvoiceFrom,
 } from "@/lib/invoiceClients";
 import {
   ensureBrowserNotificationPermission,
@@ -34,6 +36,14 @@ export function SettingsPanel({
   );
   const [sending, setSending] = useState(false);
   const [syncing, setSyncing] = useState(false);
+
+  // Fill blank FROM fields with Michail’s template so Settings shows real values.
+  useEffect(() => {
+    if (!invoiceFromNeedsSeed(settings)) return;
+    onChange(withDefaultInvoiceFrom(settings));
+  }, [settings, onChange]);
+
+  const from = withDefaultInvoiceFrom(settings);
 
   return (
     <div className="glass space-y-4 rounded-2xl p-4">
@@ -201,7 +211,7 @@ export function SettingsPanel({
           <span className="text-[var(--muted)]">Your name</span>
           <input
             type="text"
-            value={settings.invoiceFromName}
+            value={from.invoiceFromName}
             onChange={(e) => onChange({ invoiceFromName: e.target.value })}
             className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
@@ -209,7 +219,7 @@ export function SettingsPanel({
         <label className="block space-y-1 text-xs">
           <span className="text-[var(--muted)]">Your address</span>
           <textarea
-            value={settings.invoiceFromAddress}
+            value={from.invoiceFromAddress}
             onChange={(e) => onChange({ invoiceFromAddress: e.target.value })}
             rows={2}
             className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
@@ -219,7 +229,7 @@ export function SettingsPanel({
           <span className="text-[var(--muted)]">Phone</span>
           <input
             type="text"
-            value={settings.invoicePhone}
+            value={from.invoicePhone}
             onChange={(e) => onChange({ invoicePhone: e.target.value })}
             className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
@@ -228,7 +238,7 @@ export function SettingsPanel({
           <span className="text-[var(--muted)]">Federal Tax ID</span>
           <input
             type="text"
-            value={settings.invoiceTaxId}
+            value={from.invoiceTaxId}
             onChange={(e) => onChange({ invoiceTaxId: e.target.value })}
             className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
@@ -237,7 +247,7 @@ export function SettingsPanel({
           <span className="text-[var(--muted)]">Account information</span>
           <input
             type="text"
-            value={settings.invoiceAccountInfo}
+            value={from.invoiceAccountInfo}
             onChange={(e) => onChange({ invoiceAccountInfo: e.target.value })}
             placeholder="BANK … : account, Your Name"
             className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"

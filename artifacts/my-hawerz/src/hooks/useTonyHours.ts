@@ -47,6 +47,10 @@ import {
   syncErrorMessage,
 } from "@/lib/cloudSync";
 import {
+  invoiceFromNeedsSeed,
+  withDefaultInvoiceFrom,
+} from "@/lib/invoiceClients";
+import {
   loadLastEventId,
   loadState,
   restoreFromBackupIfEmptier,
@@ -163,10 +167,33 @@ export function useTonyHours() {
     saveBackupState(state);
   }, [state]);
 
+  // One-shot: write Michail FROM defaults into settings when vault/local still blank.
+  useEffect(() => {
+    setState((prev) => {
+      if (!invoiceFromNeedsSeed(prev.settings)) return prev;
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          ...withDefaultInvoiceFrom(prev.settings),
+        },
+      };
+    });
+  }, []);
+
   const applyMergedCloud = useCallback((merged: AppState, version: number) => {
     // Never let an empty/wiped cloud snapshot erase a richer local backup.
-    const safe =
+    let safe =
       stateRichness(merged) > 0 ? merged : restoreFromBackupIfEmptier(merged);
+    if (invoiceFromNeedsSeed(safe.settings)) {
+      safe = {
+        ...safe,
+        settings: {
+          ...safe.settings,
+          ...withDefaultInvoiceFrom(safe.settings),
+        },
+      };
+    }
     applyingCloudRef.current = true;
     setState(safe);
     cloudVersionRef.current = version;
