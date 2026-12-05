@@ -124,13 +124,13 @@ function sanitizePayload(raw: unknown): Record<string, unknown> | null {
         .map((l) => String(l).slice(0, 120))
         .slice(0, 6)
     : [];
-  // Optional letterhead PNG (base64, no data: prefix). Cap ~80KB decoded.
+  // Optional letterhead image (base64, no data: prefix). Cap ~150KB encoded.
   let logoPngBase64: string | undefined;
   if (typeof body.logoPngBase64 === "string") {
     const raw = body.logoPngBase64.replace(/\s+/g, "");
     if (
       raw.length > 0 &&
-      raw.length <= 120_000 &&
+      raw.length <= 200_000 &&
       /^[A-Za-z0-9+/=]+$/.test(raw)
     ) {
       logoPngBase64 = raw;
@@ -218,12 +218,18 @@ export async function POST(request: Request): Promise<Response> {
         detail: body,
       });
     }
+    const logoSent = typeof payload.logoPngBase64 === "string";
     return json(200, {
       ok: true,
       tabName: payload.tabName,
       spreadsheetUrl:
         typeof body.spreadsheetUrl === "string" ? body.spreadsheetUrl : null,
       sheetUrl: typeof body.sheetUrl === "string" ? body.sheetUrl : null,
+      logoSent,
+      logoInserted:
+        typeof body.logoInserted === "boolean" ? body.logoInserted : null,
+      scriptVersion:
+        typeof body.scriptVersion === "number" ? body.scriptVersion : null,
       detail: body,
     });
   } catch {

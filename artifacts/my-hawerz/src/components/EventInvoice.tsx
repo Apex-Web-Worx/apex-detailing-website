@@ -395,6 +395,9 @@ export function EventInvoice({
         error?: string;
         tabName?: string;
         sheetUrl?: string | null;
+        logoSent?: boolean;
+        logoInserted?: boolean | null;
+        scriptVersion?: number | null;
       };
       if (!res.ok || !body.ok) {
         setSheetMsg(
@@ -421,10 +424,19 @@ export function EventInvoice({
         invoiceActiveClientId: activeClientId,
         invoiceAccountInfo: accountInfo.trim(),
       });
+      const logoHint =
+        body.logoSent === true && body.logoInserted === false
+          ? " — logo missing: paste latest hawerz-invoice-sheets.gs and Redeploy the web app"
+          : body.logoSent === true && body.logoInserted === true
+            ? " — logo OK"
+            : body.logoSent === true &&
+                (body.scriptVersion == null || body.scriptVersion < 3)
+              ? " — logo missing: Redeploy Apps Script (Deploy → Manage deployments → Edit → New version)"
+              : "";
       setSheetMsg(
         body.sheetUrl
-          ? `Added tab “${body.tabName || doc.sheetTabName}” — open sheet`
-          : `Added tab “${body.tabName || doc.sheetTabName}” to your workbook`,
+          ? `Added tab “${body.tabName || doc.sheetTabName}” — open sheet${logoHint}`
+          : `Added tab “${body.tabName || doc.sheetTabName}” to your workbook${logoHint}`,
       );
       if (body.sheetUrl) {
         window.setTimeout(() => {
@@ -715,8 +727,9 @@ export function EventInvoice({
           className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
         />
         <span className="block text-[10px] leading-snug text-[var(--muted)]">
-          Paste once from your invoice workbook (Extensions → Apps Script →
-          deploy web app). Script file: scripts/hawerz-invoice-sheets.gs
+          Paste scripts/hawerz-invoice-sheets.gs into Extensions → Apps Script,
+          then Deploy → Manage deployments → ✎ → New version (needed for the
+          logo). Keep the same webhook URL.
         </span>
       </label>
 

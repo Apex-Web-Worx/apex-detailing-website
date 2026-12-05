@@ -39,8 +39,66 @@ function doPost(e) {
 
 function doGet() {
   return ContentService.createTextOutput(
-    JSON.stringify({ ok: true, service: "hawerz-invoice-sheets" }),
+    JSON.stringify({
+      ok: true,
+      service: "hawerz-invoice-sheets",
+      version: 3,
+      supportsLogo: true,
+    }),
   ).setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * Insert letterhead image at A1. Tries blob insert, then Drive-hosted insert.
+ * Returns { ok, error?, via? }.
+ */
+function insertLetterheadLogo_(sheet, logoPngBase64) {
+  var raw = String(logoPngBase64 || "").replace(/\s+/g, "");
+  if (!raw) return { ok: false, error: "logo_missing" };
+  var bytes = Utilities.base64Decode(raw);
+  // JPEG FF D8 as signed bytes → -1, -40
+  var isJpeg =
+    bytes.length >= 2 &&
+    ((bytes[0] === -1 && bytes[1] === -40) ||
+      (bytes[0] === 255 && bytes[1] === 216));
+  var mime = isJpeg ? "image/jpeg" : "image/png";
+  var fname = isJpeg ? "hawerz-logo.jpg" : "hawerz-logo.png";
+  var blob = Utilities.newBlob(bytes, mime, fname);
+  sheet.setRowHeight(1, 84);
+
+  try {
+    sheet.insertImage(blob, 1, 1).setWidth(72).setHeight(72);
+    return { ok: true, via: "blob" };
+  } catch (directErr) {
+    // Fall back: host briefly on Drive (more reliable in some web-app deploys).
+    var file = null;
+    try {
+      file = DriveApp.createFile(blob);
+      file.setSharing(
+        DriveApp.Access.ANYONE_WITH_LINK,
+        DriveApp.Permission.VIEW,
+      );
+      var img = sheet.insertImage(file.getDownloadUrl(), 1, 1);
+      img.setWidth(72).setHeight(72);
+      return { ok: true, via: "drive" };
+    } catch (driveErr) {
+      return {
+        ok: false,
+        error:
+          String(directErr && directErr.message ? directErr.message : directErr) +
+          " | " +
+          String(driveErr && driveErr.message ? driveErr.message : driveErr),
+      };
+    } finally {
+      if (file) {
+        try {
+          file.setTrashed(true);
+        } catch (trashErr) {
+          // ignore
+        }
+      }
+    }
+  }
 }
 
 function writeInvoiceTab_(data) {
@@ -71,24 +129,20 @@ function writeInvoiceTab_(data) {
 
   // —— Header: Michail Gurov logo (optional) + from block (A) + date / invoice no ——
   var row = 1;
-  if (logoPngBase64) {
-    try {
-      var bytes = Utilities.base64Decode(logoPngBase64);
-      // Detect JPEG (FF D8) vs PNG so cream/abstract marks still insert.
-      var isJpeg = bytes.length >= 2 && bytes[0] === -1 && bytes[1] === -40;
-      var mime = isJpeg ? "image/jpeg" : "image/png";
-      var fname = isJpeg ? "michail-gurov-logo.jpg" : "michail-gurov-logo.png";
-      var blob = Utilities.newBlob(bytes, mime, fname);
-      sheet.setRowHeight(1, 78);
-      sheet.insertImage(blob, 1, 1).setWidth(68).setHeight(68);
+  var logoResult = { ok: false, error: "logo_not_requested" };
+  var logoRequested = !!logoPngBase64;
+  if (logoRequested) {
+    logoResult = insertLetterheadLogo_(sheet, logoPngBase64);
+    if (logoResult.ok) {
       row = 2;
       sheet.setRowHeight(2, 8);
       row = 3;
-    } catch (logoErr) {
-      // Keep writing the invoice even if the logo fails to insert.
+    } else {
       row = 1;
     }
   }
+  var metaRowDate = logoResult.ok ? 2 : 2;
+  var metaRowInv = logoResult.ok ? 4 : 4;
   if (fromName) {
     sheet.getRange(row, 1).setValue(fromName).setFontWeight("bold");
     row++;
@@ -107,18 +161,22 @@ function writeInvoiceTab_(data) {
   }
   var fromEnd = Math.max(row - 1, 1);
 
-  sheet.getRange(2, 4, 1, 2).merge().setValue(invoiceDate).setHorizontalAlignment("center");
   sheet
-    .getRange(2, 4, 1, 2)
+    .getRange(metaRowDate, 4, 1, 2)
+    .merge()
+    .setValue(invoiceDate)
+    .setHorizontalAlignment("center");
+  sheet
+    .getRange(metaRowDate, 4, 1, 2)
     .setBorder(true, false, true, false, false, false, COLOR_LINE, SpreadsheetApp.BorderStyle.SOLID);
   sheet
-    .getRange(4, 4, 1, 2)
+    .getRange(metaRowInv, 4, 1, 2)
     .merge()
     .setValue("INVOICE NO. " + invoiceNo)
     .setFontWeight("bold")
     .setHorizontalAlignment("center");
   sheet
-    .getRange(4, 4, 1, 2)
+    .getRange(metaRowInv, 4, 1, 2)
     .setBorder(false, false, true, false, false, false, COLOR_LINE, SpreadsheetApp.BorderStyle.SOLID);
 
   row = Math.max(fromEnd + 2, 7);
@@ -235,5 +293,13 @@ function writeInvoiceTab_(data) {
     tabName: tabName,
     spreadsheetUrl: ss.getUrl(),
     sheetUrl: sheetUrl,
+    logoRequested: logoRequested,
+    logoInserted: !!(logoResult && logoResult.ok),
+    logoVia: logoResult && logoResult.via ? logoResult.via : null,
+    logoError:
+      logoRequested && logoResult && !logoResult.ok
+        ? String(logoResult.error || "logo_insert_failed")
+        : null,
+    scriptVersion: 3,
   };
 }
