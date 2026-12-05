@@ -74,7 +74,11 @@ function writeInvoiceTab_(data) {
   if (logoPngBase64) {
     try {
       var bytes = Utilities.base64Decode(logoPngBase64);
-      var blob = Utilities.newBlob(bytes, "image/png", "michail-gurov-logo.png");
+      // Detect JPEG (FF D8) vs PNG so cream/abstract marks still insert.
+      var isJpeg = bytes.length >= 2 && bytes[0] === -1 && bytes[1] === -40;
+      var mime = isJpeg ? "image/jpeg" : "image/png";
+      var fname = isJpeg ? "michail-gurov-logo.jpg" : "michail-gurov-logo.png";
+      var blob = Utilities.newBlob(bytes, mime, fname);
       sheet.setRowHeight(1, 78);
       sheet.insertImage(blob, 1, 1).setWidth(68).setHeight(68);
       row = 2;
