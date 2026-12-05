@@ -1,0 +1,54 @@
+# Free hosting for My hawerz (no Cursor subscription required).
+# After this merges to main: Repo Settings → Pages → Source: GitHub Actions.
+# Live URL: https://apex-web-worx.github.io/apex-detailing-website/
+name: Deploy hawerz
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "artifacts/my-hawerz/**"
+      - ".github/workflows/deploy-hawerz.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-hawerz
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: artifacts/my-hawerz/package-lock.json
+      - name: Install
+        working-directory: artifacts/my-hawerz
+        run: npm ci
+      - name: Build
+        working-directory: artifacts/my-hawerz
+        env:
+          BASE_PATH: /apex-detailing-website/
+        run: npm run build
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: artifacts/my-hawerz/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" fill="#12151a"/>
+  <!-- stylized hawerz crescent mark -->
+  <path
+    d="M40 16c-10.5 0-19 8.5-19 19s8.5 19 19 19"
+    stroke="#2ec4b6"
+    stroke-width="8"
+    stroke-linecap="round"
+    fill="none"
+  />
+  <text
+    x="32"
+    y="58"
+    text-anchor="middle"
+    fill="#e8edf4"
+    font-family="system-ui, -apple-system, sans-serif"
+    font-size="7"
+    font-weight="700"
+    letter-spacing="0.04em"
+  >hawerz</text>
+</svg>

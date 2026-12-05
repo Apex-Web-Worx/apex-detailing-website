@@ -1,0 +1,59 @@
+# Fire hawerz Telegram 10h/14h alerts even when the phone app is closed.
+# Every ~2 minutes POSTs /api/alerts-tick.
+#
+# Private Cursor Apps reject unauthenticated callers (sign_in_required) before
+# our handler runs. GitHub Actions must send BOTH:
+#   1) x-cursor-app-token: Cursor API key (Apps dashboard → API keys)
+#   2) Authorization: Bearer HAWERZ_CRON_SECRET (same value bound on the app)
+# Add both under Repo Settings → Secrets and variables → Actions, then merge
+# this workflow to main (scheduled workflows only run from the default branch).
+name: hawerz alerts tick
+
+on:
+  schedule:
+    - cron: "*/2 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hawerz-alerts-tick
+  cancel-in-progress: true
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping alerts-tick
+        env:
+          CRON: ${{ secrets.HAWERZ_CRON_SECRET }}
+          CURSOR_APP_TOKEN: ${{ secrets.CURSOR_API_KEY }}
+        run: |
+          if [ -z "$CRON" ]; then
+            echo "HAWERZ_CRON_SECRET is not set in GitHub Actions secrets — skip."
+            exit 0
+          fi
+          if [ -z "$CURSOR_APP_TOKEN" ]; then
+            echo "CURSOR_API_KEY is not set in GitHub Actions secrets — private app gate will return sign_in_required."
+            echo "Create a Cursor API key (Apps dashboard) and add it as Actions secret CURSOR_API_KEY."
+            exit 1
+          fi
+          code=$(curl -sS -o /tmp/hawerz-tick.json -w "%{http_code}" \
+            -X POST "https://hawerz.apps.grok.bot/api/alerts-tick" \
+            -H "Authorization: Bearer ${CRON}" \
+            -H "x-cursor-app-token: ${CURSOR_APP_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            --max-time 30 || true)
+          echo "HTTP $code"
+          cat /tmp/hawerz-tick.json || true
+          echo
+          if [ "$code" = "401" ]; then
+            echo "401 — check CURSOR_API_KEY (private gate) and HAWERZ_CRON_SECRET (handler)."
+            exit 1
+          fi
+          if [ "$code" != "200" ]; then
+            echo "alerts-tick failed (app closed alerts will not fire until this succeeds)"
+            exit 1
+          fi
