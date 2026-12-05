@@ -473,7 +473,7 @@ export function EventInvoice({
         <div className="grid grid-cols-2 gap-2">
           {(
             [
-              ["classic", "Modern cream"],
+              ["classic", "Abstract cream"],
               ["mark", "Dark MG"],
             ] as const
           ).map(([value, label]) => {

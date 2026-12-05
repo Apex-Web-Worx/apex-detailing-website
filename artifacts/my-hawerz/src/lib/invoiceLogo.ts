@@ -28,7 +28,7 @@ export function invoiceLogoAssets(style: InvoiceLogoStyle = "mark"): {
     return {
       dataUrl: MICHAIL_LOGO_ALT_DATA_URL,
       imageBase64: MICHAIL_LOGO_ALT_JPEG_BASE64,
-      label: "Modern cream letterhead",
+      label: "Abstract cream letterhead",
     };
   }
   return {
