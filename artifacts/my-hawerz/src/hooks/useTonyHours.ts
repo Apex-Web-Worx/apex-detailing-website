@@ -511,12 +511,12 @@ export function useTonyHours() {
 
   const renameDay = useCallback(
     (eventId: string, dayId: string, name: string) => {
+      // Keep the raw string while typing so phone users can clear "Day 1"
+      // and type a new name. Callers should normalize empty on blur.
       setState((prev) => ({
         ...prev,
         events: prev.events.map((e) =>
-          e.id === eventId
-            ? patchDay(e, dayId, { name: name.trim() || "Day" })
-            : e,
+          e.id === eventId ? patchDay(e, dayId, { name }) : e,
         ),
       }));
     },

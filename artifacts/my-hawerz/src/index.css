@@ -162,6 +162,18 @@ body::before {
   user-select: none;
 }
 
+/* Phone keyboards need real text selection inside fields; .tap above
+   otherwise blocks caret/select-all on iOS when applied to inputs. */
+input.tap,
+textarea.tap,
+select.tap,
+.tap input,
+.tap textarea,
+.tap select {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 input,
 button,
 textarea,

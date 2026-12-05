@@ -312,7 +312,7 @@ export function EventClockPage({
       <div className="mb-2 flex items-end justify-between px-0.5">
         <h2 className="font-display text-base tracking-tight">Days</h2>
         <span className="text-[11px] text-[var(--muted)]">
-          Tap a day to open · stays on this device
+          Tap a day · rename at the top
         </span>
       </div>
 
@@ -553,14 +553,35 @@ function DayCard({
 
       {open ? (
         <div className="space-y-3 border-t border-[var(--line)] px-3 pb-3 pt-3">
-          <input
-            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-            value={day.name}
-            onChange={(e) =>
-              tracker.renameDay(event.id, day.id, e.target.value)
-            }
-            aria-label="Day name"
-          />
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+              Day name
+            </span>
+            <input
+              className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+              value={day.name}
+              onChange={(e) =>
+                tracker.renameDay(event.id, day.id, e.target.value)
+              }
+              onBlur={(e) => {
+                const next = e.target.value.trim() || "Day";
+                if (next !== day.name) {
+                  tracker.renameDay(event.id, day.id, next);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
+              enterKeyHint="done"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="e.g. Day 1 · load-in"
+              aria-label="Day name"
+            />
+          </label>
 
           <div className="grid grid-cols-2 gap-2">
             <button
