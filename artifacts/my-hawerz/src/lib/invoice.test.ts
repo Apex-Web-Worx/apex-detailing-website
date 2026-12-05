@@ -218,9 +218,28 @@ describe("buildSheetTabName", () => {
     assert.equal(payload.billTo.length, 2);
     assert.equal(payload.phone, "(417) 527-6165");
     assert.ok(payload.logoPngBase64 && payload.logoPngBase64.length > 100);
+    assert.equal(doc.logoStyle, "mark");
     const html = formatInvoiceHtml(doc);
     assert.match(html, /Michail Gurov/);
     assert.match(html, /BILL TO/);
     assert.match(html, /2025\/11\/10/);
+
+    const classicDoc = buildInvoiceDoc(
+      sampleEvent(),
+      { dayRate: 650, travelRate: 225 },
+      {
+        accountInfo: "BANK test",
+        fromName: "Michail Gurov",
+        clientLabel: "Tony Robbins",
+        logoStyle: "classic",
+      },
+      { now: new Date("2025-11-11T12:00:00.000Z") },
+    );
+    assert.equal(classicDoc.logoStyle, "classic");
+    const classicPayload = buildSheetsInvoicePayload(classicDoc);
+    assert.ok(
+      classicPayload.logoPngBase64 &&
+        classicPayload.logoPngBase64 !== payload.logoPngBase64,
+    );
   });
 });

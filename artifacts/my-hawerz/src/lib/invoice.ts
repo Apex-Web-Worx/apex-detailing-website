@@ -5,10 +5,14 @@ import {
   type HourEvent,
 } from "./hours";
 import {
-  MICHAIL_LOGO_DATA_URL,
-  MICHAIL_LOGO_PNG_BASE64,
-} from "./michailLogoBase64";
+  DEFAULT_INVOICE_LOGO_STYLE,
+  invoiceLogoAssets,
+  normalizeInvoiceLogoStyle,
+  type InvoiceLogoStyle,
+} from "./invoiceLogo";
 import { shouldAvoidWindowOpen } from "./platform";
+
+export type { InvoiceLogoStyle };
 
 export type InvoiceExpense = {
   id: string;
@@ -66,6 +70,8 @@ export type InvoiceMeta = {
   /** Invoice date as YYYY/MM/DD (sheet style). */
   invoiceDate?: string;
   clientLabel?: string;
+  /** Letterhead mark: dark MG (default) or classic cream backup. */
+  logoStyle?: InvoiceLogoStyle;
 };
 
 export type InvoiceLine = {
@@ -98,6 +104,8 @@ export type InvoiceDoc = {
   invoiceDate: string;
   /** Google Sheets tab title, e.g. "November 2026 Tony Robbins". */
   sheetTabName: string;
+  /** Letterhead mark variant used on HTML + Sheets. */
+  logoStyle: InvoiceLogoStyle;
 };
 
 /** Payload posted to the user's Apps Script (one workbook, new tab per invoice). */
@@ -114,7 +122,7 @@ export type SheetsInvoicePayload = {
   accountInfo: string;
   currency: string;
   grandTotal: number;
-  /** PNG base64 (no data: prefix) for Michail Gurov letterhead mark. */
+  /** Image base64 (no data: prefix) for Michail Gurov letterhead mark (PNG or JPEG). */
   logoPngBase64?: string;
   lines: Array<{
     dateLabel: string;
@@ -265,6 +273,9 @@ export function buildInvoiceDoc(
       (meta.invoiceDate || "").trim() ||
       inferInvoiceDate(event, opts.now ?? now),
     sheetTabName: buildSheetTabName(event, clientLabel),
+    logoStyle: normalizeInvoiceLogoStyle(
+      meta.logoStyle ?? DEFAULT_INVOICE_LOGO_STYLE,
+    ),
   };
 }
 
@@ -316,6 +327,7 @@ export function buildSheetsInvoicePayload(doc: InvoiceDoc): SheetsInvoicePayload
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
+  const logo = invoiceLogoAssets(doc.logoStyle);
   return {
     tabName: doc.sheetTabName,
     fromName: doc.fromName,
@@ -329,7 +341,7 @@ export function buildSheetsInvoicePayload(doc: InvoiceDoc): SheetsInvoicePayload
     accountInfo: doc.accountInfo,
     currency: doc.currency,
     grandTotal: doc.grandTotal,
-    logoPngBase64: MICHAIL_LOGO_PNG_BASE64,
+    logoPngBase64: logo.imageBase64,
     lines: doc.lines.map((l) => ({
       dateLabel: l.dateLabel,
       description: l.description,
@@ -465,7 +477,7 @@ export function formatInvoiceHtml(doc: InvoiceDoc): string {
 <body>
   <div class="page">
     <div class="brand">
-      <img src="${MICHAIL_LOGO_DATA_URL}" alt="Michail Gurov" width="72" height="72" />
+      <img src="${invoiceLogoAssets(doc.logoStyle).dataUrl}" alt="Michail Gurov" width="72" height="72" />
       <div class="wordmark">
         <div class="name">${escapeHtml(doc.fromName || "Michail Gurov")}</div>
         <div class="tag">Invoice</div>

@@ -10,8 +10,13 @@ import {
   withDefaultInvoiceFrom,
   type InvoiceClient,
 } from "./invoiceClients";
+import {
+  DEFAULT_INVOICE_LOGO_STYLE,
+  normalizeInvoiceLogoStyle,
+  type InvoiceLogoStyle,
+} from "./invoiceLogo";
 
-export type { InvoiceClient };
+export type { InvoiceClient, InvoiceLogoStyle };
 
 export type AppSettings = {
   workplace: Workplace;
@@ -73,6 +78,8 @@ export type AppSettings = {
    * hawerz POSTs a new tab payload here (one spreadsheet, one tab per invoice).
    */
   invoiceSheetsWebhook: string;
+  /** Letterhead: dark MG mark (default) or classic cream backup. */
+  invoiceLogoStyle: InvoiceLogoStyle;
 };
 
 export type AppState = {
@@ -300,6 +307,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoiceActiveClientId: ROBBINS_CLIENT_ID,
   invoiceNextNumber: 1,
   invoiceSheetsWebhook: "",
+  invoiceLogoStyle: DEFAULT_INVOICE_LOGO_STYLE,
 };
 
 function blankState(): AppState {
@@ -615,6 +623,9 @@ export function normalizeStatePayload(parsed: {
           typeof rawSettings.invoiceSheetsWebhook === "string"
             ? rawSettings.invoiceSheetsWebhook.trim()
             : DEFAULT_SETTINGS.invoiceSheetsWebhook,
+        invoiceLogoStyle: normalizeInvoiceLogoStyle(
+          rawSettings.invoiceLogoStyle,
+        ),
         workplace: {
           ...DEFAULT_SETTINGS.workplace,
           ...rawSettings.workplace,

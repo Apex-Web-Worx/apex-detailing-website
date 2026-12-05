@@ -26,7 +26,11 @@ import {
   type InvoiceClient,
   type InvoiceRateSchedule,
 } from "@/lib/invoiceClients";
-import { MICHAIL_LOGO_DATA_URL } from "@/lib/michailLogoBase64";
+import {
+  invoiceLogoAssets,
+  normalizeInvoiceLogoStyle,
+  type InvoiceLogoStyle,
+} from "@/lib/invoiceLogo";
 import type { HourEvent } from "@/lib/hours";
 import { openExternalUrl } from "@/lib/platform";
 import type { AppSettings } from "@/lib/storage";
@@ -95,9 +99,13 @@ export function EventInvoice({
     String(settings.invoiceNextNumber || 1),
   );
   const [webhook, setWebhook] = useState(settings.invoiceSheetsWebhook || "");
+  const [logoStyle, setLogoStyle] = useState<InvoiceLogoStyle>(
+    normalizeInvoiceLogoStyle(settings.invoiceLogoStyle),
+  );
   const [expLabel, setExpLabel] = useState("Lyft/Uber expenses");
   const [expAmount, setExpAmount] = useState("");
   const [clientMsg, setClientMsg] = useState<string | null>(null);
+  const logo = invoiceLogoAssets(logoStyle);
 
   // Persist template FROM into settings when vault still has blanks.
   useEffect(() => {
@@ -125,6 +133,7 @@ export function EventInvoice({
       setDayRate(String(settings.invoiceDayRate));
     if (settings.invoiceOver14Rate != null)
       setOver14Rate(String(settings.invoiceOver14Rate));
+    setLogoStyle(normalizeInvoiceLogoStyle(settings.invoiceLogoStyle));
   }, [
     settings.invoiceClients,
     settings.invoiceActiveClientId,
@@ -139,6 +148,7 @@ export function EventInvoice({
     settings.invoiceUnder10Rate,
     settings.invoiceDayRate,
     settings.invoiceOver14Rate,
+    settings.invoiceLogoStyle,
   ]);
 
   const expenses = event.invoiceExpenses || [];
@@ -178,6 +188,7 @@ export function EventInvoice({
           billTo,
           invoiceNo: Number(invoiceNo) || 1,
           clientLabel,
+          logoStyle,
         },
         { now, timeZone, expenses },
       ),
@@ -195,6 +206,7 @@ export function EventInvoice({
       billTo,
       invoiceNo,
       clientLabel,
+      logoStyle,
       now,
       timeZone,
       expenses,
@@ -218,6 +230,7 @@ export function EventInvoice({
       invoiceClients: clients,
       invoiceActiveClientId: activeClientId,
       invoiceNextNumber: Math.max(1, Math.floor(Number(invoiceNo) || 1)),
+      invoiceLogoStyle: logoStyle,
       invoiceSheetsWebhook: webhook.trim(),
       ...extra,
     });
@@ -434,11 +447,11 @@ export function EventInvoice({
     <section className="mb-4 space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
       <div className="flex items-start gap-3">
         <img
-          src={MICHAIL_LOGO_DATA_URL}
+          src={logo.dataUrl}
           alt="Michail Gurov"
           width={56}
           height={56}
-          className="h-14 w-14 shrink-0 rounded-xl border border-[var(--line)]"
+          className="h-14 w-14 shrink-0 rounded-xl border border-[var(--line)] object-cover"
         />
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
@@ -452,6 +465,54 @@ export function EventInvoice({
           </p>
         </div>
       </div>
+
+      <fieldset className="space-y-2">
+        <legend className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
+          Letterhead logo
+        </legend>
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              ["mark", "Dark MG"],
+              ["classic", "Classic cream"],
+            ] as const
+          ).map(([value, label]) => {
+            const preview = invoiceLogoAssets(value);
+            const active = logoStyle === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => {
+                  setLogoStyle(value);
+                  onChangeSettings({ invoiceLogoStyle: value });
+                }}
+                className={`flex items-center gap-2 rounded-xl border p-2 text-left transition ${
+                  active
+                    ? "border-[var(--accent)] bg-[var(--accent)]/10"
+                    : "border-[var(--line)] bg-[var(--bg-0)]/40"
+                }`}
+              >
+                <img
+                  src={preview.dataUrl}
+                  alt=""
+                  width={40}
+                  height={40}
+                  className="h-10 w-10 shrink-0 rounded-lg border border-[var(--line)] object-cover"
+                />
+                <span className="text-xs font-medium leading-tight">
+                  {label}
+                  {value === "classic" ? (
+                    <span className="mt-0.5 block text-[10px] font-normal text-[var(--muted)]">
+                      Backup
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
 
       <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1 text-xs">
