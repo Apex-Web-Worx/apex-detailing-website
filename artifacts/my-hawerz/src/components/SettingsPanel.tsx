@@ -88,8 +88,8 @@ export function SettingsPanel({
           }
         />
         <p className="text-[11px] text-[var(--muted)]">
-          Safety net if you forget to stop (0 = off). Uses the earliest of:
-          armed end, max hours, or end of day.
+          0 = off (recommended). A 12h limit used to stop long days by itself.
+          Scheduled end still works if you set one.
         </p>
       </label>
 

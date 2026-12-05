@@ -246,8 +246,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   geoTrackingEnabled: true,
   autoAddToCalendar: true,
   autoDownloadIcs: false,
-  autoStopMaxHours: 12,
-  autoStopAtEndOfDay: true,
+  /** 0 = never auto clock-out from max hours (long Destiny days stay live). */
+  autoStopMaxHours: 0,
+  /** Off by default — midnight used to stop shifts by itself. */
+  autoStopAtEndOfDay: false,
   hourAlertThresholds: [10, 14],
   browserNotifications: true,
   telegramAlertsEnabled: true,
@@ -444,6 +446,34 @@ export function normalizeStatePayload(parsed: {
             ? rawSettings.telegramChatId
             : "",
         cloudSyncKey: "",
+        // Old default was max 12h + midnight stop — that ended Destiny days
+        // alone at exactly 12h. Migrate that pair off; keep any custom values.
+        autoStopMaxHours: (() => {
+          const n =
+            typeof rawSettings.autoStopMaxHours === "number" &&
+            Number.isFinite(rawSettings.autoStopMaxHours)
+              ? Math.max(0, Math.min(24, rawSettings.autoStopMaxHours))
+              : DEFAULT_SETTINGS.autoStopMaxHours;
+          const end =
+            typeof rawSettings.autoStopAtEndOfDay === "boolean"
+              ? rawSettings.autoStopAtEndOfDay
+              : DEFAULT_SETTINGS.autoStopAtEndOfDay;
+          if (n === 12 && end === true) return 0;
+          return n;
+        })(),
+        autoStopAtEndOfDay: (() => {
+          const n =
+            typeof rawSettings.autoStopMaxHours === "number" &&
+            Number.isFinite(rawSettings.autoStopMaxHours)
+              ? Math.max(0, Math.min(24, rawSettings.autoStopMaxHours))
+              : DEFAULT_SETTINGS.autoStopMaxHours;
+          const end =
+            typeof rawSettings.autoStopAtEndOfDay === "boolean"
+              ? rawSettings.autoStopAtEndOfDay
+              : DEFAULT_SETTINGS.autoStopAtEndOfDay;
+          if (n === 12 && end === true) return false;
+          return end;
+        })(),
         invoiceDayRate:
           typeof rawSettings.invoiceDayRate === "number" &&
           Number.isFinite(rawSettings.invoiceDayRate)
