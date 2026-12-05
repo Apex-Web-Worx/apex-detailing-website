@@ -176,21 +176,14 @@ function hawerzApiPlugin(): Plugin {
       row.payload.settings && typeof row.payload.settings === "object"
         ? (row.payload.settings as Record<string, unknown>)
         : {};
+    // Ignore body.chatId — only vault Settings may choose the target.
+    void body.chatId;
     const savedChatId = String(settings.telegramChatId || "").trim();
-    if (!savedChatId) {
+    if (!savedChatId || savedChatId.length > 64) {
       sendJson(res, 400, {
         ok: false,
         error: "chat_id_unset",
         hint: "set_telegram_chat_id_in_settings",
-      });
-      return;
-    }
-    const clientChatId = String(body.chatId || "").trim();
-    if (clientChatId && clientChatId !== savedChatId) {
-      sendJson(res, 403, {
-        ok: false,
-        error: "chat_id_mismatch",
-        hint: "use_settings_telegram_chat_id",
       });
       return;
     }

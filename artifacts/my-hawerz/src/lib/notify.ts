@@ -215,8 +215,8 @@ export async function sendTelegramMessage(
       },
       credentials: "include",
       cache: "no-store",
+      // chatId is resolved server-side from vault Settings only.
       body: JSON.stringify({
-        chatId: chat,
         text,
         keepUrl: opts?.keepUrl,
         stopUrl: opts?.stopUrl,

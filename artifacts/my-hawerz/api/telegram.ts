@@ -1,11 +1,16 @@
 /**
  * Telegram proxy. Auth = Cursor identity + vault_owner (same as /api/state).
  * TELEGRAM_BOT_TOKEN is server-only. Zero static parent imports.
+ *
+ * Delivery target is ONLY settings.telegramChatId from the viewer's vault
+ * (synced via /api/state). Client-supplied chatId is ignored — never used
+ * as a send target.
  */
 
 export const runtime = "nodejs";
 
 type Body = {
+  /** Ignored — kept for older clients; never used as send target. */
   chatId?: string;
   text?: string;
   keepUrl?: string;
@@ -396,47 +401,34 @@ async function bindChat(vault: string, chatId: string): Promise<void> {
 }
 
 /**
- * Only the vault owner's saved Settings chat id (synced via /api/state).
- * Never trust a client-supplied chatId for delivery.
+ * Only the vault owner's Settings.telegramChatId (synced via /api/state).
+ * No client body, no legacy telegram_chat_bind row — those could be polluted
+ * by older sends that accepted arbitrary chat ids.
  */
 async function loadSavedChatId(vault: string): Promise<string> {
   const ready = await ensureSchema();
-  if (ready) {
-    const rows = await sql(
-      "select payload from app_state where id = $1",
-      [vault],
-    );
-    const payload = rows?.[0]?.payload;
-    let obj: Record<string, unknown> | null = null;
-    if (typeof payload === "string") {
-      try {
-        obj = JSON.parse(payload) as Record<string, unknown>;
-      } catch {
-        obj = null;
-      }
-    } else if (payload && typeof payload === "object") {
-      obj = payload as Record<string, unknown>;
+  if (!ready) return "";
+  const rows = await sql("select payload from app_state where id = $1", [
+    vault,
+  ]);
+  const payload = rows?.[0]?.payload;
+  let obj: Record<string, unknown> | null = null;
+  if (typeof payload === "string") {
+    try {
+      obj = JSON.parse(payload) as Record<string, unknown>;
+    } catch {
+      obj = null;
     }
-    const settings =
-      obj?.settings && typeof obj.settings === "object"
-        ? (obj.settings as Record<string, unknown>)
-        : null;
-    const fromSettings = String(settings?.telegramChatId || "").trim();
-    if (fromSettings && fromSettings.length <= 64) {
-      memChatBind.set(vault, fromSettings);
-      return fromSettings;
-    }
-    const bindRows = await sql(
-      "select chat_id from telegram_chat_bind where vault_id = $1",
-      [vault],
-    );
-    const bound = String(bindRows?.[0]?.chat_id || "").trim();
-    if (bound && bound.length <= 64) {
-      memChatBind.set(vault, bound);
-      return bound;
-    }
+  } else if (payload && typeof payload === "object") {
+    obj = payload as Record<string, unknown>;
   }
-  return String(memChatBind.get(vault) || "").trim();
+  const settings =
+    obj?.settings && typeof obj.settings === "object"
+      ? (obj.settings as Record<string, unknown>)
+      : null;
+  const fromSettings = String(settings?.telegramChatId || "").trim();
+  if (fromSettings && fromSettings.length <= 64) return fromSettings;
+  return "";
 }
 
 export async function OPTIONS(): Promise<Response> {
@@ -514,21 +506,14 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const vault = vaultIdFor(viewer.sub);
+    // Ignore body.chatId entirely — only vault Settings may choose the target.
+    void body.chatId;
     const savedChatId = await loadSavedChatId(vault);
     if (!savedChatId) {
       return json(request, 400, {
         ok: false,
         error: "chat_id_unset",
         hint: "set_telegram_chat_id_in_settings",
-      });
-    }
-    // Client may echo the saved id; reject any other target (spam/SSRF-style abuse).
-    const clientChatId = String(body.chatId || "").trim();
-    if (clientChatId && clientChatId !== savedChatId) {
-      return json(request, 403, {
-        ok: false,
-        error: "chat_id_mismatch",
-        hint: "use_settings_telegram_chat_id",
       });
     }
     await bindChat(vault, savedChatId);
