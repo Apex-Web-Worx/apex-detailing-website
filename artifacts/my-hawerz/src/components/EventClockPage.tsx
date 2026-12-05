@@ -242,7 +242,7 @@ export function EventClockPage({
                     )}
                   </p>
                   <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
-                    Approx
+                    Approx earnings
                   </p>
                 </div>
               ) : null}
