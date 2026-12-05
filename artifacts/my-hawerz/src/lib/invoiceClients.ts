@@ -18,6 +18,49 @@ export const ROBBINS_INVOICE_CLIENT: InvoiceClient = {
     "Robbins Research International, Inc.\n9051 Mira Mesa Blvd, San Diego, CA 92196",
 };
 
+/**
+ * Michail’s FROM / payee block from the same invoice template.
+ * Always the same for now — prefill empty settings so invoices are ready.
+ */
+export const DEFAULT_INVOICE_FROM = {
+  fromName: "Michail Gurov",
+  fromAddress: "1114 E Lakota st, Nixa, MO 65714",
+  phone: "(417) 527-6165",
+  taxId: "84-4805066",
+  accountInfo: "BANK AGCU 286582740 : 1900023943007, Michail Gurov",
+} as const;
+
+/** Prefer an existing non-empty value; otherwise the built-in FROM default. */
+export function withDefaultInvoiceFrom(fields: {
+  invoiceFromName?: string;
+  invoiceFromAddress?: string;
+  invoicePhone?: string;
+  invoiceTaxId?: string;
+  invoiceAccountInfo?: string;
+}): {
+  invoiceFromName: string;
+  invoiceFromAddress: string;
+  invoicePhone: string;
+  invoiceTaxId: string;
+  invoiceAccountInfo: string;
+} {
+  const pick = (value: string | undefined, fallback: string) =>
+    (value || "").trim() || fallback;
+  return {
+    invoiceFromName: pick(fields.invoiceFromName, DEFAULT_INVOICE_FROM.fromName),
+    invoiceFromAddress: pick(
+      fields.invoiceFromAddress,
+      DEFAULT_INVOICE_FROM.fromAddress,
+    ),
+    invoicePhone: pick(fields.invoicePhone, DEFAULT_INVOICE_FROM.phone),
+    invoiceTaxId: pick(fields.invoiceTaxId, DEFAULT_INVOICE_FROM.taxId),
+    invoiceAccountInfo: pick(
+      fields.invoiceAccountInfo,
+      DEFAULT_INVOICE_FROM.accountInfo,
+    ),
+  };
+}
+
 export function newInvoiceClientId(): string {
   return `cli_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }

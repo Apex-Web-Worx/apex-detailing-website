@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  DEFAULT_INVOICE_FROM,
   mergeInvoiceClients,
   normalizeInvoiceClients,
   removeInvoiceClient,
@@ -8,6 +9,7 @@ import {
   ROBBINS_INVOICE_CLIENT,
   seedClientsFromLegacy,
   upsertInvoiceClient,
+  withDefaultInvoiceFrom,
 } from "./invoiceClients.ts";
 
 describe("invoiceClients", () => {
@@ -71,5 +73,22 @@ describe("invoiceClients", () => {
     });
     const id = clients[0]!.id;
     assert.equal(removeInvoiceClient(clients, id).length, 0);
+  });
+
+  it("prefills Michail FROM fields when empty", () => {
+    const filled = withDefaultInvoiceFrom({});
+    assert.equal(filled.invoiceFromName, DEFAULT_INVOICE_FROM.fromName);
+    assert.equal(filled.invoiceFromAddress, DEFAULT_INVOICE_FROM.fromAddress);
+    assert.equal(filled.invoicePhone, DEFAULT_INVOICE_FROM.phone);
+    assert.equal(filled.invoiceTaxId, DEFAULT_INVOICE_FROM.taxId);
+    assert.equal(filled.invoiceAccountInfo, DEFAULT_INVOICE_FROM.accountInfo);
+
+    const kept = withDefaultInvoiceFrom({
+      invoiceFromName: "Custom Name",
+      invoicePhone: "555",
+    });
+    assert.equal(kept.invoiceFromName, "Custom Name");
+    assert.equal(kept.invoicePhone, "555");
+    assert.equal(kept.invoiceTaxId, DEFAULT_INVOICE_FROM.taxId);
   });
 });

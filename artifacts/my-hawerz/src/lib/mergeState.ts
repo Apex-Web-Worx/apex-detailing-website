@@ -4,6 +4,7 @@ import {
   mergeInvoiceClients,
   ROBBINS_CLIENT_ID,
   ROBBINS_INVOICE_CLIENT,
+  withDefaultInvoiceFrom,
 } from "./invoiceClients";
 import type { AppState } from "./storage";
 
@@ -337,6 +338,17 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
     invoiceClients.find((c) => c.id === resolvedActiveId) ||
     ROBBINS_INVOICE_CLIENT;
 
+  const invoiceFrom = withDefaultInvoiceFrom({
+    invoiceFromName:
+      local.settings.invoiceFromName || cloud.settings.invoiceFromName,
+    invoiceFromAddress:
+      local.settings.invoiceFromAddress || cloud.settings.invoiceFromAddress,
+    invoicePhone: local.settings.invoicePhone || cloud.settings.invoicePhone,
+    invoiceTaxId: local.settings.invoiceTaxId || cloud.settings.invoiceTaxId,
+    invoiceAccountInfo:
+      local.settings.invoiceAccountInfo || cloud.settings.invoiceAccountInfo,
+  });
+
   return {
     settings: {
       ...cloud.settings,
@@ -356,6 +368,7 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
         local.settings.invoiceBillTo ||
         cloud.settings.invoiceBillTo ||
         activeClient.billTo,
+      ...invoiceFrom,
     },
     events,
     activeEventId,

@@ -1,10 +1,12 @@
 import type { Workplace } from "./geo";
 import { makeDays, newDayId, type EventDay, type HourEvent } from "./hours";
 import {
+  DEFAULT_INVOICE_FROM,
   normalizeInvoiceClients,
   ROBBINS_CLIENT_ID,
   ROBBINS_INVOICE_CLIENT,
   seedClientsFromLegacy,
+  withDefaultInvoiceFrom,
   type InvoiceClient,
 } from "./invoiceClients";
 
@@ -280,11 +282,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   cloudSyncKey: "",
   invoiceDayRate: 650,
   invoiceTravelRate: 225,
-  invoiceAccountInfo: "",
-  invoiceFromName: "",
-  invoiceFromAddress: "",
-  invoicePhone: "",
-  invoiceTaxId: "",
+  invoiceAccountInfo: DEFAULT_INVOICE_FROM.accountInfo,
+  invoiceFromName: DEFAULT_INVOICE_FROM.fromName,
+  invoiceFromAddress: DEFAULT_INVOICE_FROM.fromAddress,
+  invoicePhone: DEFAULT_INVOICE_FROM.phone,
+  invoiceTaxId: DEFAULT_INVOICE_FROM.taxId,
   invoiceBillTo: ROBBINS_INVOICE_CLIENT.billTo,
   invoiceClientLabel: ROBBINS_INVOICE_CLIENT.label,
   invoiceClients: [ROBBINS_INVOICE_CLIENT],
@@ -533,26 +535,28 @@ export function normalizeStatePayload(parsed: {
           Number.isFinite(rawSettings.invoiceTravelRate)
             ? Math.max(0, rawSettings.invoiceTravelRate)
             : DEFAULT_SETTINGS.invoiceTravelRate,
-        invoiceAccountInfo:
-          typeof rawSettings.invoiceAccountInfo === "string"
-            ? rawSettings.invoiceAccountInfo
-            : DEFAULT_SETTINGS.invoiceAccountInfo,
-        invoiceFromName:
-          typeof rawSettings.invoiceFromName === "string"
-            ? rawSettings.invoiceFromName
-            : DEFAULT_SETTINGS.invoiceFromName,
-        invoiceFromAddress:
-          typeof rawSettings.invoiceFromAddress === "string"
-            ? rawSettings.invoiceFromAddress
-            : DEFAULT_SETTINGS.invoiceFromAddress,
-        invoicePhone:
-          typeof rawSettings.invoicePhone === "string"
-            ? rawSettings.invoicePhone
-            : DEFAULT_SETTINGS.invoicePhone,
-        invoiceTaxId:
-          typeof rawSettings.invoiceTaxId === "string"
-            ? rawSettings.invoiceTaxId
-            : DEFAULT_SETTINGS.invoiceTaxId,
+        ...withDefaultInvoiceFrom({
+          invoiceAccountInfo:
+            typeof rawSettings.invoiceAccountInfo === "string"
+              ? rawSettings.invoiceAccountInfo
+              : undefined,
+          invoiceFromName:
+            typeof rawSettings.invoiceFromName === "string"
+              ? rawSettings.invoiceFromName
+              : undefined,
+          invoiceFromAddress:
+            typeof rawSettings.invoiceFromAddress === "string"
+              ? rawSettings.invoiceFromAddress
+              : undefined,
+          invoicePhone:
+            typeof rawSettings.invoicePhone === "string"
+              ? rawSettings.invoicePhone
+              : undefined,
+          invoiceTaxId:
+            typeof rawSettings.invoiceTaxId === "string"
+              ? rawSettings.invoiceTaxId
+              : undefined,
+        }),
         invoiceBillTo:
           typeof rawSettings.invoiceBillTo === "string"
             ? rawSettings.invoiceBillTo

@@ -77,17 +77,27 @@ export function EventInvoice({
   const [expAmount, setExpAmount] = useState("");
   const [clientMsg, setClientMsg] = useState<string | null>(null);
 
-  // Stay in sync when Settings / cloud pull updates the client directory.
+  // Stay in sync when Settings / cloud pull updates invoice defaults.
   useEffect(() => {
     setClients(settings.invoiceClients || []);
     setActiveClientId(settings.invoiceActiveClientId || "");
     if (settings.invoiceClientLabel) setClientLabel(settings.invoiceClientLabel);
     if (settings.invoiceBillTo) setBillTo(settings.invoiceBillTo);
+    if (settings.invoiceFromName) setFromName(settings.invoiceFromName);
+    if (settings.invoiceFromAddress) setFromAddress(settings.invoiceFromAddress);
+    if (settings.invoicePhone) setPhone(settings.invoicePhone);
+    if (settings.invoiceTaxId) setTaxId(settings.invoiceTaxId);
+    if (settings.invoiceAccountInfo) setAccountInfo(settings.invoiceAccountInfo);
   }, [
     settings.invoiceClients,
     settings.invoiceActiveClientId,
     settings.invoiceClientLabel,
     settings.invoiceBillTo,
+    settings.invoiceFromName,
+    settings.invoiceFromAddress,
+    settings.invoicePhone,
+    settings.invoiceTaxId,
+    settings.invoiceAccountInfo,
   ]);
 
   const expenses = event.invoiceExpenses || [];
