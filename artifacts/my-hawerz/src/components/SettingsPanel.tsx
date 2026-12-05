@@ -65,7 +65,11 @@ export function SettingsPanel({
           label="Auto clock-out at end of that calendar day (midnight)"
           checked={settings.autoStopAtEndOfDay}
           onChange={(autoStopAtEndOfDay) =>
-            onChange({ autoStopAtEndOfDay, legacyAutoStopCleared: true })
+            onChange({
+              autoStopAtEndOfDay,
+              legacyAutoStopCleared: true,
+              legacyAutoStopClearedV3: true,
+            })
           }
         />
         <p className="text-[11px] leading-snug text-[var(--muted)] -mt-2">
@@ -91,6 +95,7 @@ export function SettingsPanel({
                 Math.min(24, Number(e.target.value) || 0),
               ),
               legacyAutoStopCleared: true,
+              legacyAutoStopClearedV3: true,
             })
           }
         />

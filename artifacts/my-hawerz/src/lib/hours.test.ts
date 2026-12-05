@@ -754,6 +754,32 @@ describe("merge prefers live clock over geo false-stop", () => {
     assert.equal(merged.events[0]?.days[0]?.endedAt, null);
     assert.equal(merged.activeDayId, "day_1");
   });
+
+  it("keeps running when phone has stale picked finish and cloud is live", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const stalePhone = {
+      ...run,
+      endedAt: "2026-12-04T20:00:00.000Z",
+      source: "picked" as const,
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(stalePhone)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(run)],
+      activeEventId: "ev_1",
+      activeDayId: "day_1",
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, null);
+    assert.equal(merged.activeDayId, "day_1");
+  });
 });
 
 describe("mergeStateNonDestructive server guard parity", () => {

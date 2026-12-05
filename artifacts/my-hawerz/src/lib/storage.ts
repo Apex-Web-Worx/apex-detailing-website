@@ -15,6 +15,8 @@ export type AppSettings = {
    * After clear, user can turn safety nets back on in Settings.
    */
   legacyAutoStopCleared?: boolean;
+  /** Second pass — also clears nets if the first flag was set while limits lingered. */
+  legacyAutoStopClearedV3?: boolean;
   /** Elapsed-hour milestones that fire alerts (e.g. 10, 14). */
   hourAlertThresholds: number[];
   /** Phone / browser notification for hour milestones. */
@@ -256,6 +258,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   /** Off by default — midnight used to stop shifts by itself. */
   autoStopAtEndOfDay: false,
   legacyAutoStopCleared: true,
+  legacyAutoStopClearedV3: true,
   hourAlertThresholds: [10, 14],
   browserNotifications: true,
   telegramAlertsEnabled: true,
@@ -319,8 +322,30 @@ function normalizeWorkplaceTimeZone(
   return tz;
 }
 
+/**
+ * Old auto clock-out wrote source "picked", which sync treated as a real
+ * Clock out and killed live timers when the phone opened. Relabel exact
+ * legacy 12h cuts (and explicit "auto") so merge keeps running clocks.
+ */
+function healDaySource(day: EventDay): EventDay {
+  if (!day.startedAt || !day.endedAt) return day;
+  if (day.source === "auto") return day;
+  if (day.source === "manual") return day;
+  const start = Date.parse(day.startedAt);
+  const end = Date.parse(day.endedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    return day;
+  }
+  const hours = (end - start) / 3_600_000;
+  // Legacy default was exactly 12h.
+  if (day.source === "picked" && Math.abs(hours - 12) < 0.002) {
+    return { ...day, source: "auto" };
+  }
+  return day;
+}
+
 function legacyDayFromFlat(raw: Partial<HourEvent> & Record<string, unknown>): EventDay {
-  return {
+  return healDaySource({
     id: typeof raw.id === "string" ? `day_from_${raw.id}` : newDayId(),
     name: "Day 1",
     calendarDate: null,
@@ -332,33 +357,35 @@ function legacyDayFromFlat(raw: Partial<HourEvent> & Record<string, unknown>): E
     scheduledEndAt: (raw.scheduledEndAt as string | null) ?? null,
     source: ((raw.source as EventDay["source"]) || "manual"),
     calendarSyncedAt: (raw.calendarSyncedAt as string | null) ?? null,
-  };
+  });
 }
 
 function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): HourEvent {
   let days: EventDay[] = Array.isArray(raw.days)
-    ? (raw.days as EventDay[]).map((d, i) => ({
-        id: d.id || newDayId(),
-        name: d.name || `Day ${i + 1}`,
-        calendarDate: d.calendarDate ?? null,
-        flyIn: Boolean(d.flyIn),
-        flyOut: Boolean(d.flyOut),
-        startedAt: d.startedAt ?? null,
-        endedAt: d.endedAt ?? null,
-        scheduledStartAt: d.scheduledStartAt ?? null,
-        scheduledEndAt: d.scheduledEndAt ?? null,
-        source: d.source || "manual",
-        calendarSyncedAt: d.calendarSyncedAt ?? null,
-        alertedHours: Array.isArray(d.alertedHours)
-          ? d.alertedHours.filter((h) => typeof h === "number" && h > 0)
-          : [],
-        alertNonce:
-          typeof d.alertNonce === "string" ? d.alertNonce : null,
-        invoiceRate:
-          typeof d.invoiceRate === "number" && Number.isFinite(d.invoiceRate)
-            ? d.invoiceRate
-            : null,
-      }))
+    ? (raw.days as EventDay[]).map((d, i) =>
+        healDaySource({
+          id: d.id || newDayId(),
+          name: d.name || `Day ${i + 1}`,
+          calendarDate: d.calendarDate ?? null,
+          flyIn: Boolean(d.flyIn),
+          flyOut: Boolean(d.flyOut),
+          startedAt: d.startedAt ?? null,
+          endedAt: d.endedAt ?? null,
+          scheduledStartAt: d.scheduledStartAt ?? null,
+          scheduledEndAt: d.scheduledEndAt ?? null,
+          source: d.source || "manual",
+          calendarSyncedAt: d.calendarSyncedAt ?? null,
+          alertedHours: Array.isArray(d.alertedHours)
+            ? d.alertedHours.filter((h) => typeof h === "number" && h > 0)
+            : [],
+          alertNonce:
+            typeof d.alertNonce === "string" ? d.alertNonce : null,
+          invoiceRate:
+            typeof d.invoiceRate === "number" && Number.isFinite(d.invoiceRate)
+              ? d.invoiceRate
+              : null,
+        }),
+      )
     : [];
 
   // Migrate flat clock fields → single Day 1
@@ -452,10 +479,10 @@ export function normalizeStatePayload(parsed: {
             ? rawSettings.telegramChatId
             : "",
         cloudSyncKey: "",
-        // One-shot clear of legacy 12h / midnight nets that stopped live days
-        // alone. After legacyAutoStopCleared, honor whatever the user sets.
+        // Force safety nets off once more (V3): opening mobile was still
+        // hitting leftover max/midnight and sync-killing live clocks.
         ...(() => {
-          const cleared = Boolean(rawSettings.legacyAutoStopCleared);
+          const clearedV3 = Boolean(rawSettings.legacyAutoStopClearedV3);
           const n =
             typeof rawSettings.autoStopMaxHours === "number" &&
             Number.isFinite(rawSettings.autoStopMaxHours)
@@ -465,19 +492,19 @@ export function normalizeStatePayload(parsed: {
             typeof rawSettings.autoStopAtEndOfDay === "boolean"
               ? rawSettings.autoStopAtEndOfDay
               : DEFAULT_SETTINGS.autoStopAtEndOfDay;
-          if (!cleared) {
+          if (!clearedV3) {
             return {
               autoStopMaxHours: 0,
               autoStopAtEndOfDay: false,
               legacyAutoStopCleared: true,
+              legacyAutoStopClearedV3: true,
             };
           }
-          // Still kill the old hard-coded 12h default if it lingered after a
-          // partial migrate (max 12 with midnight already off).
           return {
             autoStopMaxHours: n === 12 ? 0 : n,
             autoStopAtEndOfDay: end,
             legacyAutoStopCleared: true,
+            legacyAutoStopClearedV3: true,
           };
         })(),
         invoiceDayRate:

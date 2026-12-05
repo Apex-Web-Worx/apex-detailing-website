@@ -494,14 +494,10 @@ function dayPhaseRaw(
   return "finished";
 }
 
-/** User / schedule clock-out may stop a live timer; geo/auto-safety must not. */
+/** Only explicit Clock out (manual) may stop a live timer across devices. */
 function isAuthoritativeStop(day: Record<string, unknown>): boolean {
   const source = typeof day.source === "string" ? day.source : "";
-  return (
-    dayPhaseRaw(day) === "finished" &&
-    (source === "manual" || source === "picked")
-  );
-  // "auto" (max hours / midnight) and "geo" never beat a still-running clock.
+  return dayPhaseRaw(day) === "finished" && source === "manual";
 }
 
 function dayRichness(day: Record<string, unknown>): number {
@@ -526,12 +522,17 @@ function mergeDayRecords(
     a.startedAt &&
     a.startedAt === b.startedAt;
 
-  // Keep live clocks through republish/sync unless the other side has an
-  // intentional clock-out for the same start.
-  if (aPhase === "running" && bPhase === "finished" && sameStart && !isAuthoritativeStop(b)) {
+  // Opening mobile used to apply a stale finished (picked/auto) over live.
+  if (aPhase === "running" && bPhase === "finished" && sameStart) {
+    if (isAuthoritativeStop(b)) {
+      return { ...a, ...b, startedAt: a.startedAt, endedAt: b.endedAt, source: "manual" };
+    }
     return { ...a, endedAt: null };
   }
-  if (bPhase === "running" && aPhase === "finished" && sameStart && !isAuthoritativeStop(a)) {
+  if (bPhase === "running" && aPhase === "finished" && sameStart) {
+    if (isAuthoritativeStop(a)) {
+      return { ...b, ...a, startedAt: b.startedAt, endedAt: a.endedAt, source: "manual" };
+    }
     return { ...b, endedAt: null };
   }
 
@@ -772,6 +773,7 @@ function emptyVaultPayload(): Record<string, unknown> {
       autoStopMaxHours: 0,
       autoStopAtEndOfDay: false,
       legacyAutoStopCleared: true,
+      legacyAutoStopClearedV3: true,
       hourAlertThresholds: [10, 14],
       browserNotifications: true,
       telegramAlertsEnabled: true,

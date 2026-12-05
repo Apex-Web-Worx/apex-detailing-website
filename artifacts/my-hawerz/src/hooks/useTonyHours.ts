@@ -601,7 +601,9 @@ export function useTonyHours() {
         endedAt: opts.endedAt ?? new Date().toISOString(),
         scheduledStartAt: null,
         scheduledEndAt: null,
-        source: opts.source ?? day.source,
+        // Always "manual" so sync knows this is a real Clock out — not a
+        // stale auto-stop that used to kill the live timer on the other phone.
+        source: opts.source ?? "manual",
       };
 
       const { day: synced, opened } = applyCalendarSync(

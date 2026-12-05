@@ -40,6 +40,7 @@ export function buildDestinySeed(now = new Date()): SeedPayload {
       autoStopMaxHours: 0,
       autoStopAtEndOfDay: false,
       legacyAutoStopCleared: true,
+      legacyAutoStopClearedV3: true,
       hourAlertThresholds: [10, 14],
       browserNotifications: true,
       telegramAlertsEnabled: true,

@@ -46,6 +46,7 @@ function emptyVaultPayload(): Record<string, unknown> {
       autoStopMaxHours: 0,
       autoStopAtEndOfDay: false,
       legacyAutoStopCleared: true,
+      legacyAutoStopClearedV3: true,
       hourAlertThresholds: [10, 14],
       browserNotifications: true,
       telegramAlertsEnabled: true,

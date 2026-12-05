@@ -15,38 +15,47 @@ function dayScore(day: EventDay): number {
   return score;
 }
 
-/** User (or schedule) clock-out — may stop a live timer on the other device. */
+/**
+ * Only an explicit Clock out (source "manual") may stop a live timer on
+ * another device. Opening the phone used to pull a stale finished day from an
+ * old auto-stop / schedule (source "picked") and kill the running clock.
+ */
 function isAuthoritativeStop(day: EventDay): boolean {
-  return (
-    dayPhase(day) === "finished" &&
-    (day.source === "manual" || day.source === "picked")
-  );
-  // source "auto" (max hours / midnight) and "geo" must never kill a live clock.
+  return dayPhase(day) === "finished" && day.source === "manual";
 }
 
 function preferDay(a: EventDay, b: EventDay): EventDay {
   const aPhase = dayPhase(a);
   const bPhase = dayPhase(b);
-  // Keep a live timer across publish/sync/geo noise unless the other side
-  // has an intentional clock-out for the same start.
-  if (
-    aPhase === "running" &&
-    bPhase === "finished" &&
-    a.startedAt &&
-    a.startedAt === b.startedAt &&
-    !isAuthoritativeStop(b)
-  ) {
+  const sameStart = Boolean(a.startedAt && a.startedAt === b.startedAt);
+
+  // Same clock-in: live always wins over non-manual finishes (auto / picked /
+  // geo / stale vault). Manual Clock out on the other device still wins.
+  if (sameStart && aPhase === "running" && bPhase === "finished") {
+    if (isAuthoritativeStop(b)) {
+      return {
+        ...a,
+        ...b,
+        startedAt: a.startedAt,
+        endedAt: b.endedAt,
+        source: "manual",
+      };
+    }
     return { ...a, endedAt: null };
   }
-  if (
-    bPhase === "running" &&
-    aPhase === "finished" &&
-    b.startedAt &&
-    a.startedAt === b.startedAt &&
-    !isAuthoritativeStop(a)
-  ) {
+  if (sameStart && bPhase === "running" && aPhase === "finished") {
+    if (isAuthoritativeStop(a)) {
+      return {
+        ...b,
+        ...a,
+        startedAt: b.startedAt,
+        endedAt: a.endedAt,
+        source: "manual",
+      };
+    }
     return { ...b, endedAt: null };
   }
+
   const sa = dayScore(a);
   const sb = dayScore(b);
   const richer = sa !== sb
@@ -75,6 +84,7 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
     alertNonce: richer.alertNonce || leaner.alertNonce || null,
     flyIn: Boolean(richer.flyIn) || Boolean(leaner.flyIn),
     flyOut: Boolean(richer.flyOut) || Boolean(leaner.flyOut),
+    source: richer.source || leaner.source,
     alertedHours: [
       ...new Set([...(leaner.alertedHours || []), ...(richer.alertedHours || [])]),
     ],
