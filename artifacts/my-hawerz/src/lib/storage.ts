@@ -2,6 +2,8 @@ import type { Workplace } from "./geo";
 import { makeDays, newDayId, type EventDay, type HourEvent } from "./hours";
 import {
   normalizeInvoiceClients,
+  ROBBINS_CLIENT_ID,
+  ROBBINS_INVOICE_CLIENT,
   seedClientsFromLegacy,
   type InvoiceClient,
 } from "./invoiceClients";
@@ -283,10 +285,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoiceFromAddress: "",
   invoicePhone: "",
   invoiceTaxId: "",
-  invoiceBillTo: "",
-  invoiceClientLabel: "",
-  invoiceClients: [],
-  invoiceActiveClientId: "",
+  invoiceBillTo: ROBBINS_INVOICE_CLIENT.billTo,
+  invoiceClientLabel: ROBBINS_INVOICE_CLIENT.label,
+  invoiceClients: [ROBBINS_INVOICE_CLIENT],
+  invoiceActiveClientId: ROBBINS_CLIENT_ID,
   invoiceNextNumber: 1,
   invoiceSheetsWebhook: "",
 };

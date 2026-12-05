@@ -1,6 +1,10 @@
 /** Merge local + cloud tracker state so phone and desktop keep all hours/days. */
 import { dayPhase, type EventDay, type HourEvent } from "./hours";
-import { mergeInvoiceClients } from "./invoiceClients";
+import {
+  mergeInvoiceClients,
+  ROBBINS_CLIENT_ID,
+  ROBBINS_INVOICE_CLIENT,
+} from "./invoiceClients";
 import type { AppState } from "./storage";
 
 function dayScore(day: EventDay): number {
@@ -307,15 +311,31 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
       ?.days.find((d) => dayPhase(d) === "running")?.id ||
     null;
 
-  const invoiceClients = mergeInvoiceClients(
+  let invoiceClients = mergeInvoiceClients(
     local.settings.invoiceClients || [],
     cloud.settings.invoiceClients || [],
   );
+  if (
+    !invoiceClients.some(
+      (c) =>
+        c.id === ROBBINS_CLIENT_ID ||
+        /robbins/i.test(c.label) ||
+        /robbins research/i.test(c.billTo),
+    )
+  ) {
+    invoiceClients = [ROBBINS_INVOICE_CLIENT, ...invoiceClients];
+  }
   const activeClientId =
     local.settings.invoiceActiveClientId ||
     cloud.settings.invoiceActiveClientId ||
-    "";
+    ROBBINS_CLIENT_ID;
   const activeStillThere = invoiceClients.some((c) => c.id === activeClientId);
+  const resolvedActiveId = activeStillThere
+    ? activeClientId
+    : invoiceClients[0]?.id || ROBBINS_CLIENT_ID;
+  const activeClient =
+    invoiceClients.find((c) => c.id === resolvedActiveId) ||
+    ROBBINS_INVOICE_CLIENT;
 
   return {
     settings: {
@@ -327,9 +347,15 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
       telegramChatId:
         cloud.settings.telegramChatId || local.settings.telegramChatId || "",
       invoiceClients,
-      invoiceActiveClientId: activeStillThere
-        ? activeClientId
-        : invoiceClients[0]?.id || "",
+      invoiceActiveClientId: resolvedActiveId,
+      invoiceClientLabel:
+        local.settings.invoiceClientLabel ||
+        cloud.settings.invoiceClientLabel ||
+        activeClient.label,
+      invoiceBillTo:
+        local.settings.invoiceBillTo ||
+        cloud.settings.invoiceBillTo ||
+        activeClient.billTo,
     },
     events,
     activeEventId,

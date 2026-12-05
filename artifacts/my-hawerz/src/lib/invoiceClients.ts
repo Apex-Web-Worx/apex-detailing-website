@@ -8,6 +8,16 @@ export type InvoiceClient = {
   billTo: string;
 };
 
+/** Stable built-in client from Michail’s Robbins Research invoice template. */
+export const ROBBINS_CLIENT_ID = "cli_robbins_research";
+
+export const ROBBINS_INVOICE_CLIENT: InvoiceClient = {
+  id: ROBBINS_CLIENT_ID,
+  label: "Tony Robbins",
+  billTo:
+    "Robbins Research International, Inc.\n9051 Mira Mesa Blvd, San Diego, CA 92196",
+};
+
 export function newInvoiceClientId(): string {
   return `cli_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -35,23 +45,56 @@ export function normalizeInvoiceClients(raw: unknown): InvoiceClient[] {
   return out.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-/** Seed one client from legacy single bill-to fields when the directory is empty. */
+/**
+ * Ensure Robbins Research is available, and seed from legacy label/billTo
+ * when the directory is otherwise empty.
+ */
 export function seedClientsFromLegacy(opts: {
   clients: InvoiceClient[];
   label: string;
   billTo: string;
 }): InvoiceClient[] {
-  if (opts.clients.length) return opts.clients;
-  const label = opts.label.trim();
-  const billTo = opts.billTo.trim();
-  if (!label && !billTo) return [];
-  return [
-    {
-      id: newInvoiceClientId(),
-      label: label || "Client",
-      billTo,
-    },
-  ];
+  let clients = [...opts.clients];
+  const hasRobbins = clients.some(
+    (c) =>
+      c.id === ROBBINS_CLIENT_ID ||
+      /robbins/i.test(c.label) ||
+      /robbins research/i.test(c.billTo),
+  );
+  if (!hasRobbins) {
+    clients = [ROBBINS_INVOICE_CLIENT, ...clients];
+  }
+
+  if (clients.length === 1 && clients[0]?.id === ROBBINS_CLIENT_ID) {
+    const label = opts.label.trim();
+    const billTo = opts.billTo.trim();
+    // Legacy fields for a different client → keep Robbins + add that one.
+    if (
+      label &&
+      !/tony robbins/i.test(label) &&
+      !/robbins/i.test(label)
+    ) {
+      clients = normalizeInvoiceClients([
+        ROBBINS_INVOICE_CLIENT,
+        {
+          id: newInvoiceClientId(),
+          label,
+          billTo,
+        },
+      ]);
+    } else if (billTo && billTo.length > (clients[0]?.billTo.length || 0)) {
+      // Prefer a richer Robbins bill-to already typed in the app.
+      clients = [
+        {
+          ...ROBBINS_INVOICE_CLIENT,
+          billTo: /robbins/i.test(billTo) ? billTo : ROBBINS_INVOICE_CLIENT.billTo,
+          label: label || ROBBINS_INVOICE_CLIENT.label,
+        },
+      ];
+    }
+  }
+
+  return normalizeInvoiceClients(clients);
 }
 
 /** Union clients by id; prefer the side with more billTo / newer label when both exist. */

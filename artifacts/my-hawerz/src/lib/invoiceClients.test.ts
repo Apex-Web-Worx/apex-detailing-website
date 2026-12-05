@@ -4,20 +4,34 @@ import {
   mergeInvoiceClients,
   normalizeInvoiceClients,
   removeInvoiceClient,
+  ROBBINS_CLIENT_ID,
+  ROBBINS_INVOICE_CLIENT,
   seedClientsFromLegacy,
   upsertInvoiceClient,
 } from "./invoiceClients.ts";
 
 describe("invoiceClients", () => {
-  it("seeds one client from legacy label + billTo", () => {
+  it("always seeds Robbins Research when the directory is empty", () => {
+    const clients = seedClientsFromLegacy({
+      clients: [],
+      label: "",
+      billTo: "",
+    });
+    assert.equal(clients.length, 1);
+    assert.equal(clients[0]?.id, ROBBINS_CLIENT_ID);
+    assert.equal(clients[0]?.label, "Tony Robbins");
+    assert.match(clients[0]?.billTo || "", /Robbins Research International/);
+    assert.match(clients[0]?.billTo || "", /9051 Mira Mesa Blvd/);
+  });
+
+  it("keeps Robbins when seeding from matching legacy fields", () => {
     const clients = seedClientsFromLegacy({
       clients: [],
       label: "Tony Robbins",
-      billTo: "Robbins Research International, Inc.\n9051 Mira Mesa Blvd",
+      billTo: ROBBINS_INVOICE_CLIENT.billTo,
     });
     assert.equal(clients.length, 1);
-    assert.equal(clients[0]?.label, "Tony Robbins");
-    assert.match(clients[0]?.billTo || "", /Robbins Research/);
+    assert.equal(clients[0]?.id, ROBBINS_CLIENT_ID);
   });
 
   it("upserts by label and select fills fields", () => {
