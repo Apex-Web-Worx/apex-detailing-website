@@ -356,18 +356,19 @@ export default function App() {
   const nightPct = (weekSplit.nightMs / weekTotal) * 100;
 
   return (
-    <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5 md:max-w-2xl">
+    <div className="safe-pad relative mx-auto min-h-[100dvh] max-w-lg px-3 pb-8 pt-3 md:max-w-2xl">
       {stopConfirm}
       {hourPrompt}
       {calendarOffer}
-      <div className="mb-3 flex justify-end">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <BrandMark size="sm" />
         <button
           type="button"
           onClick={openSettings}
-          className="tap inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg-1)]/60 px-3 text-sm font-semibold"
+          className="tap inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--bg-1)]/60"
+          aria-label="Settings"
         >
           <Settings className="h-4 w-4" />
-          Settings
         </button>
       </div>
 
@@ -500,14 +501,6 @@ export default function App() {
         />
       </section>
 
-      <button
-        type="button"
-        onClick={openSettings}
-        className="tap mb-2 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--bg-1)]/50 text-sm font-semibold"
-      >
-        <Settings className="h-4 w-4" />
-        Settings · alerts & Telegram
-      </button>
     </div>
   );
 }

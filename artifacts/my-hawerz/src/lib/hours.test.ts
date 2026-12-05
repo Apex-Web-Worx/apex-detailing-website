@@ -572,6 +572,70 @@ describe("mergeAppStates freshness", () => {
 });
 
 
+describe("mergeAppStates day accordion", () => {
+  it("does not let UI open/close fight — synced activeDayId follows running only", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const baseDay = {
+      name: "Day 1",
+      calendarDate: "2026-12-05",
+      flyIn: false,
+      flyOut: false,
+      scheduledStartAt: null,
+      scheduledEndAt: null,
+      source: "manual" as const,
+      calendarSyncedAt: null,
+      alertedHours: [] as number[],
+      alertNonce: null,
+    };
+    const local = {
+      settings: {
+        workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
+      },
+      events: [
+        {
+          id: "ev_a",
+          name: "Destiny",
+          workplaceName: "Destiny",
+          workplaceAddress: null,
+          workplaceLat: null,
+          workplaceLng: null,
+          workplaceTimeZone: "America/New_York",
+          workplaceRadiusMeters: null,
+          rangeStart: "2026-12-05",
+          rangeEnd: "2026-12-05",
+          activeDayId: null, // collapsed on phone
+          placeholderSyncedAt: null,
+          invoiceExpenses: [],
+          days: [
+            {
+              ...baseDay,
+              id: "d1",
+              startedAt: null,
+              endedAt: null,
+            },
+          ],
+        },
+      ],
+      activeEventId: "ev_a",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      ...local,
+      events: [
+        {
+          ...local.events[0]!,
+          activeDayId: "d1", // still open on desktop
+        },
+      ],
+      activeDayId: "d1",
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    // No running day → synced accordion pointer stays null (no reopen fight).
+    assert.equal(merged.events[0]?.activeDayId, null);
+  });
+});
+
 describe("mergeAppStates telegram chat id", () => {
   it("prefers cloud telegramChatId so both devices converge", async () => {
     const { mergeAppStates } = await import("./mergeState");

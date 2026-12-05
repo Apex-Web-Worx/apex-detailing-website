@@ -202,6 +202,11 @@ function mergeDays(local: EventDay[], cloud: EventDay[]): EventDay[] {
 }
 
 function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
+  const days = mergeDays(local.days || [], cloud.days || []);
+  // Synced activeDayId is only for the live clock — not accordion open/close.
+  // Prefer a running day so UI expand state on either device can't fight.
+  const runningId =
+    days.find((d) => dayPhase(d) === "running")?.id || null;
   return {
     ...local,
     ...cloud,
@@ -218,7 +223,8 @@ function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
     // Keep a date range if either side has one (null must not wipe the other).
     rangeStart: cloud.rangeStart || local.rangeStart || null,
     rangeEnd: cloud.rangeEnd || local.rangeEnd || null,
-    days: mergeDays(local.days || [], cloud.days || []),
+    days,
+    activeDayId: runningId,
   };
 }
 

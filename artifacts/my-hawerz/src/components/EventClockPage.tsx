@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronDown, Play, Settings, Square } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BrandMark } from "@/components/BrandMark";
 import { EventClientReport } from "@/components/EventClientReport";
 import { EventInvoice } from "@/components/EventInvoice";
@@ -92,15 +92,29 @@ export function EventClockPage({
     [event, tracker.settings.workplace],
   );
   const workTz = effectiveTimeZone(place.timeZone);
-  // Strict match only — do not force-open Day 1, or the chevron can't minimize.
-  const activeDayId =
-    event.activeDayId && event.days.some((d) => d.id === event.activeDayId)
-      ? event.activeDayId
-      : null;
   const eventHours = useMemo(
     () => eventSplit(event, now, workTz),
     [event, now, workTz],
   );
+
+  // Accordion open state is LOCAL only — syncing it via activeDayId made
+  // phone + desktop fight (close on one side → reopen on the other).
+  const [openDayId, setOpenDayId] = useState<string | null>(() => {
+    const running = event.days.find((d) => dayPhase(d) === "running");
+    return running?.id ?? null;
+  });
+  const prevRunningRef = useRef<string | null>(
+    event.days.find((d) => dayPhase(d) === "running")?.id ?? null,
+  );
+  useEffect(() => {
+    const runningId =
+      event.days.find((d) => dayPhase(d) === "running")?.id ?? null;
+    // Only auto-open when a day newly starts (here or from the other device).
+    if (runningId && runningId !== prevRunningRef.current) {
+      setOpenDayId(runningId);
+    }
+    prevRunningRef.current = runningId;
+  }, [event.days]);
 
   const [rangeStart, setRangeStart] = useState(
     () => event.rangeStart || defaultRangeStart(),
@@ -109,6 +123,7 @@ export function EventClockPage({
     () => event.rangeEnd || defaultRangeEnd(),
   );
   const [showCal, setShowCal] = useState(!event.rangeStart);
+  const [showTools, setShowTools] = useState(false);
 
   const setGeoFocus = tracker.setGeoFocusEventId;
   useEffect(() => {
@@ -159,44 +174,55 @@ export function EventClockPage({
       : "Pick dates";
 
   return (
-    <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-8 pt-3 md:max-w-2xl">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="tap inline-flex min-h-11 items-center gap-2 px-1 text-sm font-semibold text-[var(--muted)]"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Events
-        </button>
-        <BrandMark size="sm" />
-        {onOpenSettings ? (
+    <div className="safe-pad relative mx-auto min-h-[100dvh] max-w-lg px-3 pb-8 pt-2 md:max-w-2xl">
+      <div className="sticky top-0 z-20 -mx-3 mb-3 border-b border-[var(--line)] bg-[var(--bg-0)]/92 px-3 py-2 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={onOpenSettings}
-            className="tap inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--line)] px-3 text-sm font-semibold"
-            aria-label="Settings"
+            onClick={onBack}
+            className="tap inline-flex min-h-11 items-center gap-1.5 px-1 text-sm font-semibold text-[var(--muted)]"
           >
-            <Settings className="h-4 w-4" />
+            <ArrowLeft className="h-4 w-4" />
+            Events
           </button>
-        ) : (
-          <span className="w-11" />
-        )}
-      </div>
-
-      <header className="mb-4">
-        <h1 className="font-display text-[1.85rem] leading-[1.05] tracking-tight">
-          {event.name}
-        </h1>
-        <p className="mt-1 text-xs text-[var(--muted)]">
-          {[
-            cityLabel,
-            distanceLabel ? `${distanceLabel} away` : null,
-            `Times in ${workTz} (${shortTimeZoneLabel(workTz)})`,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
+          <BrandMark size="sm" />
+          {onOpenSettings ? (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="tap inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-[var(--line)]"
+              aria-label="Settings"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+          ) : (
+            <span className="w-11" />
+          )}
+        </div>
+        <div className="mt-1.5 flex items-end justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="font-display truncate text-xl leading-tight tracking-tight sm:text-[1.65rem]">
+              {event.name}
+            </h1>
+            <p className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
+              {[
+                cityLabel,
+                distanceLabel ? `${distanceLabel} away` : null,
+                shortTimeZoneLabel(workTz),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+          <div className="shrink-0 text-right">
+            <p className="font-mono-num text-lg font-semibold leading-none">
+              {formatDuration(eventHours.totalMs)}
+            </p>
+            <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
+              Event total
+            </p>
+          </div>
+        </div>
         {!event.workplaceAddress ? (
           <button
             type="button"
@@ -206,7 +232,7 @@ export function EventClockPage({
             Pin city from my location
           </button>
         ) : null}
-      </header>
+      </div>
 
       {tracker.message ? (
         <div className="mb-3 rounded-xl border border-[var(--live)]/30 bg-[var(--live)]/10 px-3 py-2.5 text-sm">
@@ -223,7 +249,7 @@ export function EventClockPage({
         </div>
       ) : null}
 
-      <section className="glass mb-4 rounded-2xl p-3">
+      <section className="glass mb-3 rounded-2xl p-3">
         <button
           type="button"
           onClick={(e) => {
@@ -236,7 +262,7 @@ export function EventClockPage({
         >
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-              Calendar
+              Dates
             </p>
             <p className="mt-0.5 text-sm font-semibold">
               {headerRangeLabel}
@@ -259,8 +285,8 @@ export function EventClockPage({
             className="tap mt-2 min-h-10 w-full rounded-xl border border-[var(--line)] text-xs font-semibold text-[var(--muted)]"
           >
             {event.placeholderSyncedAt
-              ? "Re-add planned calendar block (no times)"
-              : "Add planned calendar block (no times)"}
+              ? "Re-add planned calendar block"
+              : "Add planned calendar block"}
           </button>
         ) : null}
         {showCal ? (
@@ -283,9 +309,16 @@ export function EventClockPage({
         ) : null}
       </section>
 
-      <ul className="mb-4 space-y-2">
+      <div className="mb-2 flex items-end justify-between px-0.5">
+        <h2 className="font-display text-base tracking-tight">Days</h2>
+        <span className="text-[11px] text-[var(--muted)]">
+          Tap a day to open · stays on this device
+        </span>
+      </div>
+
+      <ul className="mb-3 space-y-2">
         {event.days.map((day) => {
-          const open = day.id === activeDayId;
+          const open = day.id === openDayId;
           return (
             <DayCard
               key={day.id}
@@ -296,7 +329,7 @@ export function EventClockPage({
               timeZone={workTz}
               tracker={tracker}
               onToggle={() => {
-                tracker.selectDay(event.id, open ? null : day.id);
+                setOpenDayId(open ? null : day.id);
               }}
               pendingCalendar={
                 tracker.pendingCalendarEvent?.day.id === day.id
@@ -308,25 +341,46 @@ export function EventClockPage({
 
       <HourMeter label="Event total" split={eventHours} compact />
 
-      <div className="mt-4">
-        <EventClientReport event={event} now={now} timeZone={workTz} />
-      </div>
-
-      <div className="mt-4">
-        <EventInvoice
-          event={event}
-          now={now}
-          timeZone={workTz}
-          settings={tracker.settings}
-          onChangeSettings={tracker.updateSettings}
-          onChangeExpenses={(expenses) =>
-            tracker.setEventInvoiceExpenses(event.id, expenses)
-          }
-          onChangeDayRate={(dayId, rate) =>
-            tracker.setDayInvoiceRate(event.id, dayId, rate)
-          }
-        />
-      </div>
+      <section className="glass mt-4 rounded-2xl p-3">
+        <button
+          type="button"
+          onClick={() => setShowTools((v) => !v)}
+          className="tap flex w-full items-center justify-between gap-2 py-1 text-left"
+          aria-expanded={showTools}
+        >
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+              Report & invoice
+            </p>
+            <p className="mt-0.5 text-sm font-semibold">
+              Client report, rates, Sheets export
+            </p>
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 text-[var(--muted)] transition ${
+              showTools ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+        {showTools ? (
+          <div className="mt-3 space-y-4 border-t border-[var(--line)] pt-3">
+            <EventClientReport event={event} now={now} timeZone={workTz} />
+            <EventInvoice
+              event={event}
+              now={now}
+              timeZone={workTz}
+              settings={tracker.settings}
+              onChangeSettings={tracker.updateSettings}
+              onChangeExpenses={(expenses) =>
+                tracker.setEventInvoiceExpenses(event.id, expenses)
+              }
+              onChangeDayRate={(dayId, rate) =>
+                tracker.setDayInvoiceRate(event.id, dayId, rate)
+              }
+            />
+          </div>
+        ) : null}
+      </section>
     </div>
   );
 }
@@ -449,7 +503,7 @@ function DayCard({
       <button
         type="button"
         onClick={onToggle}
-        className="tap flex w-full items-center gap-3 px-3 py-3 text-left"
+        className="tap flex w-full items-center gap-3 px-3 py-2.5 text-left sm:py-3"
         aria-expanded={open}
       >
         <div className="min-w-0 flex-1">
