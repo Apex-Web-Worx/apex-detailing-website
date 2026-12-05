@@ -78,7 +78,7 @@ export type AppSettings = {
    * hawerz POSTs a new tab payload here (one spreadsheet, one tab per invoice).
    */
   invoiceSheetsWebhook: string;
-  /** Letterhead: dark MG mark (default) or classic cream backup. */
+  /** Letterhead: modern cream (default) or dark MG mark. */
   invoiceLogoStyle: InvoiceLogoStyle;
 };
 

@@ -473,8 +473,8 @@ export function EventInvoice({
         <div className="grid grid-cols-2 gap-2">
           {(
             [
+              ["classic", "Modern cream"],
               ["mark", "Dark MG"],
-              ["classic", "Classic cream"],
             ] as const
           ).map(([value, label]) => {
             const preview = invoiceLogoAssets(value);
@@ -502,11 +502,6 @@ export function EventInvoice({
                 />
                 <span className="text-xs font-medium leading-tight">
                   {label}
-                  {value === "classic" ? (
-                    <span className="mt-0.5 block text-[10px] font-normal text-[var(--muted)]">
-                      Backup
-                    </span>
-                  ) : null}
                 </span>
               </button>
             );

@@ -10,12 +10,12 @@ import {
 /** Invoice letterhead mark variants. */
 export type InvoiceLogoStyle = "mark" | "classic";
 
-export const DEFAULT_INVOICE_LOGO_STYLE: InvoiceLogoStyle = "mark";
+export const DEFAULT_INVOICE_LOGO_STYLE: InvoiceLogoStyle = "classic";
 
 export function normalizeInvoiceLogoStyle(
   value: unknown,
 ): InvoiceLogoStyle {
-  return value === "classic" ? "classic" : "mark";
+  return value === "mark" ? "mark" : "classic";
 }
 
 export function invoiceLogoAssets(style: InvoiceLogoStyle = "mark"): {
@@ -28,7 +28,7 @@ export function invoiceLogoAssets(style: InvoiceLogoStyle = "mark"): {
     return {
       dataUrl: MICHAIL_LOGO_ALT_DATA_URL,
       imageBase64: MICHAIL_LOGO_ALT_JPEG_BASE64,
-      label: "Classic cream letterhead",
+      label: "Modern cream letterhead",
     };
   }
   return {

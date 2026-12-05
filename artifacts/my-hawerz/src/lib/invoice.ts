@@ -70,7 +70,7 @@ export type InvoiceMeta = {
   /** Invoice date as YYYY/MM/DD (sheet style). */
   invoiceDate?: string;
   clientLabel?: string;
-  /** Letterhead mark: dark MG (default) or classic cream backup. */
+  /** Letterhead mark: modern cream (default) or dark MG. */
   logoStyle?: InvoiceLogoStyle;
 };
 
