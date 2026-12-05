@@ -789,11 +789,16 @@ describe("mergeStateNonDestructive server guard parity", () => {
     assert.equal(merged.deletedEventIds.ev_gone, "2026-04-01T12:00:00.000Z");
   });
 
-  it("newer cloud drop removes previously synced local event", async () => {
+  it("tombstone in cloud drops deleted event; empty cloud without tombstone keeps local hours", async () => {
     const { reconcileCloudPull } = await import("./cloudSync");
     const { makeDays } = await import("./hours");
 
-    const mk = (id: string, name: string) => ({
+    const mk = (
+      id: string,
+      name: string,
+      startedAt: string | null = null,
+      dayId = "day_shared",
+    ) => ({
       id,
       name,
       workplaceName: "Workplace",
@@ -802,10 +807,17 @@ describe("mergeStateNonDestructive server guard parity", () => {
       workplaceLng: null,
       workplaceTimeZone: null,
       workplaceRadiusMeters: null,
-      days: makeDays(1),
+      days: [
+        {
+          ...makeDays(1)[0]!,
+          id: dayId,
+          startedAt,
+          endedAt: startedAt ? "2026-12-04T20:00:00.000Z" : null,
+        },
+      ],
       rangeStart: null,
       rangeEnd: null,
-      activeDayId: null,
+      activeDayId: dayId,
       placeholderSyncedAt: null,
     });
 
@@ -824,29 +836,58 @@ describe("mergeStateNonDestructive server guard parity", () => {
       cloudSyncKey: "",
     };
 
-    const local = {
-      settings: baseSettings,
-      events: [mk("ev_phone_deleted", "gone"), mk("ev_offline", "offline")],
-      activeEventId: "ev_phone_deleted",
-      activeDayId: null,
-      deletedEventIds: {},
-    };
-    const cloudState = {
-      settings: baseSettings,
-      events: [],
-      activeEventId: null,
-      activeDayId: null,
-      deletedEventIds: {},
-    };
-
-    const { state } = reconcileCloudPull(
-      local as any,
-      { state: cloudState as any, version: 8, updatedAt: new Date().toISOString() },
+    const withTombstone = reconcileCloudPull(
+      {
+        settings: baseSettings,
+        events: [mk("ev_phone_deleted", "gone"), mk("ev_offline", "offline")],
+        activeEventId: "ev_phone_deleted",
+        activeDayId: null,
+        deletedEventIds: {},
+      } as any,
+      {
+        state: {
+          settings: baseSettings,
+          events: [mk("ev_offline", "offline")],
+          activeEventId: "ev_offline",
+          activeDayId: null,
+          deletedEventIds: { ev_phone_deleted: "2026-12-04T12:00:00.000Z" },
+        } as any,
+        version: 8,
+        updatedAt: new Date().toISOString(),
+      },
       7,
-      new Set(["ev_phone_deleted"]),
+      new Set(["ev_phone_deleted", "ev_offline"]),
     );
-    assert(!state.events.some((e) => e.id === "ev_phone_deleted"));
-    assert(state.events.some((e) => e.id === "ev_offline"));
-    assert(state.deletedEventIds.ev_phone_deleted);
+    assert(!withTombstone.state.events.some((e) => e.id === "ev_phone_deleted"));
+    assert(withTombstone.state.events.some((e) => e.id === "ev_offline"));
+
+    const wipedCloud = reconcileCloudPull(
+      {
+        settings: baseSettings,
+        events: [mk("ev_destiny_real", "Destiny", "2026-12-04T09:00:00.000Z")],
+        activeEventId: "ev_destiny_real",
+        activeDayId: null,
+        deletedEventIds: {},
+      } as any,
+      {
+        state: {
+          settings: baseSettings,
+          events: [mk("ev_destiny_real", "Destiny", null)],
+          activeEventId: "ev_destiny_real",
+          activeDayId: null,
+          deletedEventIds: {},
+        } as any,
+        version: 9,
+        updatedAt: new Date().toISOString(),
+      },
+      8,
+      new Set(["ev_destiny_real"]),
+    );
+    assert(wipedCloud.state.events.some((e) => e.id === "ev_destiny_real"));
+    assert.equal(
+      wipedCloud.state.events[0]?.days[0]?.startedAt,
+      "2026-12-04T09:00:00.000Z",
+    );
+    assert.equal(wipedCloud.shouldPush, true);
   });
 });

@@ -476,19 +476,70 @@ function mergeDeletedEventIds(
   );
 }
 
+/** Prefer real clock fields — null/empty from a lagging device must not wipe hours. */
+function pickDayField(
+  a: unknown,
+  b: unknown,
+): unknown {
+  if (a == null || a === "") return b ?? a;
+  if (b == null || b === "") return a;
+  return b;
+}
+
+function dayRichness(day: Record<string, unknown>): number {
+  let score = 0;
+  if (typeof day.startedAt === "string" && day.startedAt) score += 2;
+  if (typeof day.endedAt === "string" && day.endedAt) score += 2;
+  if (day.startedAt && !day.endedAt) score += 3;
+  if (day.startedAt && day.endedAt) score += 4;
+  const alerts = Array.isArray(day.alertedHours) ? day.alertedHours.length : 0;
+  score += alerts * 0.1;
+  return score;
+}
+
+function mergeDayRecords(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+): Record<string, unknown> {
+  const richer = dayRichness(b) >= dayRichness(a) ? b : a;
+  const leaner = richer === b ? a : b;
+  return {
+    ...leaner,
+    ...richer,
+    startedAt: pickDayField(a.startedAt, b.startedAt),
+    endedAt: pickDayField(a.endedAt, b.endedAt),
+    scheduledStartAt: pickDayField(a.scheduledStartAt, b.scheduledStartAt),
+    scheduledEndAt: pickDayField(a.scheduledEndAt, b.scheduledEndAt),
+    calendarDate: pickDayField(a.calendarDate, b.calendarDate),
+    calendarSyncedAt: pickDayField(a.calendarSyncedAt, b.calendarSyncedAt),
+    alertNonce: pickDayField(a.alertNonce, b.alertNonce),
+    flyIn: Boolean(a.flyIn) || Boolean(b.flyIn),
+    flyOut: Boolean(a.flyOut) || Boolean(b.flyOut),
+    alertedHours: [
+      ...new Set([
+        ...(Array.isArray(a.alertedHours) ? a.alertedHours : []),
+        ...(Array.isArray(b.alertedHours) ? b.alertedHours : []),
+      ]),
+    ],
+    source: richer.source || leaner.source || "manual",
+    name: (typeof richer.name === "string" && richer.name) ||
+      (typeof leaner.name === "string" && leaner.name) ||
+      "Day",
+  };
+}
+
 /**
  * Merge for server writes:
- * - deletedEventIds tombstones always win (stop lagging devices resurrecting).
- * - Fresh clients (version >= cloud): honor deletes — incoming event/day
- *   membership is authoritative so mobile deletes stick.
- * - Stale clients (version behind cloud): never delete live events; union only
- *   for ids that are not tombstoned.
+ * - deletedEventIds tombstones always win (intentional deletes stick).
+ * - Always union events/days — never drop hours just because one device
+ *   sent empty/null clocks (that was wiping Destiny hours on publish/sync).
+ * - Within a day id, keep the richer clock (startedAt/endedAt never lose to null).
  */
 function mergeStateForWrite(
   current: Record<string, unknown>,
   incoming: Record<string, unknown>,
-  clientVersion: number,
-  cloudVersion: number,
+  _clientVersion: number,
+  _cloudVersion: number,
 ): Record<string, unknown> {
   const curEvents = Array.isArray(current.events)
     ? (current.events as Array<Record<string, unknown>>)
@@ -501,27 +552,17 @@ function mergeStateForWrite(
     incoming.deletedEventIds,
   );
 
-  const stale =
-    Number.isFinite(clientVersion) &&
-    clientVersion > 0 &&
-    clientVersion < cloudVersion;
-
   const byId = new Map<string, Record<string, unknown>>();
-  if (stale) {
-    for (const ev of curEvents) {
-      const id = typeof ev?.id === "string" ? ev.id : "";
-      if (!id || deletedEventIds[id]) continue;
-      byId.set(id, { ...ev });
-    }
+  for (const ev of curEvents) {
+    const id = typeof ev?.id === "string" ? ev.id : "";
+    if (!id || deletedEventIds[id]) continue;
+    byId.set(id, { ...ev });
   }
 
   for (const ev of inEvents) {
     const id = typeof ev?.id === "string" ? ev.id : "";
     if (!id || deletedEventIds[id]) continue;
-    const prev = byId.get(id) ||
-      (stale
-        ? undefined
-        : curEvents.find((e) => e?.id === id && !deletedEventIds[id]));
+    const prev = byId.get(id);
     if (!prev) {
       byId.set(id, { ...ev });
       continue;
@@ -533,26 +574,31 @@ function mergeStateForWrite(
       ? (ev.days as Array<Record<string, unknown>>)
       : [];
     const dayById = new Map<string, Record<string, unknown>>();
-    // Fresh writes: incoming day list is authoritative (deletes stick).
-    // Stale writes: keep union of days.
-    if (stale) {
-      for (const d of prevDays) {
-        const did = typeof d?.id === "string" ? d.id : "";
-        if (did) dayById.set(did, { ...d });
-      }
+    for (const d of prevDays) {
+      const did = typeof d?.id === "string" ? d.id : "";
+      if (did) dayById.set(did, { ...d });
     }
     for (const d of nextDays) {
       const did = typeof d?.id === "string" ? d.id : "";
       if (!did) continue;
-      const pd = dayById.get(did) ||
-        (!stale
-          ? prevDays.find((x) => x?.id === did)
-          : undefined);
-      dayById.set(did, pd ? { ...pd, ...d } : { ...d });
+      const pd = dayById.get(did);
+      dayById.set(did, pd ? mergeDayRecords(pd, d) : { ...d });
     }
     byId.set(id, {
       ...prev,
       ...ev,
+      // Keep a date range if either side has one (null must not wipe the other).
+      rangeStart: pickDayField(prev.rangeStart, ev.rangeStart),
+      rangeEnd: pickDayField(prev.rangeEnd, ev.rangeEnd),
+      workplaceAddress: pickDayField(prev.workplaceAddress, ev.workplaceAddress),
+      workplaceTimeZone: pickDayField(
+        prev.workplaceTimeZone,
+        ev.workplaceTimeZone,
+      ),
+      name:
+        (typeof ev.name === "string" && ev.name) ||
+        (typeof prev.name === "string" && prev.name) ||
+        "Event",
       days: [...dayById.values()],
     });
   }
@@ -560,11 +606,9 @@ function mergeStateForWrite(
   const incomingOrder = inEvents
     .map((e) => (typeof e?.id === "string" ? e.id : ""))
     .filter((id): id is string => Boolean(id) && !deletedEventIds[id]);
-  const existingOnly = stale
-    ? [...byId.keys()].filter(
-        (id) => !incomingOrder.includes(id) && !deletedEventIds[id],
-      )
-    : [];
+  const existingOnly = [...byId.keys()].filter(
+    (id) => !incomingOrder.includes(id) && !deletedEventIds[id],
+  );
   const events = [...incomingOrder, ...existingOnly]
     .map((id) => byId.get(id))
     .filter((e): e is Record<string, unknown> => Boolean(e));

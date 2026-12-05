@@ -39,10 +39,30 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
   }
   const sa = dayScore(a);
   const sb = dayScore(b);
-  if (sa !== sb) return sa >= sb ? a : b;
-  const aT = Date.parse(a.endedAt || a.startedAt || "") || 0;
-  const bT = Date.parse(b.endedAt || b.startedAt || "") || 0;
-  return aT >= bT ? a : b;
+  const richer = sa !== sb
+    ? sa >= sb ? a : b
+    : (Date.parse(a.endedAt || a.startedAt || "") || 0) >=
+        (Date.parse(b.endedAt || b.startedAt || "") || 0)
+      ? a
+      : b;
+  const leaner = richer === a ? b : a;
+  // Never let null clocks erase logged hours from the other device.
+  return {
+    ...leaner,
+    ...richer,
+    startedAt: richer.startedAt || leaner.startedAt || null,
+    endedAt: richer.endedAt || leaner.endedAt || null,
+    scheduledStartAt: richer.scheduledStartAt || leaner.scheduledStartAt || null,
+    scheduledEndAt: richer.scheduledEndAt || leaner.scheduledEndAt || null,
+    calendarDate: richer.calendarDate || leaner.calendarDate || null,
+    calendarSyncedAt: richer.calendarSyncedAt || leaner.calendarSyncedAt || null,
+    alertNonce: richer.alertNonce || leaner.alertNonce || null,
+    flyIn: Boolean(richer.flyIn) || Boolean(leaner.flyIn),
+    flyOut: Boolean(richer.flyOut) || Boolean(leaner.flyOut),
+    alertedHours: [
+      ...new Set([...(leaner.alertedHours || []), ...(richer.alertedHours || [])]),
+    ],
+  };
 }
 
 function mergeDays(local: EventDay[], cloud: EventDay[]): EventDay[] {
