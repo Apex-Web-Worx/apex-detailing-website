@@ -95,6 +95,56 @@ export function SettingsPanel({
 
       <div className="space-y-3 border-t border-[var(--line)] pt-4">
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Invoice defaults
+        </p>
+        <p className="text-[11px] leading-snug text-[var(--muted)]">
+          Used when you export a client invoice from an event (day rate,
+          travel days, account footer).
+        </p>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Work day rate ($)</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={settings.invoiceDayRate}
+            onChange={(e) =>
+              onChange({
+                invoiceDayRate: Math.max(0, Number(e.target.value) || 0),
+              })
+            }
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Travel day rate ($)</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={settings.invoiceTravelRate}
+            onChange={(e) =>
+              onChange({
+                invoiceTravelRate: Math.max(0, Number(e.target.value) || 0),
+              })
+            }
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Account information</span>
+          <input
+            type="text"
+            value={settings.invoiceAccountInfo}
+            onChange={(e) => onChange({ invoiceAccountInfo: e.target.value })}
+            placeholder="BANK … : account, Your Name"
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+      </div>
+
+      <div className="space-y-3 border-t border-[var(--line)] pt-4">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
           Cloud sync (phone + desktop)
         </p>
         <p className="text-[11px] leading-snug text-[var(--muted)]">

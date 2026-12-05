@@ -21,6 +21,12 @@ export type AppSettings = {
   telegramChatId: string;
   /** Legacy unused field (scrubbed; cloud auth is Cursor identity). */
   cloudSyncKey: string;
+  /** Default flat rate per worked day on invoices. */
+  invoiceDayRate: number;
+  /** Default flat rate per travel (fly in/out) day on invoices. */
+  invoiceTravelRate: number;
+  /** Bank / payee line printed on invoices. */
+  invoiceAccountInfo: string;
 };
 
 export type AppState = {
@@ -229,6 +235,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   telegramBotToken: "",
   telegramChatId: "",
   cloudSyncKey: "",
+  invoiceDayRate: 650,
+  invoiceTravelRate: 225,
+  invoiceAccountInfo: "",
 };
 
 function blankState(): AppState {
@@ -310,6 +319,10 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
           : [],
         alertNonce:
           typeof d.alertNonce === "string" ? d.alertNonce : null,
+        invoiceRate:
+          typeof d.invoiceRate === "number" && Number.isFinite(d.invoiceRate)
+            ? d.invoiceRate
+            : null,
       }))
     : [];
 
@@ -341,6 +354,21 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
     rangeEnd: (raw.rangeEnd as string | null) ?? null,
     activeDayId: (raw.activeDayId as string | null) ?? days[0]?.id ?? null,
     placeholderSyncedAt: (raw.placeholderSyncedAt as string | null) ?? null,
+    invoiceExpenses: Array.isArray(raw.invoiceExpenses)
+      ? (raw.invoiceExpenses as Array<Record<string, unknown>>)
+          .map((e, i) => ({
+            id:
+              typeof e.id === "string" && e.id
+                ? e.id
+                : `exp_${i}_${Date.now().toString(36)}`,
+            label: typeof e.label === "string" ? e.label : "Expense",
+            amount:
+              typeof e.amount === "number" && Number.isFinite(e.amount)
+                ? e.amount
+                : Number(e.amount) || 0,
+          }))
+          .filter((e) => e.label.trim() || e.amount > 0)
+      : [],
   };
 }
 
@@ -389,6 +417,20 @@ export function normalizeStatePayload(parsed: {
             ? rawSettings.telegramChatId
             : "",
         cloudSyncKey: "",
+        invoiceDayRate:
+          typeof rawSettings.invoiceDayRate === "number" &&
+          Number.isFinite(rawSettings.invoiceDayRate)
+            ? Math.max(0, rawSettings.invoiceDayRate)
+            : DEFAULT_SETTINGS.invoiceDayRate,
+        invoiceTravelRate:
+          typeof rawSettings.invoiceTravelRate === "number" &&
+          Number.isFinite(rawSettings.invoiceTravelRate)
+            ? Math.max(0, rawSettings.invoiceTravelRate)
+            : DEFAULT_SETTINGS.invoiceTravelRate,
+        invoiceAccountInfo:
+          typeof rawSettings.invoiceAccountInfo === "string"
+            ? rawSettings.invoiceAccountInfo
+            : DEFAULT_SETTINGS.invoiceAccountInfo,
         workplace: {
           ...DEFAULT_SETTINGS.workplace,
           ...rawSettings.workplace,

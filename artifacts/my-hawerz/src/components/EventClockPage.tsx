@@ -2,6 +2,7 @@ import { ArrowLeft, ChevronDown, Play, Settings, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { BrandMark } from "@/components/BrandMark";
 import { EventClientReport } from "@/components/EventClientReport";
+import { EventInvoice } from "@/components/EventInvoice";
 import { HourMeter } from "@/components/HourMeter";
 import { RangeCalendar } from "@/components/RangeCalendar";
 import { useNow } from "@/hooks/useNow";
@@ -309,6 +310,22 @@ export function EventClockPage({
 
       <div className="mt-4">
         <EventClientReport event={event} now={now} timeZone={workTz} />
+      </div>
+
+      <div className="mt-4">
+        <EventInvoice
+          event={event}
+          now={now}
+          timeZone={workTz}
+          settings={tracker.settings}
+          onChangeSettings={tracker.updateSettings}
+          onChangeExpenses={(expenses) =>
+            tracker.setEventInvoiceExpenses(event.id, expenses)
+          }
+          onChangeDayRate={(dayId, rate) =>
+            tracker.setDayInvoiceRate(event.id, dayId, rate)
+          }
+        />
       </div>
     </div>
   );

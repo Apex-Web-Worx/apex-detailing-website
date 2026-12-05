@@ -50,6 +50,8 @@ export type EventDay = {
   alertedHours?: number[];
   /** One-time code for Telegram Yes/No links (stops forged clock-out links). */
   alertNonce?: string | null;
+  /** Optional flat invoice day rate override (USD). */
+  invoiceRate?: number | null;
 };
 
 export type HourEvent = {
@@ -73,6 +75,8 @@ export type HourEvent = {
   activeDayId?: string | null;
   /** When the all-day planned calendar block was opened/synced */
   placeholderSyncedAt?: string | null;
+  /** Extra invoice lines (Uber, meals, etc.). */
+  invoiceExpenses?: Array<{ id: string; label: string; amount: number }> | null;
 };
 
 export function dayPhase(day: EventDay): "ready" | "running" | "finished" {

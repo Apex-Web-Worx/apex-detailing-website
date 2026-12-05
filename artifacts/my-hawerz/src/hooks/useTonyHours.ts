@@ -449,6 +449,35 @@ export function useTonyHours() {
     [],
   );
 
+  const setDayInvoiceRate = useCallback(
+    (eventId: string, dayId: string, rate: number | null) => {
+      setState((prev) => ({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? patchDay(e, dayId, { invoiceRate: rate })
+            : e,
+        ),
+      }));
+    },
+    [],
+  );
+
+  const setEventInvoiceExpenses = useCallback(
+    (
+      eventId: string,
+      expenses: Array<{ id: string; label: string; amount: number }>,
+    ) => {
+      setState((prev) => ({
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId ? { ...e, invoiceExpenses: expenses } : e,
+        ),
+      }));
+    },
+    [],
+  );
+
   const selectDay = useCallback((eventId: string, dayId: string | null) => {
     setState((prev) => ({
       ...prev,
@@ -1777,6 +1806,8 @@ export function useTonyHours() {
     setEventDateRange,
     renameDay,
     setDayTravel,
+    setDayInvoiceRate,
+    setEventInvoiceExpenses,
     selectDay,
     startClock,
     stopClock,

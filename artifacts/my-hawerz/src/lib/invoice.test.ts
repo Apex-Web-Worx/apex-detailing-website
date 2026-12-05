@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { HourEvent } from "./hours.ts";
+import {
+  buildInvoiceDoc,
+  formatInvoiceDuration,
+  formatInvoiceHtml,
+  formatInvoiceText,
+  formatMoney,
+} from "./invoice.ts";
+
+function sampleEvent(): HourEvent {
+  return {
+    id: "ev_sample",
+    name: "Destiny",
+    workplaceName: "Destiny",
+    workplaceAddress: null,
+    workplaceLat: null,
+    workplaceLng: null,
+    workplaceTimeZone: "America/New_York",
+    workplaceRadiusMeters: null,
+    rangeStart: "2025-11-02",
+    rangeEnd: "2025-11-10",
+    activeDayId: null,
+    placeholderSyncedAt: null,
+    invoiceExpenses: [
+      { id: "exp1", label: "Lyft/Uber expenses", amount: 102.62 },
+    ],
+    days: [
+      {
+        id: "d_in",
+        name: "Fly in",
+        calendarDate: "2025-11-02",
+        flyIn: true,
+        flyOut: false,
+        startedAt: null,
+        endedAt: null,
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        source: "manual",
+        calendarSyncedAt: null,
+        alertedHours: [],
+        alertNonce: null,
+      },
+      {
+        id: "d3",
+        name: "Day 3",
+        calendarDate: "2025-11-03",
+        flyIn: false,
+        flyOut: false,
+        startedAt: "2025-11-03T14:00:00.000Z",
+        endedAt: "2025-11-04T01:45:00.000Z",
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        source: "manual",
+        calendarSyncedAt: null,
+        alertedHours: [],
+        alertNonce: null,
+      },
+      {
+        id: "d4",
+        name: "Day 4",
+        calendarDate: "2025-11-04",
+        flyIn: false,
+        flyOut: false,
+        startedAt: "2025-11-04T14:00:00.000Z",
+        endedAt: "2025-11-05T02:00:00.000Z",
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        source: "manual",
+        calendarSyncedAt: null,
+        alertedHours: [],
+        alertNonce: null,
+        invoiceRate: 850,
+      },
+      {
+        id: "d_out",
+        name: "Fly out",
+        calendarDate: "2025-11-10",
+        flyIn: false,
+        flyOut: true,
+        startedAt: null,
+        endedAt: null,
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        source: "manual",
+        calendarSyncedAt: null,
+        alertedHours: [],
+        alertNonce: null,
+      },
+    ],
+  };
+}
+
+describe("formatInvoiceDuration", () => {
+  it("matches sample style 11h45min / 12h", () => {
+    assert.equal(formatInvoiceDuration(11 * 3_600_000 + 45 * 60_000), "11h45min");
+    assert.equal(formatInvoiceDuration(12 * 3_600_000), "12h");
+  });
+});
+
+describe("formatMoney", () => {
+  it("formats USD with two decimals", () => {
+    assert.equal(formatMoney(650), "$650.00");
+    assert.equal(formatMoney(102.62), "$102.62");
+  });
+});
+
+describe("buildInvoiceDoc", () => {
+  it("builds travel + work + expense rows like the sample", () => {
+    const doc = buildInvoiceDoc(
+      sampleEvent(),
+      { dayRate: 650, travelRate: 225 },
+      { accountInfo: "BANK AGCU 286582740 : 1900023943007, Michail Gurov" },
+      { now: new Date("2025-11-11T12:00:00.000Z") },
+    );
+
+    assert.equal(doc.lines[0]?.kind, "travel");
+    assert.equal(doc.lines[0]?.description, "Travel days");
+    assert.equal(doc.lines[0]?.dateLabel, "Nov 2&10");
+    assert.equal(doc.lines[0]?.rate, 225);
+    assert.equal(doc.lines[0]?.total, 450);
+
+    const work = doc.lines.filter((l) => l.kind === "work");
+    assert.equal(work.length, 2);
+    assert.equal(work[0]?.description, "11h45min");
+    assert.equal(work[0]?.rate, 650);
+    assert.equal(work[1]?.rate, 850); // per-day override
+
+    const expense = doc.lines.find((l) => l.kind === "expense");
+    assert.equal(expense?.description, "Lyft/Uber expenses");
+    assert.equal(expense?.total, 102.62);
+
+    assert.equal(doc.grandTotal, 450 + 650 + 850 + 102.62);
+  });
+});
+
+describe("formatInvoiceHtml", () => {
+  it("includes green TOTAL column, account footer, and THANK YOU", () => {
+    const doc = buildInvoiceDoc(
+      sampleEvent(),
+      { dayRate: 650, travelRate: 225 },
+      { accountInfo: "BANK AGCU 286582740 : 1900023943007, Michail Gurov" },
+      { now: new Date("2025-11-11T12:00:00.000Z") },
+    );
+    const html = formatInvoiceHtml(doc);
+    assert.match(html, /DESCRIPTION OF WORK/);
+    assert.match(html, /#c5d39a/);
+    assert.match(html, /Account information: BANK AGCU/);
+    assert.match(html, /THANK YOU/);
+    assert.match(html, /\$2,?052\.62/);
+  });
+});
+
+describe("formatInvoiceText", () => {
+  it("is copy-paste friendly", () => {
+    const doc = buildInvoiceDoc(
+      sampleEvent(),
+      { dayRate: 650, travelRate: 225 },
+      { accountInfo: "BANK test" },
+      { now: new Date("2025-11-11T12:00:00.000Z") },
+    );
+    const text = formatInvoiceText(doc);
+    assert.match(text, /Travel days/);
+    assert.match(text, /TOTAL/);
+    assert.match(text, /THANK YOU/);
+  });
+});
