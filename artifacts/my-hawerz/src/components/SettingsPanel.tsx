@@ -252,8 +252,10 @@ export function SettingsPanel({
           </p>
           <p className="text-xs leading-snug text-[var(--muted)]">
             Use Safari (not Chrome). Open https://hawerz.apps.grok.bot → Share →
-            Add to Home Screen → Add. If the page is blank: Settings → Safari →
-            Clear History and Website Data for hawerz, then reopen the link.
+            Add to Home Screen → Add. You should see the hawerz logo (not a
+            stock “H”). If an old H icon is already on your Home Screen, delete
+            it first, then Add again. Blank page: Settings → Safari → Clear
+            History and Website Data for hawerz, then reopen the link.
           </p>
         </div>
 
