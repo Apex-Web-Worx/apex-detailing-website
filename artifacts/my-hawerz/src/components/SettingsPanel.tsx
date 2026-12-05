@@ -400,9 +400,10 @@ export function SettingsPanel({
             className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
           />
           <span className="block text-[10px] leading-snug text-[var(--muted)]">
-            In your invoice spreadsheet: paste scripts/hawerz-invoice-sheets.gs
-            into Apps Script, deploy as web app, paste the URL here. Each
-            export adds a new tab in that same workbook.
+            In your invoice spreadsheet: Extensions → Apps Script → paste
+            scripts/hawerz-invoice-sheets.gs → deploy as web app → paste the
+            URL here. Redeploy after script updates so the Michail Gurov logo
+            appears on new tabs. Each export adds a new tab in that workbook.
           </span>
         </label>
       </div>

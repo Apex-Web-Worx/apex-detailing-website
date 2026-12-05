@@ -124,6 +124,18 @@ function sanitizePayload(raw: unknown): Record<string, unknown> | null {
         .map((l) => String(l).slice(0, 120))
         .slice(0, 6)
     : [];
+  // Optional letterhead PNG (base64, no data: prefix). Cap ~80KB decoded.
+  let logoPngBase64: string | undefined;
+  if (typeof body.logoPngBase64 === "string") {
+    const raw = body.logoPngBase64.replace(/\s+/g, "");
+    if (
+      raw.length > 0 &&
+      raw.length <= 120_000 &&
+      /^[A-Za-z0-9+/=]+$/.test(raw)
+    ) {
+      logoPngBase64 = raw;
+    }
+  }
   return {
     tabName,
     fromName: String(body.fromName || "").slice(0, 80),
@@ -143,6 +155,7 @@ function sanitizePayload(raw: unknown): Record<string, unknown> | null {
       typeof body.grandTotal === "number" && Number.isFinite(body.grandTotal)
         ? body.grandTotal
         : 0,
+    ...(logoPngBase64 ? { logoPngBase64 } : {}),
     lines: cleanLines,
   };
 }

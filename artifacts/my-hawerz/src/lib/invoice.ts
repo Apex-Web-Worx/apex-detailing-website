@@ -4,6 +4,10 @@ import {
   type EventDay,
   type HourEvent,
 } from "./hours";
+import {
+  MICHAIL_LOGO_DATA_URL,
+  MICHAIL_LOGO_PNG_BASE64,
+} from "./michailLogoBase64";
 import { shouldAvoidWindowOpen } from "./platform";
 
 export type InvoiceExpense = {
@@ -110,6 +114,8 @@ export type SheetsInvoicePayload = {
   accountInfo: string;
   currency: string;
   grandTotal: number;
+  /** PNG base64 (no data: prefix) for Michail Gurov letterhead mark. */
+  logoPngBase64?: string;
   lines: Array<{
     dateLabel: string;
     description: string;
@@ -323,6 +329,7 @@ export function buildSheetsInvoicePayload(doc: InvoiceDoc): SheetsInvoicePayload
     accountInfo: doc.accountInfo,
     currency: doc.currency,
     grandTotal: doc.grandTotal,
+    logoPngBase64: MICHAIL_LOGO_PNG_BASE64,
     lines: doc.lines.map((l) => ({
       dateLabel: l.dateLabel,
       description: l.description,
@@ -424,6 +431,11 @@ export function formatInvoiceHtml(doc: InvoiceDoc): string {
     :root { color-scheme: light; }
     body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; margin: 36px; color: #1a1a1a; background: #fff; }
     .page { max-width: 720px; }
+    .brand { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 18px; }
+    .brand img { width: 72px; height: 72px; border-radius: 12px; display: block; }
+    .brand .wordmark { padding-top: 6px; }
+    .brand .wordmark .name { font-size: 18px; font-weight: 700; letter-spacing: 0.04em; }
+    .brand .wordmark .tag { margin-top: 2px; font-size: 11px; color: #666; letter-spacing: 0.12em; text-transform: uppercase; }
     .top { display: grid; grid-template-columns: 1.2fr 0.9fr; gap: 24px; margin-bottom: 8px; }
     .from { font-size: 13px; line-height: 1.5; }
     .meta-box { text-align: center; padding-top: 4px; }
@@ -452,6 +464,13 @@ export function formatInvoiceHtml(doc: InvoiceDoc): string {
 </head>
 <body>
   <div class="page">
+    <div class="brand">
+      <img src="${MICHAIL_LOGO_DATA_URL}" alt="Michail Gurov" width="72" height="72" />
+      <div class="wordmark">
+        <div class="name">${escapeHtml(doc.fromName || "Michail Gurov")}</div>
+        <div class="tag">Invoice</div>
+      </div>
+    </div>
     <div class="top">
       <div class="from">${fromHtml}</div>
       <div class="meta-box">

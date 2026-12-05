@@ -168,6 +168,8 @@ describe("formatInvoiceHtml", () => {
     assert.match(html, /Account information: BANK AGCU/);
     assert.match(html, /THANK YOU/);
     assert.match(html, /\$2,?052\.62/);
+    assert.match(html, /data:image\/png;base64,/);
+    assert.match(html, /Michail Gurov/);
   });
 });
 
@@ -215,6 +217,7 @@ describe("buildSheetTabName", () => {
     assert.equal(payload.fromName, "Michail Gurov");
     assert.equal(payload.billTo.length, 2);
     assert.equal(payload.phone, "(417) 527-6165");
+    assert.ok(payload.logoPngBase64 && payload.logoPngBase64.length > 100);
     const html = formatInvoiceHtml(doc);
     assert.match(html, /Michail Gurov/);
     assert.match(html, /BILL TO/);

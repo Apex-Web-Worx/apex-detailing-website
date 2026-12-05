@@ -26,6 +26,7 @@ import {
   type InvoiceClient,
   type InvoiceRateSchedule,
 } from "@/lib/invoiceClients";
+import { MICHAIL_LOGO_DATA_URL } from "@/lib/michailLogoBase64";
 import type { HourEvent } from "@/lib/hours";
 import { openExternalUrl } from "@/lib/platform";
 import type { AppSettings } from "@/lib/storage";
@@ -431,16 +432,25 @@ export function EventInvoice({
 
   return (
     <section className="mb-4 space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
-      <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-          Client invoice
-        </p>
-        <p className="mt-0.5 text-sm font-semibold">
-          Matches your Google Sheet — one workbook, new tab per invoice
-        </p>
-        <p className="mt-1 text-[11px] text-[var(--muted)]">
-          Tab name: {doc.sheetTabName}
-        </p>
+      <div className="flex items-start gap-3">
+        <img
+          src={MICHAIL_LOGO_DATA_URL}
+          alt="Michail Gurov"
+          width={56}
+          height={56}
+          className="h-14 w-14 shrink-0 rounded-xl border border-[var(--line)]"
+        />
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+            Client invoice
+          </p>
+          <p className="mt-0.5 text-sm font-semibold">
+            Michail Gurov letterhead on print &amp; Sheets
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--muted)]">
+            Tab name: {doc.sheetTabName}
+          </p>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-2">

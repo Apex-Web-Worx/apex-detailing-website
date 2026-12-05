@@ -60,6 +60,7 @@ function writeInvoiceTab_(data) {
   var lines = Array.isArray(data.lines) ? data.lines : [];
   var accountInfo = String(data.accountInfo || "");
   var grandTotal = Number(data.grandTotal) || 0;
+  var logoPngBase64 = String(data.logoPngBase64 || "").replace(/\s+/g, "");
 
   sheet.setHiddenGridlines(true);
   sheet.setColumnWidth(1, 120);
@@ -68,8 +69,22 @@ function writeInvoiceTab_(data) {
   sheet.setColumnWidth(4, 96);
   sheet.setColumnWidth(5, 108);
 
-  // —— Header: from block (A) + date / invoice no (D–E) ——
+  // —— Header: Michail Gurov logo (optional) + from block (A) + date / invoice no ——
   var row = 1;
+  if (logoPngBase64) {
+    try {
+      var bytes = Utilities.base64Decode(logoPngBase64);
+      var blob = Utilities.newBlob(bytes, "image/png", "michail-gurov-logo.png");
+      sheet.setRowHeight(1, 78);
+      sheet.insertImage(blob, 1, 1).setWidth(68).setHeight(68);
+      row = 2;
+      sheet.setRowHeight(2, 8);
+      row = 3;
+    } catch (logoErr) {
+      // Keep writing the invoice even if the logo fails to insert.
+      row = 1;
+    }
+  }
   if (fromName) {
     sheet.getRange(row, 1).setValue(fromName).setFontWeight("bold");
     row++;
