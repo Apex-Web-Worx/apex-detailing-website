@@ -19,6 +19,9 @@ var COLOR_TOTAL_COL = "#d5dfb8";
 var COLOR_TOTAL_LABEL = "#e6e2d8";
 var COLOR_TOTAL_VALUE = "#8fad4f";
 var COLOR_LINE = "#c9c9c9";
+/** Letterhead mark size — matches approved sheet screenshot (fills col A). */
+var LOGO_SIZE_PX = 120;
+var LOGO_ROW_HEIGHT = 128;
 
 function doPost(e) {
   try {
@@ -42,8 +45,9 @@ function doGet() {
     JSON.stringify({
       ok: true,
       service: "hawerz-invoice-sheets",
-      version: 3,
+      version: 4,
       supportsLogo: true,
+      logoSizePx: LOGO_SIZE_PX,
     }),
   ).setMimeType(ContentService.MimeType.JSON);
 }
@@ -64,10 +68,13 @@ function insertLetterheadLogo_(sheet, logoPngBase64) {
   var mime = isJpeg ? "image/jpeg" : "image/png";
   var fname = isJpeg ? "hawerz-logo.jpg" : "hawerz-logo.png";
   var blob = Utilities.newBlob(bytes, mime, fname);
-  sheet.setRowHeight(1, 84);
+  sheet.setRowHeight(1, LOGO_ROW_HEIGHT);
 
   try {
-    sheet.insertImage(blob, 1, 1).setWidth(72).setHeight(72);
+    sheet
+      .insertImage(blob, 1, 1)
+      .setWidth(LOGO_SIZE_PX)
+      .setHeight(LOGO_SIZE_PX);
     return { ok: true, via: "blob" };
   } catch (directErr) {
     // Fall back: host briefly on Drive (more reliable in some web-app deploys).
@@ -79,7 +86,7 @@ function insertLetterheadLogo_(sheet, logoPngBase64) {
         DriveApp.Permission.VIEW,
       );
       var img = sheet.insertImage(file.getDownloadUrl(), 1, 1);
-      img.setWidth(72).setHeight(72);
+      img.setWidth(LOGO_SIZE_PX).setHeight(LOGO_SIZE_PX);
       return { ok: true, via: "drive" };
     } catch (driveErr) {
       return {
@@ -121,7 +128,8 @@ function writeInvoiceTab_(data) {
   var logoPngBase64 = String(data.logoPngBase64 || "").replace(/\s+/g, "");
 
   sheet.setHiddenGridlines(true);
-  sheet.setColumnWidth(1, 120);
+  // Wide enough for address; logo itself is LOGO_SIZE_PX (approved screenshot size).
+  sheet.setColumnWidth(1, 280);
   sheet.setColumnWidth(2, 240);
   sheet.setColumnWidth(3, 72);
   sheet.setColumnWidth(4, 96);
@@ -300,6 +308,7 @@ function writeInvoiceTab_(data) {
       logoRequested && logoResult && !logoResult.ok
         ? String(logoResult.error || "logo_insert_failed")
         : null,
-    scriptVersion: 3,
+    scriptVersion: 4,
+    logoSizePx: LOGO_SIZE_PX,
   };
 }
