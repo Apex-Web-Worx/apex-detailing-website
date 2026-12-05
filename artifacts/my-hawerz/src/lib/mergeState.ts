@@ -8,34 +8,43 @@ function dayScore(day: EventDay): number {
   if (day.endedAt) score += 2;
   const phase = dayPhase(day);
   // Prefer an intentional finish over a live clock so phone/desktop converge
-  // after Clock out — but see preferDay for geo false-stops.
+  // after Clock out — but see preferDay for non-authoritative stops.
   if (phase === "running") score += 3;
   if (phase === "finished") score += 4;
   score += (day.alertedHours?.length ?? 0) * 0.1;
   return score;
 }
 
+/** User (or schedule) clock-out — may stop a live timer on the other device. */
+function isAuthoritativeStop(day: EventDay): boolean {
+  return (
+    dayPhase(day) === "finished" &&
+    (day.source === "manual" || day.source === "picked")
+  );
+}
+
 function preferDay(a: EventDay, b: EventDay): EventDay {
   const aPhase = dayPhase(a);
   const bPhase = dayPhase(b);
-  // Ignore geo auto-stops when the other device is still running the same start.
+  // Keep a live timer across publish/sync/geo noise unless the other side
+  // has an intentional clock-out for the same start.
   if (
     aPhase === "running" &&
     bPhase === "finished" &&
-    b.source === "geo" &&
     a.startedAt &&
-    a.startedAt === b.startedAt
+    a.startedAt === b.startedAt &&
+    !isAuthoritativeStop(b)
   ) {
-    return a;
+    return { ...a, endedAt: null };
   }
   if (
     bPhase === "running" &&
     aPhase === "finished" &&
-    a.source === "geo" &&
     b.startedAt &&
-    a.startedAt === b.startedAt
+    a.startedAt === b.startedAt &&
+    !isAuthoritativeStop(a)
   ) {
-    return b;
+    return { ...b, endedAt: null };
   }
   const sa = dayScore(a);
   const sb = dayScore(b);
@@ -46,12 +55,18 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
       ? a
       : b;
   const leaner = richer === a ? b : a;
+  const richerPhase = dayPhase(richer);
   // Never let null clocks erase logged hours from the other device.
+  // If the preferred side is still running, do not inherit the other's end
+  // (that was stopping timers after republish / stale sync).
   return {
     ...leaner,
     ...richer,
     startedAt: richer.startedAt || leaner.startedAt || null,
-    endedAt: richer.endedAt || leaner.endedAt || null,
+    endedAt:
+      richerPhase === "running"
+        ? null
+        : richer.endedAt || leaner.endedAt || null,
     scheduledStartAt: richer.scheduledStartAt || leaner.scheduledStartAt || null,
     scheduledEndAt: richer.scheduledEndAt || leaner.scheduledEndAt || null,
     calendarDate: richer.calendarDate || leaner.calendarDate || null,
@@ -153,8 +168,21 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
       .map((id) => byId.get(id))
       .filter((e): e is HourEvent => Boolean(e)),
   );
+  const localRunningEventId =
+    local.events.find((e) => e.days.some((d) => dayPhase(d) === "running"))
+      ?.id || null;
   let activeEventId =
-    local.activeEventId || cloud.activeEventId || events[0]?.id || null;
+    (localRunningEventId &&
+    events.some((e) => e.id === localRunningEventId) &&
+    events
+      .find((e) => e.id === localRunningEventId)
+      ?.days.some((d) => dayPhase(d) === "running")
+      ? localRunningEventId
+      : null) ||
+    local.activeEventId ||
+    cloud.activeEventId ||
+    events[0]?.id ||
+    null;
   if (activeEventId && deletedEventIds[activeEventId]) {
     activeEventId = events[0]?.id || null;
   }
@@ -164,7 +192,25 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
   if (activeEventId && !events.some((e) => e.id === activeEventId)) {
     activeEventId = events[0]?.id || null;
   }
+  // Keep the live day selected after republish/sync so the timer UI stays up.
+  const localLiveDayId =
+    local.activeEventId &&
+    local.activeDayId &&
+    local.events
+      .find((e) => e.id === local.activeEventId)
+      ?.days.find(
+        (d) => d.id === local.activeDayId && dayPhase(d) === "running",
+      )
+      ? local.activeDayId
+      : null;
+  const mergedStillLive =
+    localLiveDayId &&
+    activeEventId === local.activeEventId &&
+    events
+      .find((e) => e.id === activeEventId)
+      ?.days.some((d) => d.id === localLiveDayId && dayPhase(d) === "running");
   const activeDayId =
+    (mergedStillLive ? localLiveDayId : null) ||
     (activeEventId === local.activeEventId ? local.activeDayId : null) ||
     (activeEventId === cloud.activeEventId ? cloud.activeDayId : null) ||
     events

@@ -486,6 +486,23 @@ function pickDayField(
   return b;
 }
 
+function dayPhaseRaw(
+  day: Record<string, unknown>,
+): "ready" | "running" | "finished" {
+  if (!day.startedAt) return "ready";
+  if (!day.endedAt) return "running";
+  return "finished";
+}
+
+/** User / schedule clock-out may stop a live timer; geo/noise must not. */
+function isAuthoritativeStop(day: Record<string, unknown>): boolean {
+  const source = typeof day.source === "string" ? day.source : "";
+  return (
+    dayPhaseRaw(day) === "finished" &&
+    (source === "manual" || source === "picked")
+  );
+}
+
 function dayRichness(day: Record<string, unknown>): number {
   let score = 0;
   if (typeof day.startedAt === "string" && day.startedAt) score += 2;
@@ -501,13 +518,34 @@ function mergeDayRecords(
   a: Record<string, unknown>,
   b: Record<string, unknown>,
 ): Record<string, unknown> {
+  const aPhase = dayPhaseRaw(a);
+  const bPhase = dayPhaseRaw(b);
+  const sameStart =
+    typeof a.startedAt === "string" &&
+    a.startedAt &&
+    a.startedAt === b.startedAt;
+
+  // Keep live clocks through republish/sync unless the other side has an
+  // intentional clock-out for the same start.
+  if (aPhase === "running" && bPhase === "finished" && sameStart && !isAuthoritativeStop(b)) {
+    return { ...a, endedAt: null };
+  }
+  if (bPhase === "running" && aPhase === "finished" && sameStart && !isAuthoritativeStop(a)) {
+    return { ...b, endedAt: null };
+  }
+
   const richer = dayRichness(b) >= dayRichness(a) ? b : a;
   const leaner = richer === b ? a : b;
+  const richerPhase = dayPhaseRaw(richer);
   return {
     ...leaner,
     ...richer,
     startedAt: pickDayField(a.startedAt, b.startedAt),
-    endedAt: pickDayField(a.endedAt, b.endedAt),
+    // Running wins: never inherit an end time onto a live day.
+    endedAt:
+      richerPhase === "running"
+        ? null
+        : pickDayField(a.endedAt, b.endedAt),
     scheduledStartAt: pickDayField(a.scheduledStartAt, b.scheduledStartAt),
     scheduledEndAt: pickDayField(a.scheduledEndAt, b.scheduledEndAt),
     calendarDate: pickDayField(a.calendarDate, b.calendarDate),

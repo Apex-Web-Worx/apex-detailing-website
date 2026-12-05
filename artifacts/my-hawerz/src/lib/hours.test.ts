@@ -602,59 +602,59 @@ describe("mergeAppStates telegram chat id", () => {
 
 
 describe("merge prefers live clock over geo false-stop", () => {
+  const baseSettings = {
+    workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
+    geoTrackingEnabled: true,
+    autoAddToCalendar: true,
+    autoDownloadIcs: false,
+    autoStopMaxHours: 12,
+    autoStopAtEndOfDay: true,
+    hourAlertThresholds: [10, 14],
+    browserNotifications: true,
+    telegramAlertsEnabled: true,
+    telegramBotToken: "",
+    telegramChatId: "",
+    cloudSyncKey: "",
+  };
+
+  const run = {
+    id: "day_1",
+    name: "Day 1",
+    calendarDate: "2026-12-04",
+    flyIn: false,
+    flyOut: false,
+    startedAt: "2026-12-04T14:00:00.000Z",
+    endedAt: null as string | null,
+    scheduledStartAt: null,
+    scheduledEndAt: null,
+    source: "manual" as const,
+    alertedHours: [] as number[],
+    alertNonce: null,
+  };
+
+  const mkEvent = (day: typeof run) => ({
+    id: "ev_1",
+    name: "Destiny",
+    workplaceName: "Workplace",
+    workplaceAddress: null,
+    workplaceLat: null,
+    workplaceLng: null,
+    workplaceTimeZone: null,
+    workplaceRadiusMeters: null,
+    days: [day],
+    rangeStart: null,
+    rangeEnd: null,
+    activeDayId: day.id,
+    placeholderSyncedAt: null,
+  });
+
   it("keeps running when cloud finished via geo with same start", async () => {
     const { mergeAppStates } = await import("./mergeState");
-
-    const baseSettings = {
-      workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
-      geoTrackingEnabled: true,
-      autoAddToCalendar: true,
-      autoDownloadIcs: false,
-      autoStopMaxHours: 12,
-      autoStopAtEndOfDay: true,
-      hourAlertThresholds: [10, 14],
-      browserNotifications: true,
-      telegramAlertsEnabled: true,
-      telegramBotToken: "",
-      telegramChatId: "",
-      cloudSyncKey: "",
-    };
-
-    const run = {
-      id: "day_1",
-      name: "Day 1",
-      calendarDate: "2026-12-04",
-      flyIn: false,
-      flyOut: false,
-      startedAt: "2026-12-04T14:00:00.000Z",
-      endedAt: null as string | null,
-      scheduledStartAt: null,
-      scheduledEndAt: null,
-      source: "manual" as const,
-      alertedHours: [] as number[],
-      alertNonce: null,
-    };
     const stopped = {
       ...run,
       endedAt: "2026-12-04T20:00:00.000Z",
       source: "geo" as const,
     };
-
-    const mkEvent = (day: typeof run) => ({
-      id: "ev_1",
-      name: "Destiny",
-      workplaceName: "Workplace",
-      workplaceAddress: null,
-      workplaceLat: null,
-      workplaceLng: null,
-      workplaceTimeZone: null,
-      workplaceRadiusMeters: null,
-      days: [day],
-      rangeStart: null,
-      rangeEnd: null,
-      activeDayId: day.id,
-      placeholderSyncedAt: null,
-    });
 
     const local = {
       settings: baseSettings,
@@ -674,6 +674,59 @@ describe("merge prefers live clock over geo false-stop", () => {
     const merged = mergeAppStates(local as any, cloud as any);
     assert.equal(merged.events[0]?.days[0]?.endedAt, null);
     assert.equal(merged.events[0]?.days[0]?.source, "manual");
+    assert.equal(merged.activeDayId, "day_1");
+  });
+
+  it("keeps running across republish-style non-manual stops", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const stopped = {
+      ...run,
+      endedAt: "2026-12-04T20:00:00.000Z",
+      source: "geo" as const,
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(run)],
+      activeEventId: "ev_1",
+      activeDayId: "day_1",
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(stopped)],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, null);
+    assert.equal(merged.activeEventId, "ev_1");
+    assert.equal(merged.activeDayId, "day_1");
+  });
+
+  it("accepts intentional clock-out from the other device", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const stopped = {
+      ...run,
+      endedAt: "2026-12-04T20:00:00.000Z",
+      source: "manual" as const,
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(run)],
+      activeEventId: "ev_1",
+      activeDayId: "day_1",
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(stopped)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, "2026-12-04T20:00:00.000Z");
   });
 });
 
