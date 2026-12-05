@@ -18,6 +18,7 @@ import {
   type InvoiceExpense,
 } from "@/lib/invoice";
 import type { HourEvent } from "@/lib/hours";
+import { openExternalUrl } from "@/lib/platform";
 import type { AppSettings } from "@/lib/storage";
 
 export function EventInvoice({
@@ -215,7 +216,12 @@ export function EventInvoice({
       );
       if (body.sheetUrl) {
         window.setTimeout(() => {
-          window.open(body.sheetUrl!, "_blank", "noopener,noreferrer");
+          // Mobile PWA: don't navigate the WebView away — keep a tappable link in the status.
+          if (!openExternalUrl(body.sheetUrl!)) {
+            setSheetMsg(
+              `Added tab “${body.tabName || doc.sheetTabName}” — copy this link to open: ${body.sheetUrl}`,
+            );
+          }
         }, 400);
       }
     } catch {
@@ -385,8 +391,8 @@ export function EventInvoice({
           your sample (travel days, day rates, expenses).
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-[var(--line)]">
-          <table className="w-full min-w-[28rem] border-collapse text-left text-xs">
+        <div className="-mx-1 overflow-x-auto rounded-xl border border-[var(--line)]">
+          <table className="w-full min-w-[22rem] border-collapse text-left text-[11px] sm:min-w-[28rem] sm:text-xs">
             <thead>
               <tr className="border-b border-[var(--line)] bg-[var(--bg-0)]/80">
                 <th className="px-2 py-2 font-semibold" />
@@ -541,6 +547,9 @@ export function EventInvoice({
         >
           <Printer className="h-4 w-4" />
           Print / PDF
+          <span className="sr-only">
+            On phone this downloads the invoice HTML so hawerz stays open
+          </span>
         </button>
         <button
           type="button"

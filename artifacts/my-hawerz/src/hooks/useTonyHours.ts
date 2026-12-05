@@ -8,6 +8,7 @@ import {
   openGoogleDayView,
   openGoogleMonthView,
   openGooglePlaceholder,
+  shouldAvoidWindowOpen,
 } from "@/lib/calendar";
 import {
   isInsideWorkplace,
@@ -76,20 +77,34 @@ function applyCalendarSync(
 ): { day: EventDay; opened: boolean } {
   if (!day.startedAt || !day.endedAt) return { day, opened: false };
   let opened = false;
+  const keepInApp = shouldAvoidWindowOpen();
 
   // Cancel prior .ics import (same UID) before publishing the replacement.
   if (opts.replacePrevious && day.calendarSyncedAt) {
     opened = downloadCancelIcs(event, day) || opened;
-    if (opts.allowPopup) {
+    // Skip day-view popup on mobile — it navigates the PWA away.
+    if (opts.allowPopup && !keepInApp) {
       openGoogleDayView(day.calendarDate || day.startedAt?.slice(0, 10));
     }
   }
 
-  if (settings.autoAddToCalendar && opts.allowPopup) {
-    opened = openGoogleCalendar(event, day) || opened;
-  }
-  if (settings.autoDownloadIcs || opts.replacePrevious) {
-    opened = downloadIcs(event, day) || opened;
+  if (keepInApp) {
+    // Phone / installed PWA: .ics only (window.open blanks the WebView).
+    // Same triggers as desktop — pushDayToCalendar forces autoAddToCalendar.
+    if (
+      (settings.autoAddToCalendar && opts.allowPopup) ||
+      settings.autoDownloadIcs ||
+      opts.replacePrevious
+    ) {
+      opened = downloadIcs(event, day) || opened;
+    }
+  } else {
+    if (settings.autoAddToCalendar && opts.allowPopup) {
+      opened = openGoogleCalendar(event, day) || opened;
+    }
+    if (settings.autoDownloadIcs || opts.replacePrevious) {
+      opened = downloadIcs(event, day) || opened;
+    }
   }
   if (!opened) return { day, opened: false };
   return {
@@ -1516,10 +1531,15 @@ export function useTonyHours() {
     setPendingCalendar((cur) =>
       cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
     );
+    const mobile = shouldAvoidWindowOpen();
     setMessage(
       replacing
-        ? "Cancelled previous .ics entry and opened updated timed hours — delete any old Google web event on that day if it remains"
-        : "Opened Google Calendar with this day’s timed hours",
+        ? mobile
+          ? "Updated .ics downloaded — open it in Calendar (cancel file removes the old entry if you imported via .ics)"
+          : "Cancelled previous .ics entry and opened updated timed hours — delete any old Google web event on that day if it remains"
+        : mobile
+          ? "Saved .ics — open the file to add this day’s timed hours to your Calendar app"
+          : "Opened Google Calendar with this day’s timed hours",
     );
   }, []);
 
@@ -1568,10 +1588,13 @@ export function useTonyHours() {
       // Cancel old calendar artifact using previous times/UID.
       if (previousForCancel.calendarSyncedAt) {
         downloadCancelIcs(event, previousForCancel);
-        openGoogleDayView(
-          previousForCancel.calendarDate ||
-            previousForCancel.startedAt?.slice(0, 10),
-        );
+        // Skip Google day view on mobile — it blanks the installed PWA.
+        if (!shouldAvoidWindowOpen()) {
+          openGoogleDayView(
+            previousForCancel.calendarDate ||
+              previousForCancel.startedAt?.slice(0, 10),
+          );
+        }
       }
 
       const { day: synced, opened } = applyCalendarSync(
@@ -1580,8 +1603,10 @@ export function useTonyHours() {
         prev.settings,
         { allowPopup: true, replacePrevious: false },
       );
-      // Always offer ICS replace after edit
-      downloadIcs(event, synced);
+      // Always offer ICS replace after edit (skip if mobile path already did).
+      if (!shouldAvoidWindowOpen()) {
+        downloadIcs(event, synced);
+      }
 
       setState({
         ...prev,
@@ -1616,7 +1641,9 @@ export function useTonyHours() {
 
     if (day.calendarSyncedAt) {
       downloadCancelIcs(event, day);
-      openGoogleDayView(day.calendarDate || day.startedAt?.slice(0, 10));
+      if (!shouldAvoidWindowOpen()) {
+        openGoogleDayView(day.calendarDate || day.startedAt?.slice(0, 10));
+      }
     }
 
     setState({
@@ -1639,7 +1666,9 @@ export function useTonyHours() {
       cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
     );
     setMessage(
-      "Day cleared — cancel .ics downloaded; delete any leftover Google web event on that day if needed",
+      shouldAvoidWindowOpen()
+        ? "Day cleared — cancel .ics downloaded for Calendar"
+        : "Day cleared — cancel .ics downloaded; delete any leftover Google web event on that day if needed",
     );
   }, []);
 

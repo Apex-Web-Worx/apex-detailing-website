@@ -4,6 +4,7 @@ import {
   type EventDay,
   type HourEvent,
 } from "./hours";
+import { shouldAvoidWindowOpen } from "./platform";
 
 export type InvoiceExpense = {
   id: string;
@@ -476,9 +477,14 @@ function escapeHtml(s: string): string {
 }
 
 export function openInvoicePrintWindow(doc: InvoiceDoc): boolean {
+  // Mobile / PWA: blank window.open replaces the app → white screen.
+  // Download HTML instead; user can open & print from Files / browser.
+  if (shouldAvoidWindowOpen()) {
+    return downloadInvoiceHtml(doc);
+  }
   const html = formatInvoiceHtml(doc);
   const w = window.open("", "_blank", "noopener,noreferrer");
-  if (!w) return false;
+  if (!w) return downloadInvoiceHtml(doc);
   w.document.open();
   w.document.write(html);
   w.document.close();

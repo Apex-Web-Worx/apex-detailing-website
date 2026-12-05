@@ -159,7 +159,7 @@ export function EventClockPage({
       : "Pick dates";
 
   return (
-    <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-8 pt-3">
+    <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-8 pt-3 md:max-w-2xl">
       <div className="mb-3 flex items-center justify-between gap-2">
         <button
           type="button"
@@ -919,11 +919,17 @@ function DayCard({
                   ) : null}
                   {day.calendarSyncedAt ? (
                     <p className="text-[11px] leading-snug text-[var(--muted)]">
-                      Edits cancel the previous .ics entry and open a new timed
-                      event. If you added via Google’s web form, delete that old
-                      copy on the day view.
+                      On phone, hawerz downloads an .ics file so the app stays
+                      open — tap the file to add/update Calendar. Edits cancel
+                      the previous .ics entry. If you added via Google’s web
+                      form on desktop, delete that old copy on the day view.
                     </p>
-                  ) : null}
+                  ) : (
+                    <p className="text-[11px] leading-snug text-[var(--muted)]">
+                      Phone: downloads .ics (keeps hawerz open). Desktop: opens
+                      Google Calendar when that setting is on.
+                    </p>
+                  )}
                 </>
               ) : null}
             </div>

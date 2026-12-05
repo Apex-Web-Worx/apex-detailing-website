@@ -170,17 +170,27 @@ export default function App() {
     [tracker.events, routeEventId],
   );
 
-  // Deleted / missing event — drop resume pointer and fall back home.
+  // Deleted / missing event — wait briefly for cloud settle, then fall back home.
+  // Instant redirect during a sync flash looked like a white/blank mobile screen.
+  const [missingEventReady, setMissingEventReady] = useState(false);
+  useEffect(() => {
+    if (showSettings || !routeEventId || routeEvent) {
+      setMissingEventReady(false);
+      return;
+    }
+    const t = window.setTimeout(() => setMissingEventReady(true), 2200);
+    return () => window.clearTimeout(t);
+  }, [routeEventId, routeEvent, showSettings]);
+
   useEffect(() => {
     if (showSettings) return;
-    if (routeEventId && !routeEvent) {
-      saveLastEventId(null);
-      if (readRoute().eventId === routeEventId) {
-        window.location.hash = "";
-      }
-      setRoute({ eventId: null, settings: false });
+    if (!missingEventReady || !routeEventId || routeEvent) return;
+    saveLastEventId(null);
+    if (readRoute().eventId === routeEventId) {
+      window.location.hash = "";
     }
-  }, [routeEventId, routeEvent, showSettings]);
+    setRoute({ eventId: null, settings: false });
+  }, [missingEventReady, routeEventId, routeEvent, showSettings]);
 
   // Home week strip uses the phone zone; each event uses its own city zone.
   const homeTz = browserTimeZone();
@@ -250,7 +260,7 @@ export default function App() {
 
   if (showSettings) {
     return (
-      <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
+      <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5 md:max-w-2xl">
         {stopConfirm}
         {hourPrompt}
         <div className="mb-4 flex items-center justify-between gap-3">
@@ -308,12 +318,26 @@ export default function App() {
     );
   }
 
+  if (routeEventId && !routeEvent && !missingEventReady) {
+    return (
+      <div className="safe-pad relative mx-auto flex min-h-[100dvh] max-w-lg flex-col items-center justify-center gap-3 px-3 pb-10 pt-5 text-center md:max-w-2xl">
+        {stopConfirm}
+        {hourPrompt}
+        <BrandMark size="md" />
+        <p className="font-display text-xl tracking-tight">Loading event…</p>
+        <p className="text-sm text-[var(--muted)]">
+          Syncing your hours — hang on a second.
+        </p>
+      </div>
+    );
+  }
+
   const weekTotal = Math.max(weekSplit.totalMs, 1);
   const dayPct = (weekSplit.dayMs / weekTotal) * 100;
   const nightPct = (weekSplit.nightMs / weekTotal) * 100;
 
   return (
-    <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5">
+    <div className="safe-pad relative mx-auto min-h-screen max-w-lg px-3 pb-10 pt-5 md:max-w-2xl">
       {stopConfirm}
       {hourPrompt}
       <div className="mb-3 flex justify-end">

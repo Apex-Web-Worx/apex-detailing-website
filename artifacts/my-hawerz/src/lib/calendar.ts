@@ -8,6 +8,9 @@ import {
   parseLocalDate,
   summarizeSplit,
 } from "./hours";
+import { openExternalUrl, shouldAvoidWindowOpen } from "./platform";
+
+export { shouldAvoidWindowOpen } from "./platform";
 
 function pad(n: number, w = 2) {
   return String(n).padStart(w, "0");
@@ -197,8 +200,11 @@ export function downloadPlaceholderIcs(event: HourEvent): boolean {
 export function openGooglePlaceholder(event: HourEvent): boolean {
   const url = buildGooglePlaceholderUrl(event);
   if (!url) return false;
-  window.open(url, "_blank", "noopener,noreferrer");
-  return true;
+  // Mobile / PWA: stay in app — placeholder .ics instead of navigating away.
+  if (shouldAvoidWindowOpen()) {
+    return downloadPlaceholderIcs(event);
+  }
+  return openExternalUrl(url);
 }
 
 export function buildGoogleCalendarUrl(
@@ -268,8 +274,12 @@ export function downloadIcs(event: HourEvent, day: EventDay): boolean {
 export function openGoogleCalendar(event: HourEvent, day: EventDay): boolean {
   const url = buildGoogleCalendarUrl(event, day);
   if (!url) return false;
-  window.open(url, "_blank", "noopener,noreferrer");
-  return true;
+  // Mobile / installed PWA: window.open replaces the WebView → white screen.
+  // Prefer .ics so Calendar.app / Files open without leaving hawerz.
+  if (shouldAvoidWindowOpen()) {
+    return downloadIcs(event, day);
+  }
+  return openExternalUrl(url);
 }
 
 /**
@@ -472,8 +482,7 @@ export function openGoogleDayView(isoDate: string | null | undefined): boolean {
   const d = parseLocalDate(isoDate);
   if (!d) return false;
   const url = `https://calendar.google.com/calendar/u/0/r/day/${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
-  window.open(url, "_blank", "noopener,noreferrer");
-  return true;
+  return openExternalUrl(url);
 }
 
 /** Open month view covering the earliest cleanup date (for leftover TEMPLATE events). */
@@ -482,8 +491,7 @@ export function openGoogleMonthView(isoDate: string | null | undefined): boolean
   const d = parseLocalDate(isoDate);
   if (!d) return false;
   const url = `https://calendar.google.com/calendar/u/0/r/month/${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
-  window.open(url, "_blank", "noopener,noreferrer");
-  return true;
+  return openExternalUrl(url);
 }
 
 /** @deprecated kept for callers that imported formatLocalDate via calendar */
