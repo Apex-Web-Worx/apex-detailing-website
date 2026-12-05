@@ -162,18 +162,40 @@ function hawerzApiPlugin(): Plugin {
     }
 
     const botToken = String(process.env.TELEGRAM_BOT_TOKEN || "").trim();
-    const chatId = String(body.chatId || "").trim();
     const text = String(body.text || "").trim();
     if (!botToken) {
       sendJson(res, 503, { ok: false, error: "bot_token_unset" });
       return;
     }
-    if (!chatId || !text) {
+    if (!text) {
       sendJson(res, 400, { ok: false, error: "missing_fields" });
       return;
     }
+    const row = ensureMem(vault);
+    const settings =
+      row.payload.settings && typeof row.payload.settings === "object"
+        ? (row.payload.settings as Record<string, unknown>)
+        : {};
+    const savedChatId = String(settings.telegramChatId || "").trim();
+    if (!savedChatId) {
+      sendJson(res, 400, {
+        ok: false,
+        error: "chat_id_unset",
+        hint: "set_telegram_chat_id_in_settings",
+      });
+      return;
+    }
+    const clientChatId = String(body.chatId || "").trim();
+    if (clientChatId && clientChatId !== savedChatId) {
+      sendJson(res, 403, {
+        ok: false,
+        error: "chat_id_mismatch",
+        hint: "use_settings_telegram_chat_id",
+      });
+      return;
+    }
 
-    const payload: Record<string, unknown> = { chat_id: chatId, text };
+    const payload: Record<string, unknown> = { chat_id: savedChatId, text };
     const keepUrl = String(body.keepUrl || "").trim();
     const stopUrl = String(body.stopUrl || "").trim();
     if (keepUrl && stopUrl) {

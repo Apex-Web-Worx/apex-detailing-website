@@ -395,6 +395,50 @@ async function bindChat(vault: string, chatId: string): Promise<void> {
   );
 }
 
+/**
+ * Only the vault owner's saved Settings chat id (synced via /api/state).
+ * Never trust a client-supplied chatId for delivery.
+ */
+async function loadSavedChatId(vault: string): Promise<string> {
+  const ready = await ensureSchema();
+  if (ready) {
+    const rows = await sql(
+      "select payload from app_state where id = $1",
+      [vault],
+    );
+    const payload = rows?.[0]?.payload;
+    let obj: Record<string, unknown> | null = null;
+    if (typeof payload === "string") {
+      try {
+        obj = JSON.parse(payload) as Record<string, unknown>;
+      } catch {
+        obj = null;
+      }
+    } else if (payload && typeof payload === "object") {
+      obj = payload as Record<string, unknown>;
+    }
+    const settings =
+      obj?.settings && typeof obj.settings === "object"
+        ? (obj.settings as Record<string, unknown>)
+        : null;
+    const fromSettings = String(settings?.telegramChatId || "").trim();
+    if (fromSettings && fromSettings.length <= 64) {
+      memChatBind.set(vault, fromSettings);
+      return fromSettings;
+    }
+    const bindRows = await sql(
+      "select chat_id from telegram_chat_bind where vault_id = $1",
+      [vault],
+    );
+    const bound = String(bindRows?.[0]?.chat_id || "").trim();
+    if (bound && bound.length <= 64) {
+      memChatBind.set(vault, bound);
+      return bound;
+    }
+  }
+  return String(memChatBind.get(vault) || "").trim();
+}
+
 export async function OPTIONS(): Promise<Response> {
   return new Response(null, {
     status: 204,
@@ -461,21 +505,36 @@ export async function POST(request: Request): Promise<Response> {
       return json(request, 503, { ok: false, error: "bad_server_token" });
     }
 
-    const chatId = String(body.chatId || "").trim();
     const text = String(body.text || "").trim();
-    if (!chatId || !text) {
+    if (!text) {
       return json(request, 400, { ok: false, error: "missing_fields" });
     }
-    if (chatId.length > 64 || text.length > 3500) {
+    if (text.length > 3500) {
       return json(request, 400, { ok: false, error: "bad_payload" });
     }
 
     const vault = vaultIdFor(viewer.sub);
-    // Owner may update chat id (wrong id / new phone should not stay locked).
-    await bindChat(vault, chatId);
+    const savedChatId = await loadSavedChatId(vault);
+    if (!savedChatId) {
+      return json(request, 400, {
+        ok: false,
+        error: "chat_id_unset",
+        hint: "set_telegram_chat_id_in_settings",
+      });
+    }
+    // Client may echo the saved id; reject any other target (spam/SSRF-style abuse).
+    const clientChatId = String(body.chatId || "").trim();
+    if (clientChatId && clientChatId !== savedChatId) {
+      return json(request, 403, {
+        ok: false,
+        error: "chat_id_mismatch",
+        hint: "use_settings_telegram_chat_id",
+      });
+    }
+    await bindChat(vault, savedChatId);
 
     const payload: Record<string, unknown> = {
-      chat_id: chatId,
+      chat_id: savedChatId,
       text,
       disable_web_page_preview: true,
     };

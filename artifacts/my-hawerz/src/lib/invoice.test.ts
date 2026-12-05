@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import type { HourEvent } from "./hours.ts";
 import {
   buildInvoiceDoc,
+  estimateDayEarnings,
   estimateEventEarnings,
   formatInvoiceDuration,
   formatInvoiceHtml,
@@ -138,6 +139,32 @@ describe("estimateEventEarnings", () => {
     });
     assert.equal(est.total, 450 + 650 + 850 + 102.62);
     assert.equal(est.currency, "USD");
+  });
+});
+
+describe("estimateDayEarnings", () => {
+  it("uses travel rate for fly days and tiers for work days", () => {
+    const rates = invoiceRatesFromSettings({
+      invoiceDayRate: 650,
+      invoiceTravelRate: 225,
+      invoiceUnder10Rate: 450,
+      invoiceOver14Rate: 850,
+    });
+    const event = sampleEvent();
+    const travel = event.days.find((d) => d.flyIn)!;
+    const work = event.days.find((d) => !d.flyIn && !d.flyOut)!;
+    assert.equal(
+      estimateDayEarnings(travel, rates, {
+        now: new Date("2025-11-11T12:00:00.000Z"),
+      }),
+      225,
+    );
+    assert.equal(
+      estimateDayEarnings(work, rates, {
+        now: new Date("2025-11-11T12:00:00.000Z"),
+      }),
+      650,
+    );
   });
 });
 

@@ -169,8 +169,11 @@ function telegramErrorHint(status: number, error?: string): string {
   if (error === "chat_locked") {
     return "This vault is locked to another Telegram chat id";
   }
-  if (error === "missing_fields") {
+  if (error === "missing_fields" || error === "chat_id_unset") {
     return "Need Telegram chat id in Settings";
+  }
+  if (error === "chat_id_mismatch") {
+    return "Telegram chat id must match Settings — update it there, sync, retry";
   }
   if (error === "chat_not_found") {
     return "Telegram chat id not found — open your bot, tap Start, paste the numeric chat id";

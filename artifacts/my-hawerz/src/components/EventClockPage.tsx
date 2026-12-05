@@ -21,9 +21,11 @@ import {
   type HourEvent,
 } from "@/lib/hours";
 import {
+  estimateDayEarnings,
   estimateEventEarnings,
   formatMoneyShort,
   invoiceRatesFromSettings,
+  type InvoiceRates,
 } from "@/lib/invoice";
 import {
   effectiveTimeZone,
@@ -353,6 +355,7 @@ export function EventClockPage({
               open={open}
               now={now}
               timeZone={workTz}
+              rates={invoiceRatesFromSettings(tracker.settings)}
               tracker={tracker}
               onToggle={() => {
                 setOpenDayId(open ? null : day.id);
@@ -459,6 +462,7 @@ function DayCard({
   open,
   now,
   timeZone,
+  rates,
   tracker,
   onToggle,
   pendingCalendar,
@@ -468,6 +472,7 @@ function DayCard({
   open: boolean;
   now: Date;
   timeZone?: string | null;
+  rates: InvoiceRates;
   tracker: ReturnType<typeof useTonyHours>;
   onToggle: () => void;
   pendingCalendar: boolean;
@@ -476,6 +481,10 @@ function DayCard({
   const hours = useMemo(
     () => daySplit(day, now, timeZone),
     [day, now, timeZone],
+  );
+  const dayEarnings = useMemo(
+    () => estimateDayEarnings(day, rates, { now, timeZone }),
+    [day, rates, now, timeZone],
   );
   const past = isPastCalendarDay(day, now);
   const defaults = useMemo(
@@ -570,6 +579,14 @@ function DayCard({
             {hours.overtimeMs > 0
               ? ` · OT ${formatDuration(hours.overtimeMs)}`
               : ""}
+            {dayEarnings > 0 ? (
+              <>
+                {" · "}
+                <span className="font-semibold text-[var(--day)]">
+                  ~{formatMoneyShort(dayEarnings)}
+                </span>
+              </>
+            ) : null}
           </p>
         </div>
         <ChevronDown

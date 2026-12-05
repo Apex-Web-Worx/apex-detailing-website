@@ -219,6 +219,26 @@ export function estimateEventEarnings(
   return { total: doc.grandTotal, currency: doc.currency };
 }
 
+/** Approx $ for one day — travel flat rate, or hour-tier / per-day override. */
+export function estimateDayEarnings(
+  day: EventDay,
+  rates: InvoiceRates,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+  } = {},
+): number {
+  const travelRate = Math.max(0, Number(rates.travelRate) || 0);
+  if (day.flyIn || day.flyOut) return travelRate;
+  const now = opts.now ?? new Date();
+  const ms = dayWorkMs(day, now, opts.timeZone);
+  if (ms <= 0) return 0;
+  if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
+    return day.invoiceRate;
+  }
+  return workDayRateForHours(ms, rates);
+}
+
 function monthDayLabel(isoDate: string | null | undefined, fallbackIso?: string | null): string {
   const raw = (isoDate || fallbackIso || "").slice(0, 10);
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
