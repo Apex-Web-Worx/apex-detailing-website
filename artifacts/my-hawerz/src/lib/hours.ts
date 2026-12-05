@@ -583,3 +583,130 @@ export function summarizeSplit(split: HourSplit): string {
   }
   return parts.join(" · ");
 }
+
+function dayDateLabel(day: EventDay, timeZone?: string | null): string {
+  if (day.calendarDate) {
+    const d = parseLocalDate(day.calendarDate);
+    if (d) {
+      return d.toLocaleDateString(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+    }
+    return day.calendarDate;
+  }
+  if (day.startedAt) {
+    return new Date(day.startedAt).toLocaleDateString(undefined, {
+      timeZone: effectiveTimeZone(timeZone),
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  }
+  return "No date";
+}
+
+/**
+ * Plain-text client / ChatGPT report for an event: totals + per-day hours,
+ * regular (first 8h/day), OT, night, weekend, and travel (FLY IN / FLY OUT).
+ */
+export function formatEventClientReport(
+  event: HourEvent,
+  opts?: { now?: Date; timeZone?: string | null },
+): string {
+  const now = opts?.now ?? new Date();
+  const tz = effectiveTimeZone(
+    opts?.timeZone || event.workplaceTimeZone,
+  );
+  const place =
+    event.workplaceAddress?.trim() ||
+    event.workplaceName?.trim() ||
+    "Workplace";
+  const range =
+    event.rangeStart && event.rangeEnd
+      ? `${event.rangeStart} → ${event.rangeEnd}`
+      : null;
+  const totals = eventSplit(event, now, tz);
+  const workedDays = (event.days ?? []).filter(
+    (d) => d.startedAt || dayPhase(d) === "finished",
+  );
+  const travelIn = (event.days ?? []).filter((d) => d.flyIn);
+  const travelOut = (event.days ?? []).filter((d) => d.flyOut);
+
+  const lines: string[] = [
+    `Event hours report — ${event.name}`,
+    `Place: ${place}`,
+    `Timezone: ${tz}`,
+  ];
+  if (range) lines.push(`Dates: ${range}`);
+  lines.push(
+    "",
+    "TOTALS",
+    `• Total hours: ${formatDuration(totals.totalMs)} (${formatHoursDecimal(totals.totalMs)} h)`,
+    `• Regular (first ${OVERTIME_AFTER_HOURS}h per day, summed): ${formatDuration(totals.regularMs)} (${formatHoursDecimal(totals.regularMs)} h)`,
+    `• Overtime (past ${OVERTIME_AFTER_HOURS}h/day): ${formatDuration(totals.overtimeMs)} (${formatHoursDecimal(totals.overtimeMs)} h)`,
+    `• Day hours (6am–10pm): ${formatDuration(totals.dayMs)} (${formatHoursDecimal(totals.dayMs)} h)`,
+    `• Night hours (10pm–6am): ${formatDuration(totals.nightMs)} (${formatHoursDecimal(totals.nightMs)} h)`,
+    `• Weekday hours: ${formatDuration(totals.weekdayMs)} (${formatHoursDecimal(totals.weekdayMs)} h)`,
+    `• Weekend hours: ${formatDuration(totals.weekendMs)} (${formatHoursDecimal(totals.weekendMs)} h)`,
+  );
+
+  if (travelIn.length || travelOut.length) {
+    lines.push("", "TRAVEL");
+    if (travelIn.length) {
+      lines.push(
+        `• Fly in: ${travelIn.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
+    if (travelOut.length) {
+      lines.push(
+        `• Fly out: ${travelOut.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
+  }
+
+  lines.push("", "BY DAY");
+  if (workedDays.length === 0) {
+    lines.push("• No clocked days yet.");
+  } else {
+    for (const day of event.days ?? []) {
+      const phase = dayPhase(day);
+      if (phase === "ready" && !day.startedAt) {
+        const tags = flyTags(day);
+        lines.push(
+          `• ${day.name} — ${dayDateLabel(day, tz)} — not clocked${
+            tags.length ? ` [${tags.join(", ")}]` : ""
+          }`,
+        );
+        continue;
+      }
+      const split = daySplit(day, now, tz);
+      const tags = flyTags(day);
+      const tagStr = tags.length ? ` [${tags.join(", ")}]` : "";
+      const status =
+        phase === "running" ? " (live)" : phase === "finished" ? "" : "";
+      lines.push(
+        `• ${day.name} — ${dayDateLabel(day, tz)}${tagStr}${status}`,
+        `  Total ${formatDuration(split.totalMs)} (${formatHoursDecimal(split.totalMs)} h) · Regular ${formatDuration(split.regularMs)} · OT ${formatDuration(split.overtimeMs)}`,
+        `  Day ${formatDuration(split.dayMs)} · Night ${formatDuration(split.nightMs)} · Weekday ${formatDuration(split.weekdayMs)} · Weekend ${formatDuration(split.weekendMs)}`,
+      );
+    }
+  }
+
+  lines.push(
+    "",
+    "Notes for client / ChatGPT:",
+    "- Regular hours = first 8 hours of each continuous day/shift.",
+    "- Overtime = time past 8 hours on that same day/shift.",
+    "- Night band = 10:00 PM–6:00 AM in the event timezone.",
+    "- Weekend = Saturday and Sunday in the event timezone.",
+    "- FLY IN / FLY OUT mark travel days.",
+    "",
+    "Please turn this into a clear client-facing hours email or invoice note.",
+  );
+
+  return lines.join("\n");
+}

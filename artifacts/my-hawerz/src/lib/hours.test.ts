@@ -161,6 +161,69 @@ describe("nextSplitBoundary", () => {
   });
 });
 
+describe("formatEventClientReport", () => {
+  it("includes regular, OT, night, weekend, and travel", async () => {
+    const { formatEventClientReport } = await import("./hours.ts");
+    const event = {
+      id: "ev_1",
+      name: "Date With Destiny",
+      workplaceName: "West Palm Beach",
+      workplaceAddress: "West Palm Beach, FL",
+      workplaceLat: null,
+      workplaceLng: null,
+      workplaceTimeZone: "America/New_York",
+      workplaceRadiusMeters: null,
+      rangeStart: "2026-12-04",
+      rangeEnd: "2026-12-05",
+      activeDayId: null,
+      placeholderSyncedAt: null,
+      days: [
+        {
+          id: "d1",
+          name: "Day 1 · Dec 4",
+          calendarDate: "2026-12-04",
+          flyIn: true,
+          flyOut: false,
+          // Fri 9am–7pm EST = 14:00–24:00Z → 10h, OT 2h, all weekday day
+          startedAt: "2026-12-04T14:00:00.000Z",
+          endedAt: "2026-12-05T00:00:00.000Z",
+          scheduledStartAt: null,
+          scheduledEndAt: null,
+          source: "manual" as const,
+          alertedHours: [],
+          alertNonce: null,
+        },
+        {
+          id: "d2",
+          name: "Day 2 · Dec 5",
+          calendarDate: "2026-12-05",
+          flyIn: false,
+          flyOut: true,
+          // Sat 10am–2pm EST
+          startedAt: "2026-12-05T15:00:00.000Z",
+          endedAt: "2026-12-05T19:00:00.000Z",
+          scheduledStartAt: null,
+          scheduledEndAt: null,
+          source: "manual" as const,
+          alertedHours: [],
+          alertNonce: null,
+        },
+      ],
+    };
+    const text = formatEventClientReport(event as any, {
+      timeZone: "America/New_York",
+    });
+    assert.match(text, /Date With Destiny/);
+    assert.match(text, /Regular \(first 8h per day/);
+    assert.match(text, /Overtime/);
+    assert.match(text, /Night hours/);
+    assert.match(text, /Weekend hours/);
+    assert.match(text, /Fly in:.*Day 1/);
+    assert.match(text, /Fly out:.*Day 2/);
+    assert.match(text, /Please turn this into a clear client-facing/);
+  });
+});
+
 describe("formatDuration", () => {
   it("formats hours, minutes, and short seconds", () => {
     assert.equal(formatDuration(90 * 60_000), "1h 30m");

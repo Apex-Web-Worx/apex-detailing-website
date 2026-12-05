@@ -1,6 +1,7 @@
 import { ArrowLeft, ChevronDown, Play, Settings, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { BrandMark } from "@/components/BrandMark";
+import { EventClientReport } from "@/components/EventClientReport";
 import { HourMeter } from "@/components/HourMeter";
 import { RangeCalendar } from "@/components/RangeCalendar";
 import { useNow } from "@/hooks/useNow";
@@ -305,6 +306,10 @@ export function EventClockPage({
       </ul>
 
       <HourMeter label="Event total" split={eventHours} compact />
+
+      <div className="mt-4">
+        <EventClientReport event={event} now={now} timeZone={workTz} />
+      </div>
     </div>
   );
 }
