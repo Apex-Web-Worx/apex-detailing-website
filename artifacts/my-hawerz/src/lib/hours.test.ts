@@ -538,6 +538,82 @@ describe("mergeAppStates telegram chat id", () => {
 });
 
 
+describe("merge prefers live clock over geo false-stop", () => {
+  it("keeps running when cloud finished via geo with same start", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+
+    const baseSettings = {
+      workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "",
+      cloudSyncKey: "",
+    };
+
+    const run = {
+      id: "day_1",
+      name: "Day 1",
+      calendarDate: "2026-12-04",
+      flyIn: false,
+      flyOut: false,
+      startedAt: "2026-12-04T14:00:00.000Z",
+      endedAt: null as string | null,
+      scheduledStartAt: null,
+      scheduledEndAt: null,
+      source: "manual" as const,
+      alertedHours: [] as number[],
+      alertNonce: null,
+    };
+    const stopped = {
+      ...run,
+      endedAt: "2026-12-04T20:00:00.000Z",
+      source: "geo" as const,
+    };
+
+    const mkEvent = (day: typeof run) => ({
+      id: "ev_1",
+      name: "Destiny",
+      workplaceName: "Workplace",
+      workplaceAddress: null,
+      workplaceLat: null,
+      workplaceLng: null,
+      workplaceTimeZone: null,
+      workplaceRadiusMeters: null,
+      days: [day],
+      rangeStart: null,
+      rangeEnd: null,
+      activeDayId: day.id,
+      placeholderSyncedAt: null,
+    });
+
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(run)],
+      activeEventId: "ev_1",
+      activeDayId: "day_1",
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(stopped)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, null);
+    assert.equal(merged.events[0]?.days[0]?.source, "manual");
+  });
+});
+
 describe("mergeStateNonDestructive server guard parity", () => {
   it("client merge keeps events when one side is stale/missing", async () => {
     const { mergeAppStates } = await import("./mergeState");

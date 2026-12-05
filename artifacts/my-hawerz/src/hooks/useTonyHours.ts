@@ -62,9 +62,8 @@ export type TrackerStatus =
   | "denied"
   | "error";
 
-/** Fixed geofence dwell times (no longer exposed in settings). */
+/** Fixed geofence dwell for auto clock-in (no longer exposed in settings). */
 const ENTER_GRACE_MS = 60_000;
-const EXIT_GRACE_MS = 180_000;
 
 function applyCalendarSync(
   event: HourEvent,
@@ -1710,7 +1709,6 @@ export function useTonyHours() {
 
         const now = Date.now();
         const enterMs = ENTER_GRACE_MS;
-        const exitMs = EXIT_GRACE_MS;
         const phase = dayPhase(day);
 
         if (inside) {
@@ -1721,12 +1719,11 @@ export function useTonyHours() {
             insideSinceRef.current = now;
           }
         } else {
+          // Never auto clock-out from geo: desktop/web GPS is often wrong and
+          // with phone+web both open it was stopping the live day then syncing
+          // DONE to the other device. Clock out is manual / schedule only.
           insideSinceRef.current = null;
-          if (!outsideSinceRef.current) outsideSinceRef.current = now;
-          if (phase === "running" && now - outsideSinceRef.current >= exitMs) {
-            stopClock(focus.id, dayId, { source: "geo", allowPopup: false });
-            outsideSinceRef.current = now;
-          }
+          outsideSinceRef.current = now;
         }
       },
       (err) => {
@@ -1737,12 +1734,7 @@ export function useTonyHours() {
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [
-    state.settings.geoTrackingEnabled,
-    geoFocusEventId,
-    startClock,
-    stopClock,
-  ]);
+  }, [state.settings.geoTrackingEnabled, geoFocusEventId, startClock]);
 
   const totals = useMemo(() => sumSplits(weekEvents), [weekEvents]);
 

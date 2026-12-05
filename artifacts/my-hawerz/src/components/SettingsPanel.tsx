@@ -43,10 +43,14 @@ export function SettingsPanel({
 
       <div className="space-y-3">
         <Toggle
-          label="Auto-track by location"
+          label="Auto clock-in when I arrive (location)"
           checked={settings.geoTrackingEnabled}
           onChange={(geoTrackingEnabled) => onChange({ geoTrackingEnabled })}
         />
+        <p className="text-[11px] leading-snug text-[var(--muted)] -mt-2">
+          Starts the day when you’re at the place — never clocks you out.
+          Clock out yourself (or use max hours / midnight safety nets below).
+        </p>
         <Toggle
           label="Calendar: planned block on Build days, timed hours when a day finishes"
           checked={settings.autoAddToCalendar}

@@ -7,13 +7,36 @@ function dayScore(day: EventDay): number {
   if (day.startedAt) score += 2;
   if (day.endedAt) score += 2;
   const phase = dayPhase(day);
+  // Prefer an intentional finish over a live clock so phone/desktop converge
+  // after Clock out — but see preferDay for geo false-stops.
   if (phase === "running") score += 3;
-  if (phase === "finished") score += 1;
+  if (phase === "finished") score += 4;
   score += (day.alertedHours?.length ?? 0) * 0.1;
   return score;
 }
 
 function preferDay(a: EventDay, b: EventDay): EventDay {
+  const aPhase = dayPhase(a);
+  const bPhase = dayPhase(b);
+  // Ignore geo auto-stops when the other device is still running the same start.
+  if (
+    aPhase === "running" &&
+    bPhase === "finished" &&
+    b.source === "geo" &&
+    a.startedAt &&
+    a.startedAt === b.startedAt
+  ) {
+    return a;
+  }
+  if (
+    bPhase === "running" &&
+    aPhase === "finished" &&
+    a.source === "geo" &&
+    b.startedAt &&
+    a.startedAt === b.startedAt
+  ) {
+    return b;
+  }
   const sa = dayScore(a);
   const sb = dayScore(b);
   if (sa !== sb) return sa >= sb ? a : b;
