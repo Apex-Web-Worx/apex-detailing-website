@@ -15,6 +15,7 @@ function day(partial: Partial<EventDay> & { id: string }): EventDay {
     flyIn: false,
     flyOut: false,
     show: false,
+    prep: false,
     loadOut: false,
     startedAt: partial.startedAt ?? null,
     endedAt: partial.endedAt ?? null,
@@ -113,7 +114,7 @@ describe("estimateVirtualDayEarnings exclusions", () => {
     endedAt: "2026-12-02T21:00:00.000Z",
   } as const;
 
-  it("fly in / fly out / load out → $0 (show still counts)", () => {
+  it("fly in / fly out / load out / prep → $0 (show still counts)", () => {
     const tz = { timeZone: "America/New_York" };
     assert.equal(
       estimateVirtualDayEarnings(day({ id: "fi", ...clocked, flyIn: true }), tz),
@@ -131,6 +132,10 @@ describe("estimateVirtualDayEarnings exclusions", () => {
         day({ id: "lo", ...clocked, loadOut: true }),
         tz,
       ),
+      0,
+    );
+    assert.equal(
+      estimateVirtualDayEarnings(day({ id: "pr", ...clocked, prep: true }), tz),
       0,
     );
     assert.equal(

@@ -176,8 +176,8 @@ export function estimateVirtualDayEarnings(
   day: EventDay,
   opts: { now?: Date; timeZone?: string | null } = {},
 ): number {
-  // Travel / logistics days are not on the virtual rate card.
-  if (day.flyIn || day.flyOut || day.loadOut) return 0;
+  // Travel / logistics / prep days are not on the virtual rate card.
+  if (day.flyIn || day.flyOut || day.loadOut || day.prep) return 0;
   if (!day.startedAt) return 0;
   const now = opts.now ?? new Date();
   const tz = opts.timeZone;

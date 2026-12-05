@@ -531,6 +531,7 @@ export function useTonyHours() {
         flyIn?: boolean;
         flyOut?: boolean;
         show?: boolean;
+        prep?: boolean;
         loadOut?: boolean;
       },
     ) => {

@@ -184,6 +184,7 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
     flyIn: Boolean(richer.flyIn) || Boolean(leaner.flyIn),
     flyOut: Boolean(richer.flyOut) || Boolean(leaner.flyOut),
     show: Boolean(richer.show) || Boolean(leaner.show),
+    prep: Boolean(richer.prep) || Boolean(leaner.prep),
     loadOut: Boolean(richer.loadOut) || Boolean(leaner.loadOut),
     source: richer.source || leaner.source,
     resetAt: richer.resetAt || leaner.resetAt || null,

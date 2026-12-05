@@ -42,6 +42,8 @@ export type EventDay = {
   flyOut?: boolean;
   /** Performance / show day badge. */
   show?: boolean;
+  /** Prep day — not virtual-billable. */
+  prep?: boolean;
   /** Load-out day — not virtual-billable. */
   loadOut?: boolean;
   startedAt: string | null;
@@ -266,6 +268,7 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
     flyIn: partial.flyIn ?? false,
     flyOut: partial.flyOut ?? false,
     show: partial.show ?? false,
+    prep: partial.prep ?? false,
     loadOut: partial.loadOut ?? false,
     startedAt: partial.startedAt ?? null,
     endedAt: partial.endedAt ?? null,
@@ -368,9 +371,10 @@ export function makeDaysFromRange(
 
 export function flyTags(day: EventDay): string[] {
   const tags: string[] = [];
+  if (day.show) tags.push("SHOW");
+  if (day.prep) tags.push("PREP");
   if (day.flyIn) tags.push("FLY IN");
   if (day.flyOut) tags.push("FLY OUT");
-  if (day.show) tags.push("SHOW");
   if (day.loadOut) tags.push("LOAD OUT");
   return tags;
 }
@@ -658,6 +662,7 @@ export function formatEventClientReport(
   const travelIn = (event.days ?? []).filter((d) => d.flyIn);
   const travelOut = (event.days ?? []).filter((d) => d.flyOut);
   const showDays = (event.days ?? []).filter((d) => d.show);
+  const prepDays = (event.days ?? []).filter((d) => d.prep);
   const loadOutDays = (event.days ?? []).filter((d) => d.loadOut);
 
   const lines: string[] = [
@@ -682,12 +687,18 @@ export function formatEventClientReport(
     travelIn.length ||
     travelOut.length ||
     showDays.length ||
+    prepDays.length ||
     loadOutDays.length
   ) {
     lines.push("", "DAY TAGS");
     if (showDays.length) {
       lines.push(
         `• Show: ${showDays.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
+    if (prepDays.length) {
+      lines.push(
+        `• Prep: ${prepDays.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
       );
     }
     if (travelIn.length) {
@@ -742,7 +753,7 @@ export function formatEventClientReport(
     "- Overtime = time past 8 hours on that same day/shift.",
     "- Night band = 10:00 PM–6:00 AM in the event timezone.",
     "- Weekend = Saturday and Sunday in the event timezone.",
-    "- SHOW / FLY IN / FLY OUT / LOAD OUT mark day tags (fly & load-out skip virtual approx).",
+    "- SHOW / PREP / FLY IN / FLY OUT / LOAD OUT mark day tags (prep, fly & load-out skip virtual approx).",
     "",
     "Please turn this into a clear client-facing hours email or invoice note.",
   );

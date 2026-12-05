@@ -673,6 +673,7 @@ function mergeDayRecords(
     flyIn: Boolean(a.flyIn) || Boolean(b.flyIn),
     flyOut: Boolean(a.flyOut) || Boolean(b.flyOut),
     show: Boolean(a.show) || Boolean(b.show),
+    prep: Boolean(a.prep) || Boolean(b.prep),
     loadOut: Boolean(a.loadOut) || Boolean(b.loadOut),
     alertedHours: [
       ...new Set([

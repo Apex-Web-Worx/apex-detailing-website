@@ -12,6 +12,12 @@
   --live: #45d59a;
   --ot: #ff8a65;
   --danger: #ff6b7a;
+  /* Day-tag pills — each label gets its own hue */
+  --tag-show: #45d59a;
+  --tag-prep: #e879a9;
+  --tag-fly-in: #5eb0ff;
+  --tag-fly-out: #ffb347;
+  --tag-load-out: #ff8a65;
   --brand: #f5f7fb;
   font-family: "Figtree", sans-serif;
   color: var(--ink);

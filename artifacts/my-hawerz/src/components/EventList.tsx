@@ -92,6 +92,7 @@ export function EventList({
                     {event.days.length}d
                     {done ? ` · ${done} done` : ""}
                     {travelBits.includes("SHOW") ? " · SHOW" : ""}
+                    {travelBits.includes("PREP") ? " · PREP" : ""}
                     {travelBits.includes("FLY IN") ? " · IN" : ""}
                     {travelBits.includes("FLY OUT") ? " · OUT" : ""}
                     {travelBits.includes("LOAD OUT") ? " · LOAD" : ""}

@@ -33,7 +33,7 @@ export function EventClientReport({
   if (!hasHours) return null;
 
   const travelDays = (event.days ?? []).filter(
-    (d) => d.flyIn || d.flyOut || d.show || d.loadOut,
+    (d) => d.flyIn || d.flyOut || d.show || d.prep || d.loadOut,
   );
   const finished = phase === "finished";
 
@@ -124,6 +124,7 @@ export function EventClientReport({
             .map((d) => {
               const tags = [
                 d.show ? "SHOW" : null,
+                d.prep ? "PREP" : null,
                 d.flyIn ? "FLY IN" : null,
                 d.flyOut ? "FLY OUT" : null,
                 d.loadOut ? "LOAD OUT" : null,

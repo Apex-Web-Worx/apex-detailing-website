@@ -583,22 +583,27 @@ function DayCard({
               {phase === "ready" && past ? "Past" : phaseLabel(phase)}
             </span>
             {day.show ? (
-              <span className="rounded-md bg-[var(--live)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--live)]">
+              <span className="rounded-md bg-[var(--tag-show)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--tag-show)]">
                 Show
               </span>
             ) : null}
+            {day.prep ? (
+              <span className="rounded-md bg-[var(--tag-prep)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--tag-prep)]">
+                Prep
+              </span>
+            ) : null}
             {day.flyIn ? (
-              <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--day)]">
+              <span className="rounded-md bg-[var(--tag-fly-in)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--tag-fly-in)]">
                 Fly in
               </span>
             ) : null}
             {day.flyOut ? (
-              <span className="rounded-md bg-[var(--night)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--night)]">
+              <span className="rounded-md bg-[var(--tag-fly-out)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--tag-fly-out)]">
                 Fly out
               </span>
             ) : null}
             {day.loadOut ? (
-              <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--muted)]">
+              <span className="rounded-md bg-[var(--tag-load-out)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--tag-load-out)]">
                 Load out
               </span>
             ) : null}
@@ -671,7 +676,7 @@ function DayCard({
             />
           </label>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <button
               type="button"
               onClick={() =>
@@ -679,7 +684,7 @@ function DayCard({
               }
               className={`tap min-h-11 rounded-xl text-sm font-bold tracking-wide ${
                 day.show
-                  ? "bg-[var(--live)] text-[#041018]"
+                  ? "bg-[var(--tag-show)] text-[#041018]"
                   : "border border-[var(--line)] text-[var(--muted)]"
               }`}
             >
@@ -688,17 +693,15 @@ function DayCard({
             <button
               type="button"
               onClick={() =>
-                tracker.setDayTravel(event.id, day.id, {
-                  loadOut: !day.loadOut,
-                })
+                tracker.setDayTravel(event.id, day.id, { prep: !day.prep })
               }
               className={`tap min-h-11 rounded-xl text-sm font-bold tracking-wide ${
-                day.loadOut
-                  ? "bg-white/25 text-[var(--text)]"
+                day.prep
+                  ? "bg-[var(--tag-prep)] text-[#1a0610]"
                   : "border border-[var(--line)] text-[var(--muted)]"
               }`}
             >
-              LOAD OUT
+              PREP
             </button>
             <button
               type="button"
@@ -707,7 +710,7 @@ function DayCard({
               }
               className={`tap min-h-11 rounded-xl text-sm font-bold tracking-wide ${
                 day.flyIn
-                  ? "bg-[var(--day)] text-[#041018]"
+                  ? "bg-[var(--tag-fly-in)] text-[#041018]"
                   : "border border-[var(--line)] text-[var(--muted)]"
               }`}
             >
@@ -722,11 +725,26 @@ function DayCard({
               }
               className={`tap min-h-11 rounded-xl text-sm font-bold tracking-wide ${
                 day.flyOut
-                  ? "bg-[var(--night)] text-[#1a1200]"
+                  ? "bg-[var(--tag-fly-out)] text-[#1a1200]"
                   : "border border-[var(--line)] text-[var(--muted)]"
               }`}
             >
               FLY OUT
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                tracker.setDayTravel(event.id, day.id, {
+                  loadOut: !day.loadOut,
+                })
+              }
+              className={`tap min-h-11 rounded-xl text-sm font-bold tracking-wide ${
+                day.loadOut
+                  ? "bg-[var(--tag-load-out)] text-[#1a0a06]"
+                  : "border border-[var(--line)] text-[var(--muted)]"
+              }`}
+            >
+              LOAD OUT
             </button>
           </div>
 
