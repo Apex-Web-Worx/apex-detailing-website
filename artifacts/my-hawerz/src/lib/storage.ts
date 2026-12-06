@@ -20,7 +20,6 @@ export type { InvoiceClient, InvoiceLogoStyle };
 
 export type AppSettings = {
   workplace: Workplace;
-  geoTrackingEnabled: boolean;
   autoAddToCalendar: boolean;
   autoDownloadIcs: boolean;
   /** Auto clock-out after this many hours if you forget (0 = off). */
@@ -277,7 +276,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
     // Empty → use the phone’s timezone until a city/address is picked.
     timeZone: "",
   },
-  geoTrackingEnabled: true,
   autoAddToCalendar: true,
   autoDownloadIcs: false,
   /** 0 = never auto clock-out from max hours (long Destiny days stay live). */

@@ -144,12 +144,6 @@ export function EventClockPage({
   const [showCal, setShowCal] = useState(!event.rangeStart);
   const [showTools, setShowTools] = useState(false);
 
-  const setGeoFocus = tracker.setGeoFocusEventId;
-  useEffect(() => {
-    setGeoFocus(event.id);
-    return () => setGeoFocus(null);
-  }, [event.id, setGeoFocus]);
-
   useEffect(() => {
     if (event.rangeStart) setRangeStart(event.rangeStart);
     if (event.rangeEnd) setRangeEnd(event.rangeEnd);
@@ -194,7 +188,7 @@ export function EventClockPage({
 
   return (
     <div className="safe-pad relative mx-auto min-h-[100dvh] max-w-lg px-3 pb-8 pt-2 md:max-w-2xl">
-      <div className="sticky top-0 z-20 -mx-3 mb-3 border-b border-[var(--line)] bg-[var(--bg-0)]/92 px-3 py-2 backdrop-blur-md">
+      <div className="sticky top-[env(safe-area-inset-top)] z-20 -mx-3 mb-3 border-b border-[var(--line)] bg-[var(--bg-0)]/95 px-3 py-2 backdrop-blur-md">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -218,12 +212,12 @@ export function EventClockPage({
             <span className="w-11" />
           )}
         </div>
-        <div className="mt-1.5 flex items-end justify-between gap-2">
+        <div className="mt-1.5 min-w-0">
           <div className="min-w-0">
-            <h1 className="font-display truncate text-xl leading-tight tracking-tight sm:text-[1.65rem]">
+            <h1 className="font-display break-words text-xl leading-tight tracking-tight sm:text-[1.65rem]">
               {event.name}
             </h1>
-            <p className="mt-0.5 truncate text-[11px] text-[var(--muted)]">
+            <p className="mt-0.5 break-words text-[11px] text-[var(--muted)]">
               {[
                 cityLabel,
                 distanceLabel ? `${distanceLabel} away` : null,
@@ -233,8 +227,8 @@ export function EventClockPage({
                 .join(" · ")}
             </p>
           </div>
-          <div className="shrink-0 text-right">
-            <div className="flex flex-wrap items-end justify-end gap-3">
+          <div className="mt-2">
+            <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
               <div>
                 <p className="font-mono-num text-lg font-semibold leading-none">
                   {formatDuration(eventHours.totalMs)}

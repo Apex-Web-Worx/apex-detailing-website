@@ -44,7 +44,6 @@ function emptyVaultPayload(): Record<string, unknown> {
         radiusMeters: 120,
         timeZone: "",
       },
-      geoTrackingEnabled: true,
       autoAddToCalendar: true,
       autoDownloadIcs: false,
       autoStopMaxHours: 0,

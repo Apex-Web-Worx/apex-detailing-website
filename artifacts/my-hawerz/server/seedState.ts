@@ -34,7 +34,6 @@ export function buildDestinySeed(now = new Date()): SeedPayload {
         radiusMeters: 120,
         timeZone: "",
       },
-      geoTrackingEnabled: true,
       autoAddToCalendar: true,
       autoDownloadIcs: false,
       autoStopMaxHours: 0,

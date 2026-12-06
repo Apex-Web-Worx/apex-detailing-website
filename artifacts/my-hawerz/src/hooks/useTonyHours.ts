@@ -12,7 +12,6 @@ import {
   shouldUseCalendarSheet,
 } from "@/lib/calendar";
 import {
-  isInsideWorkplace,
   readCurrentPosition,
   type GeoFix,
 } from "@/lib/geo";
@@ -27,7 +26,6 @@ import {
   makeDaysFromRange,
   newEventId,
   sumSplits,
-  workplaceForEvent,
   type EventDay,
   type EventPlaceInput,
   type HourEvent,
@@ -62,17 +60,6 @@ import {
   type AppState,
 } from "@/lib/storage";
 import { ensureEndAfterStart } from "@/lib/tz";
-
-export type TrackerStatus =
-  | "idle"
-  | "locating"
-  | "inside"
-  | "outside"
-  | "denied"
-  | "error";
-
-/** Fixed geofence dwell for auto clock-in (no longer exposed in settings). */
-const ENTER_GRACE_MS = 60_000;
 
 function applyCalendarSync(
   event: HourEvent,
@@ -127,7 +114,6 @@ function patchDay(
 
 export function useTonyHours() {
   const [state, setState] = useState<AppState>(() => loadState());
-  const [status, setStatus] = useState<TrackerStatus>("idle");
   const [fix, setFix] = useState<GeoFix | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [pendingCalendar, setPendingCalendar] = useState<{
@@ -147,10 +133,6 @@ export function useTonyHours() {
     dayName: string;
     hours: number;
   } | null>(null);
-  const [geoFocusEventId, setGeoFocusEventId] = useState<string | null>(null);
-
-  const insideSinceRef = useRef<number | null>(null);
-  const outsideSinceRef = useRef<number | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const cloudVersionRef = useRef(0);
@@ -1521,7 +1503,6 @@ export function useTonyHours() {
 
   /** Pin the focused event’s place to the current GPS fix. */
   const pinEventPlaceHere = useCallback(async (eventId: string) => {
-    setStatus("locating");
     try {
       const here = await readCurrentPosition();
       setFix(here);
@@ -1557,14 +1538,12 @@ export function useTonyHours() {
             : e,
         ),
       }));
-      setStatus("inside");
       setMessage(
         timeZone
           ? `Event place pinned — times use ${timeZone}`
           : "Event place pinned to your current location",
       );
     } catch (err) {
-      setStatus("error");
       setMessage(err instanceof Error ? err.message : "Location failed");
     }
   }, []);
@@ -1951,75 +1930,6 @@ export function useTonyHours() {
     );
   }, []);
 
-  // Geo acts on focused event's active day
-  useEffect(() => {
-    if (!state.settings.geoTrackingEnabled || !geoFocusEventId) {
-      if (!geoFocusEventId) setStatus("idle");
-      return;
-    }
-    if (!navigator.geolocation) {
-      setStatus("error");
-      return;
-    }
-
-    setStatus((s) => (s === "denied" || s === "error" ? s : "locating"));
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const nextFix: GeoFix = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracyMeters: pos.coords.accuracy,
-          timestamp: pos.timestamp,
-        };
-        setFix(nextFix);
-
-        const focusEvent = stateRef.current.events.find(
-          (e) => e.id === geoFocusEventId,
-        );
-        if (!focusEvent) return;
-        const workplace = workplaceForEvent(
-          focusEvent,
-          stateRef.current.settings.workplace,
-        );
-        const inside = isInsideWorkplace(nextFix, workplace);
-        setStatus(inside ? "inside" : "outside");
-
-        const focus = stateRef.current.events.find(
-          (e) => e.id === geoFocusEventId,
-        );
-        const dayId = focus?.activeDayId ?? focus?.days[0]?.id;
-        const day = focus?.days.find((d) => d.id === dayId);
-        if (!focus || !day || !dayId) return;
-
-        const now = Date.now();
-        const enterMs = ENTER_GRACE_MS;
-        const phase = dayPhase(day);
-
-        if (inside) {
-          outsideSinceRef.current = null;
-          if (!insideSinceRef.current) insideSinceRef.current = now;
-          if (phase === "ready" && now - insideSinceRef.current >= enterMs) {
-            startClock(focus.id, dayId, { source: "geo" });
-            insideSinceRef.current = now;
-          }
-        } else {
-          // Never auto clock-out from geo: desktop/web GPS is often wrong and
-          // with phone+web both open it was stopping the live day then syncing
-          // DONE to the other device. Clock out is manual / schedule only.
-          insideSinceRef.current = null;
-          outsideSinceRef.current = now;
-        }
-      },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) setStatus("denied");
-        else setStatus("error");
-      },
-      { enableHighAccuracy: true, maximumAge: 10_000, timeout: 25_000 },
-    );
-
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, [state.settings.geoTrackingEnabled, geoFocusEventId, startClock]);
-
   const totals = useMemo(() => sumSplits(weekEvents), [weekEvents]);
 
   const pendingCalendarEvent = useMemo(() => {
@@ -2049,7 +1959,6 @@ export function useTonyHours() {
     weekEvents,
     activeEvent,
     activeDay,
-    status,
     fix,
     message,
     totals,
@@ -2087,7 +1996,6 @@ export function useTonyHours() {
     purgeCalendarEntries,
     updateFinishedHours,
     clearFinishedDay,
-    setGeoFocusEventId,
     syncNow,
     clearMessage: () => setMessage(null),
     dismissPendingCalendar: () => setPendingCalendar(null),
