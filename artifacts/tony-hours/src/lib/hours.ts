@@ -1,0 +1,204 @@
+/** Night window: 10:00 PM → 6:00 AM (local time). Weekend = Saturday + Sunday. */
+
+export const NIGHT_START_HOUR = 22;
+export const NIGHT_END_HOUR = 6;
+
+export type HourSplit = {
+  totalMs: number;
+  /** 6:00 AM – 10:00 PM */
+  dayMs: number;
+  /** 10:00 PM – 6:00 AM */
+  nightMs: number;
+  /** Saturday + Sunday (any hour) */
+  weekendMs: number;
+  /** Monday – Friday (any hour) */
+  weekdayMs: number;
+  weekdayDayMs: number;
+  weekdayNightMs: number;
+  weekendDayMs: number;
+  weekendNightMs: number;
+};
+
+export type HourEvent = {
+  id: string;
+  /** e.g. "date with Destiny" or workplace name */
+  name: string;
+  workplaceName: string;
+  startedAt: string;
+  endedAt: string | null;
+  source: "geo" | "manual" | "planned";
+  calendarSyncedAt?: string | null;
+};
+
+/** @deprecated use HourEvent */
+export type WorkSession = HourEvent;
+
+function emptySplit(): HourSplit {
+  return {
+    totalMs: 0,
+    dayMs: 0,
+    nightMs: 0,
+    weekendMs: 0,
+    weekdayMs: 0,
+    weekdayDayMs: 0,
+    weekdayNightMs: 0,
+    weekendDayMs: 0,
+    weekendNightMs: 0,
+  };
+}
+
+function localParts(d: Date) {
+  return {
+    y: d.getFullYear(),
+    m: d.getMonth(),
+    day: d.getDate(),
+    h: d.getHours(),
+    min: d.getMinutes(),
+    s: d.getSeconds(),
+    ms: d.getMilliseconds(),
+  };
+}
+
+/** True when local clock is inside the night band [22:00, 06:00). */
+export function isNightHour(date: Date): boolean {
+  const h = date.getHours();
+  return h >= NIGHT_START_HOUR || h < NIGHT_END_HOUR;
+}
+
+/** Saturday (6) or Sunday (0). */
+export function isWeekend(date: Date): boolean {
+  const day = date.getDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * Split a continuous interval into day / night / weekend buckets by walking
+ * local-time boundaries (midnight, 6am, 10pm).
+ *
+ * Example: Fri 9:00 AM → Sat 1:00 AM
+ *   total 16h · day 13h (9am–10pm) · night 3h (10pm–1am)
+ *   weekday 15h · weekend 1h (Sat 12am–1am)
+ */
+export function splitHours(start: Date, end: Date): HourSplit {
+  if (end.getTime() <= start.getTime()) return emptySplit();
+
+  let cursor = new Date(start.getTime());
+  const acc = emptySplit();
+
+  while (cursor.getTime() < end.getTime()) {
+    const night = isNightHour(cursor);
+    const weekend = isWeekend(cursor);
+    const nextBoundary = nextSplitBoundary(cursor);
+    const sliceEnd = Math.min(nextBoundary.getTime(), end.getTime());
+    const slice = sliceEnd - cursor.getTime();
+
+    if (night) acc.nightMs += slice;
+    else acc.dayMs += slice;
+
+    if (weekend) {
+      acc.weekendMs += slice;
+      if (night) acc.weekendNightMs += slice;
+      else acc.weekendDayMs += slice;
+    } else {
+      acc.weekdayMs += slice;
+      if (night) acc.weekdayNightMs += slice;
+      else acc.weekdayDayMs += slice;
+    }
+
+    cursor = new Date(sliceEnd);
+  }
+
+  acc.totalMs = acc.dayMs + acc.nightMs;
+  return acc;
+}
+
+/** Next local midnight, 06:00, or 22:00 strictly after `from`. */
+export function nextSplitBoundary(from: Date): Date {
+  const p = localParts(from);
+  const candidates: Date[] = [];
+
+  for (const dayOffset of [0, 1]) {
+    for (const hour of [0, NIGHT_END_HOUR, NIGHT_START_HOUR]) {
+      const d = new Date(p.y, p.m, p.day + dayOffset, hour, 0, 0, 0);
+      if (d.getTime() > from.getTime()) candidates.push(d);
+    }
+  }
+
+  candidates.sort((a, b) => a.getTime() - b.getTime());
+  return candidates[0]!;
+}
+
+/** @deprecated alias — prefer nextSplitBoundary */
+export function nextBandBoundary(from: Date): Date {
+  return nextSplitBoundary(from);
+}
+
+export function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours === 0 && minutes === 0) return `${seconds}s`;
+  if (hours === 0) {
+    return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
+  }
+  if (minutes === 0) return `${hours}h`;
+  return `${hours}h ${minutes}m`;
+}
+
+export function formatHoursDecimal(ms: number): string {
+  return (ms / 3_600_000).toFixed(2);
+}
+
+export function eventSplit(event: HourEvent, now = new Date()): HourSplit {
+  const start = new Date(event.startedAt);
+  const end = event.endedAt ? new Date(event.endedAt) : now;
+  return splitHours(start, end);
+}
+
+/** @deprecated use eventSplit */
+export function sessionSplit(session: HourEvent, now = new Date()): HourSplit {
+  return eventSplit(session, now);
+}
+
+export function sumSplits(events: HourEvent[], now = new Date()): HourSplit {
+  return events.reduce((acc, e) => addSplits(acc, eventSplit(e, now)), emptySplit());
+}
+
+export function addSplits(a: HourSplit, b: HourSplit): HourSplit {
+  return {
+    totalMs: a.totalMs + b.totalMs,
+    dayMs: a.dayMs + b.dayMs,
+    nightMs: a.nightMs + b.nightMs,
+    weekendMs: a.weekendMs + b.weekendMs,
+    weekdayMs: a.weekdayMs + b.weekdayMs,
+    weekdayDayMs: a.weekdayDayMs + b.weekdayDayMs,
+    weekdayNightMs: a.weekdayNightMs + b.weekdayNightMs,
+    weekendDayMs: a.weekendDayMs + b.weekendDayMs,
+    weekendNightMs: a.weekendNightMs + b.weekendNightMs,
+  };
+}
+
+export function newEventId(): string {
+  return `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** @deprecated use newEventId */
+export function newSessionId(): string {
+  return newEventId();
+}
+
+export function summarizeSplit(split: HourSplit): string {
+  const parts = [
+    `Total ${formatDuration(split.totalMs)} (${formatHoursDecimal(split.totalMs)} h)`,
+    `Day ${formatDuration(split.dayMs)}`,
+    `Night 10pm–6am ${formatDuration(split.nightMs)}`,
+  ];
+  if (split.weekendMs > 0) {
+    parts.push(`Weekend ${formatDuration(split.weekendMs)}`);
+  }
+  if (split.weekdayMs > 0 && split.weekendMs > 0) {
+    parts.push(`Weekday ${formatDuration(split.weekdayMs)}`);
+  }
+  return parts.join(" · ");
+}

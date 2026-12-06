@@ -1,0 +1,197 @@
+@import "tailwindcss";
+
+:root {
+  --bg-0: #0c1016;
+  --bg-1: #141a22;
+  --bg-2: #1e2631;
+  --ink: #eef2f7;
+  --muted: #8d9aab;
+  --line: rgba(238, 242, 247, 0.1);
+  --day: #5eb0ff;
+  --night: #ffb347;
+  --live: #45d59a;
+  --ot: #ff8a65;
+  --danger: #ff6b7a;
+  /* Day-tag pills — each label gets its own hue */
+  --tag-show: #45d59a;
+  --tag-prep: #e879a9;
+  --tag-fly-in: #5eb0ff;
+  --tag-fly-out: #ffb347;
+  --tag-load-out: #ff8a65;
+  --brand: #f5f7fb;
+  font-family: "Figtree", sans-serif;
+  color: var(--ink);
+  background: var(--bg-0);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  min-height: 100dvh;
+}
+
+#root {
+  /* Prevent white flash if React pauses / error boundary mounts */
+  background: var(--bg-0);
+  color: var(--ink);
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(900px 520px at 50% -8%, rgba(94, 176, 255, 0.22), transparent 58%),
+    radial-gradient(700px 420px at 100% 18%, rgba(255, 179, 71, 0.14), transparent 52%),
+    radial-gradient(600px 380px at 0% 70%, rgba(69, 213, 154, 0.08), transparent 50%),
+    linear-gradient(180deg, #090c11 0%, #10151c 42%, #0b0f14 100%);
+  background-attachment: fixed;
+}
+
+body::before {
+  content: "";
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  opacity: 0.35;
+  background-image: radial-gradient(
+    rgba(255, 255, 255, 0.04) 0.6px,
+    transparent 0.6px
+  );
+  background-size: 3px 3px;
+  mask-image: radial-gradient(ellipse at 50% 20%, black 20%, transparent 75%);
+}
+
+.font-display {
+  font-family: "Bricolage Grotesque", sans-serif;
+  letter-spacing: -0.03em;
+  font-optical-sizing: auto;
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes pulse-live {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-rise {
+  animation: rise-in 0.55s ease-out both;
+}
+
+.animate-rise-delay {
+  animation: rise-in 0.55s ease-out 0.12s both;
+}
+
+.live-dot {
+  animation: pulse-live 1.6s ease-in-out infinite;
+}
+
+.glass {
+  background: color-mix(in srgb, var(--bg-1) 78%, transparent);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(14px);
+}
+
+.hero-panel {
+  background:
+    linear-gradient(
+      165deg,
+      color-mix(in srgb, var(--day) 16%, transparent) 0%,
+      color-mix(in srgb, var(--bg-1) 88%, transparent) 42%,
+      color-mix(in srgb, var(--night) 10%, transparent) 100%
+    ),
+    color-mix(in srgb, var(--bg-1) 90%, transparent);
+  border: 1px solid color-mix(in srgb, var(--day) 22%, var(--line));
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(16px);
+}
+
+.brand-hero {
+  background:
+    linear-gradient(
+      155deg,
+      color-mix(in srgb, #0e141c 55%, transparent) 0%,
+      color-mix(in srgb, var(--bg-1) 88%, transparent) 48%,
+      color-mix(in srgb, var(--night) 12%, transparent) 100%
+    ),
+    radial-gradient(
+      80% 70% at 100% 0%,
+      color-mix(in srgb, #45d59a 18%, transparent),
+      transparent 60%
+    ),
+    var(--bg-1);
+  border: 1px solid color-mix(in srgb, #45d59a 28%, var(--line));
+  box-shadow:
+    0 24px 56px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(18px);
+}
+
+.safe-pad {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.tap {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+/* Phone keyboards need real text selection inside fields; .tap above
+   otherwise blocks caret/select-all on iOS when applied to inputs. */
+input.tap,
+textarea.tap,
+select.tap,
+.tap input,
+.tap textarea,
+.tap select {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+input,
+button,
+textarea,
+select {
+  font-size: 16px;
+}
+
+@media (min-width: 640px) {
+  input,
+  button,
+  textarea,
+  select {
+    font-size: inherit;
+  }
+}

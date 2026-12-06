@@ -1,0 +1,36 @@
+{
+  "name": "my-hawerz",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node ./node_modules/vite/bin/vite.js --config vite.config.ts --host 0.0.0.0",
+    "build": "node ./node_modules/vite/bin/vite.js build --config vite.config.ts && node scripts/migrate.mjs",
+    "serve": "node ./node_modules/vite/bin/vite.js preview --config vite.config.ts --host 0.0.0.0",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test src/lib/*.test.ts",
+    "migrate": "node scripts/migrate.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.3.14",
+    "@neondatabase/serverless": "^1.0.0",
+    "@tailwindcss/vite": "^4.1.14",
+    "@types/node": "^25.3.3",
+    "@types/pg": "^8.15.6",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.4",
+    "framer-motion": "^12.23.24",
+    "lucide-react": "^0.545.0",
+    "pg": "^8.16.3",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "tailwindcss": "^4.1.14",
+    "tsx": "^4.21.0",
+    "typescript": "~5.9.2",
+    "vite": "^7.3.0"
+  }
+}

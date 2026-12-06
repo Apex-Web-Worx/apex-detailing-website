@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Michail Gurov">
+  <rect width="512" height="512" rx="28" fill="#0c1016"/>
+  <g fill="none" stroke="#f5f7fb" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <!-- M -->
+    <path d="M118 318 V190 L176 268 L234 190 V318"/>
+    <!-- G -->
+    <path d="M392 236c0-52-36-84-86-84s-86 32-86 84 36 84 86 84c28 0 52-12 68-34"/>
+    <path d="M306 250 H392"/>
+  </g>
+  <path d="M118 348 H250 M270 348 H394" stroke="#5eb0ff" stroke-width="10" stroke-linecap="round"/>
+  <text x="256" y="402" text-anchor="middle" fill="#eef2f7" font-family="Figtree, Helvetica, Arial, sans-serif" font-size="28" font-weight="600" letter-spacing="8">MICHAIL GUROV</text>
+</svg>

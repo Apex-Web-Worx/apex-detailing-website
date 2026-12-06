@@ -1,0 +1,391 @@
+/** Merge local + cloud tracker state so phone and desktop keep all hours/days. */
+import { dayPhase, type EventDay, type HourEvent } from "./hours";
+import {
+  mergeInvoiceClients,
+  ROBBINS_CLIENT_ID,
+  ROBBINS_INVOICE_CLIENT,
+  withDefaultInvoiceFrom,
+} from "./invoiceClients";
+import type { AppState } from "./storage";
+
+function dayScore(day: EventDay): number {
+  let score = 0;
+  if (day.startedAt) score += 2;
+  if (day.endedAt) score += 2;
+  const phase = dayPhase(day);
+  // Live must outrank finished in the score path — otherwise a stale DONE
+  // day on PC hid a phone live timer after re-clock / missed push.
+  if (phase === "running") score += 10;
+  if (phase === "finished") score += 4;
+  score += (day.alertedHours?.length ?? 0) * 0.1;
+  return score;
+}
+
+/**
+ * Only an explicit Clock out (source "manual") may stop a live timer on
+ * another device. Opening the phone used to pull a stale finished day from an
+ * old auto-stop / schedule (source "picked") and kill the running clock.
+ */
+function isAuthoritativeStop(day: EventDay): boolean {
+  return dayPhase(day) === "finished" && day.source === "manual";
+}
+
+/** User cleared a finished day — must beat a stale finished copy in the vault. */
+function preferUserClear(
+  cleared: EventDay,
+  other: EventDay,
+): EventDay | null {
+  if (!cleared.resetAt) return null;
+  if (dayPhase(cleared) !== "ready") return null;
+  if (dayPhase(other) !== "finished") return null;
+  const resetMs = Date.parse(cleared.resetAt);
+  if (!Number.isFinite(resetMs)) return null;
+  const otherMs = Math.max(
+    Date.parse(other.endedAt || "") || 0,
+    Date.parse(other.startedAt || "") || 0,
+  );
+  if (resetMs + 1000 < otherMs) return null;
+  return {
+    ...cleared,
+    startedAt: null,
+    endedAt: null,
+    scheduledStartAt: null,
+    scheduledEndAt: null,
+    calendarSyncedAt: null,
+    resetAt: cleared.resetAt,
+    alertedHours: [],
+  };
+}
+
+/** Finished day already written to calendar — do not revive the same clock-in. */
+function isCalendarLockedStop(day: EventDay): boolean {
+  return (
+    dayPhase(day) === "finished" &&
+    Boolean(day.endedAt) &&
+    Boolean(day.calendarSyncedAt)
+  );
+}
+
+function applySameStartStop(live: EventDay, stopped: EventDay): EventDay {
+  return {
+    ...live,
+    ...stopped,
+    startedAt: live.startedAt || stopped.startedAt,
+    endedAt: stopped.endedAt,
+    calendarSyncedAt: stopped.calendarSyncedAt || live.calendarSyncedAt || null,
+    source: isAuthoritativeStop(stopped) ? "manual" : stopped.source,
+  };
+}
+
+/**
+ * Two finished copies of the same clock-in.
+ * Explicit Edit (`picked`) wins so Save & update calendar sticks. Otherwise
+ * keep the *earlier* clock-out — a phone reopen that re-pushes an inflated
+ * 18h manual stop must not beat the first 16h30 calendar day.
+ */
+function preferFinishedSameStart(a: EventDay, b: EventDay): EventDay {
+  const aSync = Date.parse(a.calendarSyncedAt || "") || 0;
+  const bSync = Date.parse(b.calendarSyncedAt || "") || 0;
+  const aPicked = a.source === "picked";
+  const bPicked = b.source === "picked";
+  if (aPicked && !bPicked && aSync > 0) return a;
+  if (bPicked && !aPicked && bSync > 0) return b;
+  if (aPicked && bPicked && aSync !== bSync) return aSync > bSync ? a : b;
+
+  const aEnd = Date.parse(a.endedAt || "") || 0;
+  const bEnd = Date.parse(b.endedAt || "") || 0;
+  if (aEnd !== bEnd) return aEnd > 0 && (bEnd === 0 || aEnd < bEnd) ? a : b;
+
+  if (aSync !== bSync) return aSync > bSync ? a : b;
+  return isAuthoritativeStop(a) && !isAuthoritativeStop(b) ? a : b;
+}
+
+function preferDay(a: EventDay, b: EventDay): EventDay {
+  const aPhase = dayPhase(a);
+  const bPhase = dayPhase(b);
+  const sameStart = Boolean(a.startedAt && a.startedAt === b.startedAt);
+
+  const clearA = preferUserClear(a, b);
+  if (clearA) return clearA;
+  const clearB = preferUserClear(b, a);
+  if (clearB) return clearB;
+
+  // Live wins over finished on the same day id, unless it is the *same*
+  // clock-in that was explicitly Clocked out on the other device.
+  // (Requiring sameStart before was letting a stale DONE on PC beat a new
+  // phone live timer when startedAt differed.)
+  if (aPhase === "running" && bPhase === "finished") {
+    if (sameStart && isAuthoritativeStop(b)) {
+      return applySameStartStop(a, b);
+    }
+    // Already on calendar for this clock-in — never clear endedAt or hours
+    // keep growing past the timed calendar entry.
+    if (sameStart && isCalendarLockedStop(b)) {
+      return applySameStartStop(a, b);
+    }
+    return { ...a, endedAt: null };
+  }
+  if (bPhase === "running" && aPhase === "finished") {
+    if (sameStart && isAuthoritativeStop(a)) {
+      return applySameStartStop(b, a);
+    }
+    if (sameStart && isCalendarLockedStop(a)) {
+      return applySameStartStop(b, a);
+    }
+    return { ...b, endedAt: null };
+  }
+
+  if (aPhase === "finished" && bPhase === "finished" && sameStart) {
+    const chosen = preferFinishedSameStart(a, b);
+    const other = chosen === a ? b : a;
+    return {
+      ...other,
+      ...chosen,
+      startedAt: chosen.startedAt,
+      endedAt: chosen.endedAt,
+      calendarSyncedAt:
+        chosen.calendarSyncedAt || other.calendarSyncedAt || null,
+      source: chosen.source || other.source,
+      alertedHours: [
+        ...new Set([
+          ...(other.alertedHours || []),
+          ...(chosen.alertedHours || []),
+        ]),
+      ],
+    };
+  }
+
+  const sa = dayScore(a);
+  const sb = dayScore(b);
+  const richer = sa !== sb
+    ? sa >= sb ? a : b
+    : (Date.parse(a.endedAt || a.startedAt || "") || 0) >=
+        (Date.parse(b.endedAt || b.startedAt || "") || 0)
+      ? a
+      : b;
+  const leaner = richer === a ? b : a;
+  const richerPhase = dayPhase(richer);
+  // Never let null clocks erase logged hours from the other device.
+  // If the preferred side is still running, do not inherit the other's end
+  // (that was stopping timers after republish / stale sync).
+  return {
+    ...leaner,
+    ...richer,
+    startedAt: richer.startedAt || leaner.startedAt || null,
+    endedAt:
+      richerPhase === "running"
+        ? null
+        : richer.endedAt || leaner.endedAt || null,
+    scheduledStartAt: richer.scheduledStartAt || leaner.scheduledStartAt || null,
+    scheduledEndAt: richer.scheduledEndAt || leaner.scheduledEndAt || null,
+    calendarDate: richer.calendarDate || leaner.calendarDate || null,
+    calendarSyncedAt: richer.calendarSyncedAt || leaner.calendarSyncedAt || null,
+    alertNonce: richer.alertNonce || leaner.alertNonce || null,
+    flyIn: Boolean(richer.flyIn) || Boolean(leaner.flyIn),
+    flyOut: Boolean(richer.flyOut) || Boolean(leaner.flyOut),
+    show: Boolean(richer.show) || Boolean(leaner.show),
+    prep: Boolean(richer.prep) || Boolean(leaner.prep),
+    loadOut: Boolean(richer.loadOut) || Boolean(leaner.loadOut),
+    source: richer.source || leaner.source,
+    resetAt: richer.resetAt || leaner.resetAt || null,
+    alertedHours: [
+      ...new Set([...(leaner.alertedHours || []), ...(richer.alertedHours || [])]),
+    ],
+  };
+}
+
+function mergeDays(local: EventDay[], cloud: EventDay[]): EventDay[] {
+  const map = new Map<string, EventDay>();
+  for (const day of cloud) map.set(day.id, day);
+  for (const day of local) {
+    const prev = map.get(day.id);
+    map.set(day.id, prev ? preferDay(prev, day) : day);
+  }
+  return [...map.values()];
+}
+
+function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
+  const days = mergeDays(local.days || [], cloud.days || []);
+  // Synced activeDayId is only for the live clock — not accordion open/close.
+  // Prefer a running day so UI expand state on either device can't fight.
+  const runningId =
+    days.find((d) => dayPhase(d) === "running")?.id || null;
+  return {
+    ...local,
+    ...cloud,
+    // Prefer cloud fields when present so stale local snapshots do not
+    // overwrite newer data pulled from another device.
+    name: cloud.name || local.name,
+    workplaceName: cloud.workplaceName || local.workplaceName,
+    workplaceAddress: cloud.workplaceAddress || local.workplaceAddress,
+    workplaceLat: cloud.workplaceLat ?? local.workplaceLat,
+    workplaceLng: cloud.workplaceLng ?? local.workplaceLng,
+    workplaceTimeZone: cloud.workplaceTimeZone || local.workplaceTimeZone,
+    workplaceRadiusMeters:
+      cloud.workplaceRadiusMeters ?? local.workplaceRadiusMeters,
+    // Keep a date range if either side has one (null must not wipe the other).
+    rangeStart: cloud.rangeStart || local.rangeStart || null,
+    rangeEnd: cloud.rangeEnd || local.rangeEnd || null,
+    days,
+    activeDayId: runningId,
+  };
+}
+
+/** Drop the old Destiny demo once any real event exists. */
+function withoutDemoDestiny(events: HourEvent[]): HourEvent[] {
+  const hasReal = events.some((e) => e.id !== "ev_destiny");
+  if (!hasReal) return events;
+  return events.filter((e) => e.id !== "ev_destiny");
+}
+
+/** Union of delete tombstones (latest timestamp wins). Cap size for payload. */
+export function mergeDeletedEventIds(
+  a: Record<string, string> | undefined,
+  b: Record<string, string> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = { ...(a || {}) };
+  for (const [id, at] of Object.entries(b || {})) {
+    if (!id) continue;
+    const prev = out[id];
+    if (!prev || Date.parse(at) >= Date.parse(prev)) out[id] = at;
+  }
+  const entries = Object.entries(out).sort(
+    (x, y) => Date.parse(y[1]) - Date.parse(x[1]),
+  );
+  return Object.fromEntries(entries.slice(0, 200));
+}
+
+/**
+ * Union of events/days — never drop hours that exist on only one device,
+ * unless that event id is tombstoned (deleted on either side).
+ */
+export function mergeAppStates(local: AppState, cloud: AppState): AppState {
+  const deletedEventIds = mergeDeletedEventIds(
+    local.deletedEventIds,
+    cloud.deletedEventIds,
+  );
+  const byId = new Map<string, HourEvent>();
+  const localOrder: string[] = [];
+
+  // Keep local order first so newly-created events stay visible at the top.
+  for (const event of local.events || []) {
+    if (deletedEventIds[event.id]) continue;
+    if (!byId.has(event.id)) localOrder.push(event.id);
+    byId.set(event.id, event);
+  }
+  for (const event of cloud.events || []) {
+    if (deletedEventIds[event.id]) continue;
+    const prev = byId.get(event.id);
+    byId.set(event.id, prev ? mergeEvent(prev, event) : event);
+  }
+
+  const cloudOnlyIds = (cloud.events || [])
+    .map((e) => e.id)
+    .filter((id) => !deletedEventIds[id] && !localOrder.includes(id));
+  const orderedIds = [...localOrder, ...cloudOnlyIds];
+  const events = withoutDemoDestiny(
+    orderedIds
+      .map((id) => byId.get(id))
+      .filter((e): e is HourEvent => Boolean(e)),
+  );
+  // Prefer any still-running day (phone or PC) so desktop opens onto the live timer.
+  const mergedRunning = events
+    .map((e) => ({
+      eventId: e.id,
+      day: e.days.find((d) => dayPhase(d) === "running") || null,
+    }))
+    .find((x) => x.day);
+  let activeEventId =
+    mergedRunning?.eventId ||
+    local.activeEventId ||
+    cloud.activeEventId ||
+    events[0]?.id ||
+    null;
+  if (activeEventId && deletedEventIds[activeEventId]) {
+    activeEventId = events[0]?.id || null;
+  }
+  if (activeEventId === "ev_destiny" && events[0]?.id) {
+    activeEventId = events[0].id;
+  }
+  if (activeEventId && !events.some((e) => e.id === activeEventId)) {
+    activeEventId = events[0]?.id || null;
+  }
+  const activeDayId =
+    (mergedRunning && mergedRunning.eventId === activeEventId
+      ? mergedRunning.day!.id
+      : null) ||
+    (activeEventId === local.activeEventId ? local.activeDayId : null) ||
+    (activeEventId === cloud.activeEventId ? cloud.activeDayId : null) ||
+    events
+      .find((e) => e.id === activeEventId)
+      ?.days.find((d) => dayPhase(d) === "running")?.id ||
+    null;
+
+  let invoiceClients = mergeInvoiceClients(
+    local.settings.invoiceClients || [],
+    cloud.settings.invoiceClients || [],
+  );
+  if (
+    !invoiceClients.some(
+      (c) =>
+        c.id === ROBBINS_CLIENT_ID ||
+        /robbins/i.test(c.label) ||
+        /robbins research/i.test(c.billTo),
+    )
+  ) {
+    invoiceClients = [ROBBINS_INVOICE_CLIENT, ...invoiceClients];
+  }
+  const activeClientId =
+    local.settings.invoiceActiveClientId ||
+    cloud.settings.invoiceActiveClientId ||
+    ROBBINS_CLIENT_ID;
+  const activeStillThere = invoiceClients.some((c) => c.id === activeClientId);
+  const resolvedActiveId = activeStillThere
+    ? activeClientId
+    : invoiceClients[0]?.id || ROBBINS_CLIENT_ID;
+  const activeClient =
+    invoiceClients.find((c) => c.id === resolvedActiveId) ||
+    ROBBINS_INVOICE_CLIENT;
+
+  const invoiceFrom = withDefaultInvoiceFrom({
+    invoiceFromName:
+      local.settings.invoiceFromName || cloud.settings.invoiceFromName,
+    invoiceFromAddress:
+      local.settings.invoiceFromAddress || cloud.settings.invoiceFromAddress,
+    invoicePhone: local.settings.invoicePhone || cloud.settings.invoicePhone,
+    invoiceTaxId: local.settings.invoiceTaxId || cloud.settings.invoiceTaxId,
+    invoiceAccountInfo:
+      local.settings.invoiceAccountInfo || cloud.settings.invoiceAccountInfo,
+  });
+
+  return {
+    settings: {
+      ...cloud.settings,
+      ...local.settings,
+      telegramBotToken: local.settings.telegramBotToken,
+      cloudSyncKey: local.settings.cloudSyncKey,
+      // Keep chat id consistent across phone+desktop: prefer cloud value when set.
+      telegramChatId:
+        cloud.settings.telegramChatId || local.settings.telegramChatId || "",
+      invoiceClients,
+      invoiceActiveClientId: resolvedActiveId,
+      invoiceClientLabel:
+        local.settings.invoiceClientLabel ||
+        cloud.settings.invoiceClientLabel ||
+        activeClient.label,
+      invoiceBillTo:
+        local.settings.invoiceBillTo ||
+        cloud.settings.invoiceBillTo ||
+        activeClient.billTo,
+      ...invoiceFrom,
+    },
+    events,
+    activeEventId,
+    activeDayId,
+    deletedEventIds,
+  };
+}
+
+export function countDays(state: AppState): number {
+  return state.events.reduce((n, e) => n + (e.days?.length ?? 0), 0);
+}

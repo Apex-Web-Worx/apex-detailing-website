@@ -1,0 +1,53 @@
+{
+  "id": "/",
+  "name": "hawerz",
+  "short_name": "hawerz",
+  "description": "Clock shifts by day. Night hours, calendar sync, Telegram check-ins.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "portrait-primary",
+  "background_color": "#12151a",
+  "theme_color": "#12151a",
+  "lang": "en",
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
+  "icons": [
+    {
+      "src": "https://cdn.jsdelivr.net/gh/Apex-Web-Worx/apex-detailing-website@cursor/tony-hours-tracker-f98a/artifacts/my-hawerz/public/icon-192.png?v=32",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://cdn.jsdelivr.net/gh/Apex-Web-Worx/apex-detailing-website@cursor/tony-hours-tracker-f98a/artifacts/my-hawerz/public/icon-512.png?v=32",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://cdn.jsdelivr.net/gh/Apex-Web-Worx/apex-detailing-website@cursor/tony-hours-tracker-f98a/artifacts/my-hawerz/public/icon-512-maskable.png?v=32",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "https://cdn.jsdelivr.net/gh/Apex-Web-Worx/apex-detailing-website@cursor/tony-hours-tracker-f98a/artifacts/my-hawerz/public/apple-touch-icon.png?v=32",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://cdn.jsdelivr.net/gh/Apex-Web-Worx/apex-detailing-website@cursor/tony-hours-tracker-f98a/artifacts/my-hawerz/public/hawerz-logo.png?v=32",
+      "sizes": "640x640",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

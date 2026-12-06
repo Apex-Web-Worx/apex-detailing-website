@@ -1,0 +1,322 @@
+/**
+ * Proxy invoice payloads to the viewer's own Google Apps Script web app.
+ * Auth = Cursor identity only. Webhook URL comes from the client (their sheet)
+ * and is host-allowlisted to Google Script endpoints to block SSRF.
+ */
+
+export const runtime = "nodejs";
+
+const ALLOWED_HOSTS = new Set([
+  "script.google.com",
+  "script.googleusercontent.com",
+]);
+
+type Viewer = { sub: string };
+
+function env(name: string): string {
+  try {
+    const g = globalThis as {
+      process?: { env?: Record<string, string | undefined> };
+    };
+    return String(g.process?.env?.[name] || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function cors(): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    "Cache-Control": "private, no-store",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    Vary: "Origin",
+  };
+}
+
+function json(status: number, body: Record<string, unknown>): Response {
+  return Response.json(body, { status, headers: cors() });
+}
+
+async function requireViewer(
+  request: Request,
+): Promise<Viewer | Response> {
+  try {
+    const mod = await import("../cursor/identity.js");
+    const result = await mod.requireIdentity(request);
+    if (result instanceof Response) {
+      return json(401, {
+        ok: false,
+        error: "identity_required",
+        hint: "publish_private_or_team",
+      });
+    }
+    if (!result?.sub || typeof result.sub !== "string") {
+      return json(401, { ok: false, error: "identity_required" });
+    }
+    if (result.stage === "preview") {
+      return json(403, { ok: false, error: "preview_blocked" });
+    }
+    return { sub: result.sub };
+  } catch {
+    return json(503, {
+      ok: false,
+      error: "identity_unavailable",
+      hint: "publish_private_or_team",
+    });
+  }
+}
+
+/** Only Google Apps Script deploy URLs — no arbitrary SSRF targets. */
+export function isAllowedSheetsWebhook(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase();
+    if (!ALLOWED_HOSTS.has(host) && !host.endsWith(".googleusercontent.com")) {
+      return false;
+    }
+    // script.google.com/macros/s/.../exec or /dev
+    if (host === "script.google.com") {
+      return /^\/macros\/s\/[A-Za-z0-9_-]+\/(exec|dev)\/?$/.test(u.pathname);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const memHits = new Map<string, { n: number; t: number }>();
+
+/** Simple per-viewer rate limit (Sheets export is heavy). */
+export function rateLimitSheetsExport(
+  id: string,
+  limit = 10,
+  windowMs = 60_000,
+): boolean {
+  const now = Date.now();
+  const cur = memHits.get(id);
+  if (!cur || now - cur.t >= windowMs) {
+    memHits.set(id, { n: 1, t: now });
+    return true;
+  }
+  if (cur.n >= limit) return false;
+  cur.n += 1;
+  return true;
+}
+
+/**
+ * POST invoice JSON to an allowlisted Apps Script URL.
+ * Never follows redirects blindly — each hop must pass isAllowedSheetsWebhook.
+ */
+export async function postSheetsWebhook(
+  webhookUrl: string,
+  payload: Record<string, unknown>,
+  opts: { maxRedirects?: number; timeoutMs?: number } = {},
+): Promise<Response> {
+  const maxRedirects = opts.maxRedirects ?? 5;
+  const timeoutMs = opts.timeoutMs ?? 25_000;
+  let current = webhookUrl.trim();
+  const body = JSON.stringify(payload);
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isAllowedSheetsWebhook(current)) {
+      throw new Error("webhook_redirect_blocked");
+    }
+    const res = await fetch(current, {
+      method: "POST",
+      // Manual so we re-check Location before any follow (SSRF).
+      redirect: "manual",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/plain, */*",
+      },
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) throw new Error("webhook_redirect_missing");
+      let next: string;
+      try {
+        next = new URL(loc, current).toString();
+      } catch {
+        throw new Error("webhook_redirect_invalid");
+      }
+      if (!isAllowedSheetsWebhook(next)) {
+        throw new Error("webhook_redirect_blocked");
+      }
+      // Drain/cancel body so the socket can close cleanly.
+      try {
+        await res.arrayBuffer();
+      } catch {
+        /* ignore */
+      }
+      current = next;
+      continue;
+    }
+
+    return res;
+  }
+  throw new Error("webhook_redirect_limit");
+}
+
+function sanitizePayload(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const body = raw as Record<string, unknown>;
+  const tabName =
+    typeof body.tabName === "string" ? body.tabName.trim().slice(0, 90) : "";
+  if (!tabName) return null;
+  const lines = Array.isArray(body.lines) ? body.lines : [];
+  if (lines.length === 0 || lines.length > 200) return null;
+  const cleanLines = [];
+  for (const row of lines) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    cleanLines.push({
+      dateLabel: String(r.dateLabel || "").slice(0, 40),
+      description: String(r.description || "").slice(0, 200),
+      hoursLabel: String(r.hoursLabel || "").slice(0, 40),
+      rate:
+        typeof r.rate === "number" && Number.isFinite(r.rate) ? r.rate : null,
+      total:
+        typeof r.total === "number" && Number.isFinite(r.total)
+          ? r.total
+          : Number(r.total) || 0,
+      kind: String(r.kind || "work").slice(0, 20),
+    });
+  }
+  if (cleanLines.length === 0) return null;
+  const billTo = Array.isArray(body.billTo)
+    ? body.billTo
+        .filter((l) => typeof l === "string")
+        .map((l) => String(l).slice(0, 120))
+        .slice(0, 8)
+    : [];
+  const fromAddress = Array.isArray(body.fromAddress)
+    ? body.fromAddress
+        .filter((l) => typeof l === "string")
+        .map((l) => String(l).slice(0, 120))
+        .slice(0, 6)
+    : [];
+  // Optional letterhead image (base64, no data: prefix). Cap ~150KB encoded.
+  let logoPngBase64: string | undefined;
+  if (typeof body.logoPngBase64 === "string") {
+    const raw = body.logoPngBase64.replace(/\s+/g, "");
+    if (
+      raw.length > 0 &&
+      raw.length <= 200_000 &&
+      /^[A-Za-z0-9+/=]+$/.test(raw)
+    ) {
+      logoPngBase64 = raw;
+    }
+  }
+  return {
+    tabName,
+    fromName: String(body.fromName || "").slice(0, 80),
+    fromAddress,
+    phone: String(body.phone || "").slice(0, 40),
+    taxId: String(body.taxId || "").slice(0, 40),
+    billTo,
+    invoiceNo:
+      typeof body.invoiceNo === "number" && body.invoiceNo > 0
+        ? Math.floor(body.invoiceNo)
+        : 1,
+    invoiceDate: String(body.invoiceDate || "").slice(0, 20),
+    projectTitle: String(body.projectTitle || "PROJECT DETAILS").slice(0, 40),
+    accountInfo: String(body.accountInfo || "").slice(0, 240),
+    currency: String(body.currency || "USD").slice(0, 8),
+    grandTotal:
+      typeof body.grandTotal === "number" && Number.isFinite(body.grandTotal)
+        ? body.grandTotal
+        : 0,
+    ...(logoPngBase64 ? { logoPngBase64 } : {}),
+    lines: cleanLines,
+  };
+}
+
+export async function OPTIONS(): Promise<Response> {
+  return new Response(null, { status: 204, headers: cors() });
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const viewer = await requireViewer(request);
+  if (viewer instanceof Response) return viewer;
+  // Touch env so deploy keeps DATABASE unused path honest for local.
+  void env("DATABASE_URL");
+
+  if (!rateLimitSheetsExport(`sheets:${viewer.sub}`, 10)) {
+    return json(429, { ok: false, error: "rate_limited" });
+  }
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return json(400, { ok: false, error: "invalid_json" });
+  }
+
+  const webhook =
+    typeof parsed.webhookUrl === "string" ? parsed.webhookUrl.trim() : "";
+  if (!webhook || !isAllowedSheetsWebhook(webhook)) {
+    return json(400, {
+      ok: false,
+      error: "webhook_invalid",
+      hint: "deploy_apps_script_webapp",
+    });
+  }
+
+  const payload = sanitizePayload(parsed.invoice);
+  if (!payload) {
+    return json(400, { ok: false, error: "invoice_invalid" });
+  }
+
+  try {
+    const upstream = await postSheetsWebhook(webhook, payload);
+    const text = await upstream.text();
+    let body: Record<string, unknown> = {};
+    try {
+      body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      body = { raw: text.slice(0, 500) };
+    }
+    if (!upstream.ok) {
+      return json(502, {
+        ok: false,
+        error: "sheets_upstream",
+        status: upstream.status,
+        detail: body,
+      });
+    }
+    const logoSent = typeof payload.logoPngBase64 === "string";
+    return json(200, {
+      ok: true,
+      tabName: payload.tabName,
+      spreadsheetUrl:
+        typeof body.spreadsheetUrl === "string" ? body.spreadsheetUrl : null,
+      sheetUrl: typeof body.sheetUrl === "string" ? body.sheetUrl : null,
+      logoSent,
+      logoInserted:
+        typeof body.logoInserted === "boolean" ? body.logoInserted : null,
+      scriptVersion:
+        typeof body.scriptVersion === "number" ? body.scriptVersion : null,
+      detail: body,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (
+      msg === "webhook_redirect_blocked" ||
+      msg === "webhook_redirect_missing" ||
+      msg === "webhook_redirect_invalid" ||
+      msg === "webhook_redirect_limit"
+    ) {
+      return json(400, {
+        ok: false,
+        error: msg,
+        hint: "deploy_apps_script_webapp",
+      });
+    }
+    return json(502, { ok: false, error: "sheets_unreachable" });
+  }
+}

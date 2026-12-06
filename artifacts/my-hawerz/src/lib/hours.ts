@@ -1,0 +1,762 @@
+import type { Workplace } from "./geo";
+import { effectiveTimeZone, zonedParts, zonedWallTimeToUtc } from "./tz";
+
+/** Night window: 10:00 PM → 6:00 AM (workplace timezone when set). Weekend = Sat–Sun. */
+
+export const NIGHT_START_HOUR = 22;
+export const NIGHT_END_HOUR = 6;
+/** Info-only: time past this length on a single day/shift counts as overtime. */
+export const OVERTIME_AFTER_HOURS = 8;
+export const OVERTIME_AFTER_MS = OVERTIME_AFTER_HOURS * 3_600_000;
+
+export type HourSplit = {
+  totalMs: number;
+  /** 6:00 AM – 10:00 PM */
+  dayMs: number;
+  /** 10:00 PM – 6:00 AM */
+  nightMs: number;
+  /** Saturday + Sunday (any hour) */
+  weekendMs: number;
+  /** Monday – Friday (any hour) */
+  weekdayMs: number;
+  weekdayDayMs: number;
+  weekdayNightMs: number;
+  weekendDayMs: number;
+  weekendNightMs: number;
+  /**
+   * Hours past 8h on each day/shift (info only — still included in total/day/night).
+   * Multi-day totals sum each day’s overtime.
+   */
+  overtimeMs: number;
+  /** Portion of total within the first 8h of each day/shift. */
+  regularMs: number;
+};
+
+export type EventDay = {
+  id: string;
+  /** e.g. "Day 1" or "Dec 1" */
+  name: string;
+  /** Calendar date YYYY-MM-DD when created from a range */
+  calendarDate?: string | null;
+  flyIn?: boolean;
+  flyOut?: boolean;
+  /** Performance / show day badge. */
+  show?: boolean;
+  /** Prep day — not virtual-billable. */
+  prep?: boolean;
+  /** Load-out day — not virtual-billable. */
+  loadOut?: boolean;
+  startedAt: string | null;
+  endedAt: string | null;
+  scheduledStartAt?: string | null;
+  scheduledEndAt?: string | null;
+  /**
+   * geo = geofence start; manual/picked = user (or scheduled) intent;
+   * auto = max-hours / midnight safety net (must NOT beat a live clock in sync).
+   */
+  source: "geo" | "manual" | "picked" | "auto";
+  calendarSyncedAt?: string | null;
+  /** Hour milestones already notified for this running/finished shift. */
+  alertedHours?: number[];
+  /** One-time code for Telegram Yes/No links (stops forged clock-out links). */
+  alertNonce?: string | null;
+  /** Optional flat invoice day rate override (USD). */
+  invoiceRate?: number | null;
+  /**
+   * Set when the user clears a finished day. Sync must prefer this over a
+   * stale finished copy from the other device (clear was reverting on reload).
+   */
+  resetAt?: string | null;
+};
+
+export type HourEvent = {
+  id: string;
+  /** e.g. "date with Destiny" */
+  name: string;
+  /** Short place label used on calendar (usually city) */
+  workplaceName: string;
+  /** Full address / city chosen when creating the event */
+  workplaceAddress?: string | null;
+  workplaceLat?: number | null;
+  workplaceLng?: number | null;
+  /** IANA zone for this event’s clocks; empty → phone zone */
+  workplaceTimeZone?: string | null;
+  workplaceRadiusMeters?: number | null;
+  days: EventDay[];
+  /** Inclusive range used to build days */
+  rangeStart?: string | null;
+  rangeEnd?: string | null;
+  /** Which day is selected / being clocked */
+  activeDayId?: string | null;
+  /** When the all-day planned calendar block was opened/synced */
+  placeholderSyncedAt?: string | null;
+  /** Extra invoice lines (Uber, meals, etc.). */
+  invoiceExpenses?: Array<{ id: string; label: string; amount: number }> | null;
+};
+
+export function dayPhase(day: EventDay): "ready" | "running" | "finished" {
+  if (!day.startedAt) return "ready";
+  if (!day.endedAt) return "running";
+  return "finished";
+}
+
+/**
+ * Earliest auto clock-out for a running day: armed end, max shift length,
+ * and/or end of that calendar day in the event timezone.
+ */
+export function autoStopDeadlineMs(
+  day: EventDay,
+  event: HourEvent,
+  opts: { maxHours: number; endOfDay: boolean },
+): { at: number; reason: "scheduled" | "max" | "endOfDay" } | null {
+  if (!day.startedAt || day.endedAt) return null;
+  const startMs = new Date(day.startedAt).getTime();
+  if (Number.isNaN(startMs)) return null;
+
+  const candidates: Array<{ at: number; reason: "scheduled" | "max" | "endOfDay" }> =
+    [];
+
+  if (day.scheduledEndAt) {
+    const at = new Date(day.scheduledEndAt).getTime();
+    if (!Number.isNaN(at) && at > startMs) {
+      candidates.push({ at, reason: "scheduled" });
+    }
+  }
+
+  if (opts.maxHours > 0) {
+    candidates.push({
+      at: startMs + opts.maxHours * 3_600_000,
+      reason: "max",
+    });
+  }
+
+  if (opts.endOfDay) {
+    const tz = effectiveTimeZone(event.workplaceTimeZone);
+    let y: number;
+    let m: number;
+    let d: number;
+    if (day.calendarDate) {
+      const [yy, mm, dd] = day.calendarDate.split("-").map(Number);
+      y = yy!;
+      m = mm! - 1;
+      d = dd!;
+    } else {
+      const p = zonedParts(new Date(day.startedAt), tz);
+      y = p.y;
+      m = p.m;
+      d = p.day;
+    }
+    // Midnight at the start of the next local day.
+    const at = zonedWallTimeToUtc(y, m, d + 1, 0, 0, 0, tz).getTime();
+    if (at > startMs) candidates.push({ at, reason: "endOfDay" });
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.at - b.at);
+  return candidates[0]!;
+}
+
+/** Fire milestone alerts this many ms before the hour mark (10h → 9h59m). */
+export const HOUR_ALERT_LEAD_MS = 1 * 60 * 1000;
+
+/**
+ * Hour thresholds that are due for alert and not yet alerted.
+ * Fires HOUR_ALERT_LEAD_MS early so 10h/14h ping ~1 minute before.
+ * Example: thresholds [10, 14] after 9h59m → [10].
+ */
+export function dueHourAlerts(
+  day: EventDay,
+  thresholds: number[],
+  nowMs = Date.now(),
+): number[] {
+  if (!day.startedAt || day.endedAt) return [];
+  const startMs = new Date(day.startedAt).getTime();
+  if (Number.isNaN(startMs) || nowMs < startMs) return [];
+  const elapsedH = (nowMs - startMs) / 3_600_000;
+  const leadH = HOUR_ALERT_LEAD_MS / 3_600_000;
+  const already = new Set(day.alertedHours ?? []);
+  return thresholds
+    .filter((h) => h > 0 && elapsedH >= h - leadH && !already.has(h))
+    .sort((a, b) => a - b);
+}
+
+/**
+ * Only the day that is currently clocked in — never every calendar day.
+ * Prefers activeEventId/activeDayId when that day is live.
+ */
+export function liveClockTarget(
+  events: HourEvent[],
+  activeEventId: string | null,
+  activeDayId: string | null,
+): { event: HourEvent; day: EventDay } | null {
+  if (activeEventId && activeDayId) {
+    const event = events.find((e) => e.id === activeEventId);
+    const day = event?.days.find((d) => d.id === activeDayId);
+    if (event && day && dayPhase(day) === "running") {
+      return { event, day };
+    }
+  }
+
+  const running: Array<{ event: HourEvent; day: EventDay }> = [];
+  for (const event of events) {
+    for (const day of event.days) {
+      if (dayPhase(day) === "running") running.push({ event, day });
+    }
+  }
+  // Ambiguous multi-clock state → don't ping every day.
+  return running.length === 1 ? running[0]! : null;
+}
+
+/** True if any event day is currently clocking. */
+export function anyDayRunning(events: HourEvent[]): boolean {
+  return events.some((e) => e.days.some((d) => dayPhase(d) === "running"));
+}
+
+export function eventPhase(
+  event: HourEvent,
+): "ready" | "running" | "finished" {
+  const days = event.days ?? [];
+  if (days.some((d) => dayPhase(d) === "running")) return "running";
+  if (days.length > 0 && days.every((d) => dayPhase(d) === "finished")) {
+    return "finished";
+  }
+  return "ready";
+}
+
+export function newDayId(): string {
+  return `day_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** Place chosen when creating an event (city / address + timezone). */
+export type EventPlaceInput = {
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+  timeZone: string;
+};
+
+/** Resolve geofence + timezone for an event (falls back to global workplace defaults). */
+export function workplaceForEvent(
+  event: HourEvent,
+  fallback: Workplace,
+): Workplace {
+  const hasCoords =
+    typeof event.workplaceLat === "number" &&
+    typeof event.workplaceLng === "number" &&
+    Number.isFinite(event.workplaceLat) &&
+    Number.isFinite(event.workplaceLng);
+  return {
+    name: event.workplaceName || fallback.name,
+    address: event.workplaceAddress ?? (hasCoords ? "" : fallback.address),
+    lat: hasCoords ? event.workplaceLat! : fallback.lat,
+    lng: hasCoords ? event.workplaceLng! : fallback.lng,
+    radiusMeters:
+      typeof event.workplaceRadiusMeters === "number" &&
+      event.workplaceRadiusMeters > 0
+        ? event.workplaceRadiusMeters
+        : fallback.radiusMeters,
+    timeZone: event.workplaceTimeZone?.trim() || "",
+  };
+}
+
+function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
+  return {
+    id: partial.id || newDayId(),
+    name: partial.name,
+    calendarDate: partial.calendarDate ?? null,
+    flyIn: partial.flyIn ?? false,
+    flyOut: partial.flyOut ?? false,
+    show: partial.show ?? false,
+    prep: partial.prep ?? false,
+    loadOut: partial.loadOut ?? false,
+    startedAt: partial.startedAt ?? null,
+    endedAt: partial.endedAt ?? null,
+    scheduledStartAt: partial.scheduledStartAt ?? null,
+    scheduledEndAt: partial.scheduledEndAt ?? null,
+    source: partial.source ?? "manual",
+    calendarSyncedAt: partial.calendarSyncedAt ?? null,
+    alertedHours: Array.isArray(partial.alertedHours)
+      ? [...partial.alertedHours]
+      : [],
+    alertNonce: partial.alertNonce ?? null,
+    resetAt: partial.resetAt ?? null,
+  };
+}
+
+export function makeDays(count: number, existing: EventDay[] = []): EventDay[] {
+  const n = Math.max(1, Math.min(60, Math.floor(count)));
+  const days: EventDay[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = existing[i];
+    if (prev) {
+      days.push(emptyDay({ ...prev, name: prev.name || `Day ${i + 1}` }));
+    } else {
+      days.push(emptyDay({ name: `Day ${i + 1}` }));
+    }
+  }
+  return days;
+}
+
+/** Parse YYYY-MM-DD as local midnight. */
+export function parseLocalDate(isoDate: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function formatLocalDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function formatDayLabel(d: Date, index: number): string {
+  const short = d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+  return `Day ${index + 1} · ${short}`;
+}
+
+/**
+ * Build one EventDay per calendar date from start→end inclusive.
+ * Keeps existing day data when the same calendarDate already exists;
+ * otherwise reuses leftover days (no date yet) in order so logged hours stick.
+ */
+export function makeDaysFromRange(
+  startIso: string,
+  endIso: string,
+  existing: EventDay[] = [],
+): EventDay[] {
+  const start = parseLocalDate(startIso);
+  const end = parseLocalDate(endIso);
+  if (!start || !end || end < start) return existing.length ? existing : makeDays(1);
+
+  const byDate = new Map(
+    existing
+      .filter((d) => d.calendarDate)
+      .map((d) => [d.calendarDate!, d] as const),
+  );
+  const undated = existing.filter((d) => !d.calendarDate);
+  let undatedIdx = 0;
+
+  const days: EventDay[] = [];
+  const cursor = new Date(start.getTime());
+  let i = 0;
+  while (cursor.getTime() <= end.getTime() && i < 90) {
+    const key = formatLocalDate(cursor);
+    const prev = byDate.get(key) || undated[undatedIdx++];
+    if (prev) {
+      days.push(
+        emptyDay({
+          ...prev,
+          calendarDate: key,
+          name: formatDayLabel(cursor, i),
+        }),
+      );
+    } else {
+      days.push(
+        emptyDay({
+          name: formatDayLabel(cursor, i),
+          calendarDate: key,
+        }),
+      );
+    }
+    cursor.setDate(cursor.getDate() + 1);
+    i += 1;
+  }
+  return days;
+}
+
+export function flyTags(day: EventDay): string[] {
+  const tags: string[] = [];
+  if (day.show) tags.push("SHOW");
+  if (day.prep) tags.push("PREP");
+  if (day.flyIn) tags.push("FLY IN");
+  if (day.flyOut) tags.push("FLY OUT");
+  if (day.loadOut) tags.push("LOAD OUT");
+  return tags;
+}
+
+/** @deprecated use HourEvent */
+export type WorkSession = HourEvent;
+
+function emptySplit(): HourSplit {
+  return {
+    totalMs: 0,
+    dayMs: 0,
+    nightMs: 0,
+    weekendMs: 0,
+    weekdayMs: 0,
+    weekdayDayMs: 0,
+    weekdayNightMs: 0,
+    weekendDayMs: 0,
+    weekendNightMs: 0,
+    overtimeMs: 0,
+    regularMs: 0,
+  };
+}
+
+/** Overtime for one continuous day/shift: anything past 8 hours. */
+export function overtimeFromTotal(totalMs: number): {
+  overtimeMs: number;
+  regularMs: number;
+} {
+  const total = Math.max(0, totalMs);
+  const overtimeMs = Math.max(0, total - OVERTIME_AFTER_MS);
+  return { overtimeMs, regularMs: total - overtimeMs };
+}
+
+function wallParts(d: Date, timeZone?: string | null) {
+  if (timeZone) {
+    const p = zonedParts(d, timeZone);
+    return { y: p.y, m: p.m, day: p.day, h: p.h, weekday: p.weekday };
+  }
+  return {
+    y: d.getFullYear(),
+    m: d.getMonth(),
+    day: d.getDate(),
+    h: d.getHours(),
+    weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]!,
+  };
+}
+
+/** True when clock is inside the night band [22:00, 06:00) in zone (or browser local). */
+export function isNightHour(date: Date, timeZone?: string | null): boolean {
+  const h = wallParts(date, timeZone).h;
+  return h >= NIGHT_START_HOUR || h < NIGHT_END_HOUR;
+}
+
+/** Saturday or Sunday in zone (or browser local). */
+export function isWeekend(date: Date, timeZone?: string | null): boolean {
+  const wd = wallParts(date, timeZone).weekday;
+  return wd === "Sat" || wd === "Sun";
+}
+
+/**
+ * Split a continuous interval into day / night / weekend buckets by walking
+ * workplace-timezone boundaries (midnight, 6am, 10pm) when `timeZone` is set.
+ *
+ * Example: Fri 9:00 AM → Sat 1:00 AM
+ *   total 16h · day 13h (9am–10pm) · night 3h (10pm–1am)
+ *   weekday 15h · weekend 1h (Sat 12am–1am)
+ */
+export function splitHours(
+  start: Date,
+  end: Date,
+  timeZone?: string | null,
+): HourSplit {
+  if (end.getTime() <= start.getTime()) return emptySplit();
+
+  let cursor = new Date(start.getTime());
+  const acc = emptySplit();
+
+  while (cursor.getTime() < end.getTime()) {
+    const night = isNightHour(cursor, timeZone);
+    const weekend = isWeekend(cursor, timeZone);
+    const nextBoundary = nextSplitBoundary(cursor, timeZone);
+    const sliceEnd = Math.min(nextBoundary.getTime(), end.getTime());
+    const slice = sliceEnd - cursor.getTime();
+
+    if (night) acc.nightMs += slice;
+    else acc.dayMs += slice;
+
+    if (weekend) {
+      acc.weekendMs += slice;
+      if (night) acc.weekendNightMs += slice;
+      else acc.weekendDayMs += slice;
+    } else {
+      acc.weekdayMs += slice;
+      if (night) acc.weekdayNightMs += slice;
+      else acc.weekdayDayMs += slice;
+    }
+
+    cursor = new Date(sliceEnd);
+  }
+
+  acc.totalMs = acc.dayMs + acc.nightMs;
+  const ot = overtimeFromTotal(acc.totalMs);
+  acc.overtimeMs = ot.overtimeMs;
+  acc.regularMs = ot.regularMs;
+  return acc;
+}
+
+/** Next midnight, 06:00, or 22:00 strictly after `from` in zone (or browser local). */
+export function nextSplitBoundary(
+  from: Date,
+  timeZone?: string | null,
+): Date {
+  const p = wallParts(from, timeZone);
+  const candidates: Date[] = [];
+
+  for (const dayOffset of [0, 1]) {
+    for (const hour of [0, NIGHT_END_HOUR, NIGHT_START_HOUR]) {
+      const d = timeZone
+        ? zonedWallTimeToUtc(p.y, p.m, p.day + dayOffset, hour, 0, 0, timeZone)
+        : new Date(p.y, p.m, p.day + dayOffset, hour, 0, 0, 0);
+      if (d.getTime() > from.getTime()) candidates.push(d);
+    }
+  }
+
+  candidates.sort((a, b) => a.getTime() - b.getTime());
+  return candidates[0]!;
+}
+
+/** @deprecated alias — prefer nextSplitBoundary */
+export function nextBandBoundary(from: Date): Date {
+  return nextSplitBoundary(from);
+}
+
+export function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours === 0 && minutes === 0) return `${seconds}s`;
+  if (hours === 0) {
+    return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
+  }
+  if (minutes === 0) return `${hours}h`;
+  return `${hours}h ${minutes}m`;
+}
+
+export function formatHoursDecimal(ms: number): string {
+  return (ms / 3_600_000).toFixed(2);
+}
+
+export function daySplit(
+  day: EventDay,
+  now = new Date(),
+  timeZone?: string | null,
+): HourSplit {
+  if (!day.startedAt) return emptySplit();
+  const start = new Date(day.startedAt);
+  const end = day.endedAt ? new Date(day.endedAt) : now;
+  return splitHours(start, end, timeZone);
+}
+
+export function eventSplit(
+  event: HourEvent,
+  now = new Date(),
+  timeZone?: string | null,
+): HourSplit {
+  const days = event.days ?? [];
+  if (days.length === 0) return emptySplit();
+  return days.reduce(
+    (acc, d) => addSplits(acc, daySplit(d, now, timeZone)),
+    emptySplit(),
+  );
+}
+
+/** @deprecated use eventSplit */
+export function sessionSplit(session: HourEvent, now = new Date()): HourSplit {
+  return eventSplit(session, now);
+}
+
+export function sumSplits(
+  events: HourEvent[],
+  now = new Date(),
+  timeZone?: string | null,
+): HourSplit {
+  return events.reduce(
+    (acc, e) => addSplits(acc, eventSplit(e, now, timeZone)),
+    emptySplit(),
+  );
+}
+
+export function addSplits(a: HourSplit, b: HourSplit): HourSplit {
+  return {
+    totalMs: a.totalMs + b.totalMs,
+    dayMs: a.dayMs + b.dayMs,
+    nightMs: a.nightMs + b.nightMs,
+    weekendMs: a.weekendMs + b.weekendMs,
+    weekdayMs: a.weekdayMs + b.weekdayMs,
+    weekdayDayMs: a.weekdayDayMs + b.weekdayDayMs,
+    weekdayNightMs: a.weekdayNightMs + b.weekdayNightMs,
+    weekendDayMs: a.weekendDayMs + b.weekendDayMs,
+    weekendNightMs: a.weekendNightMs + b.weekendNightMs,
+    overtimeMs: a.overtimeMs + b.overtimeMs,
+    regularMs: a.regularMs + b.regularMs,
+  };
+}
+
+export function newEventId(): string {
+  return `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** @deprecated use newEventId */
+export function newSessionId(): string {
+  return newEventId();
+}
+
+export function summarizeSplit(split: HourSplit): string {
+  const parts = [
+    `Total ${formatDuration(split.totalMs)} (${formatHoursDecimal(split.totalMs)} h)`,
+    `Day ${formatDuration(split.dayMs)}`,
+    `Night 10pm–6am ${formatDuration(split.nightMs)}`,
+  ];
+  if (split.weekendMs > 0) {
+    parts.push(`Weekend ${formatDuration(split.weekendMs)}`);
+  }
+  if (split.weekdayMs > 0 && split.weekendMs > 0) {
+    parts.push(`Weekday ${formatDuration(split.weekdayMs)}`);
+  }
+  if (split.overtimeMs > 0) {
+    parts.push(
+      `Overtime (after ${OVERTIME_AFTER_HOURS}h) ${formatDuration(split.overtimeMs)}`,
+    );
+  }
+  return parts.join(" · ");
+}
+
+function dayDateLabel(day: EventDay, timeZone?: string | null): string {
+  if (day.calendarDate) {
+    const d = parseLocalDate(day.calendarDate);
+    if (d) {
+      return d.toLocaleDateString(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+    }
+    return day.calendarDate;
+  }
+  if (day.startedAt) {
+    return new Date(day.startedAt).toLocaleDateString(undefined, {
+      timeZone: effectiveTimeZone(timeZone),
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  }
+  return "No date";
+}
+
+/**
+ * Plain-text client / ChatGPT report for an event: totals + per-day hours,
+ * regular (first 8h/day), OT, night, weekend, and travel (FLY IN / FLY OUT).
+ */
+export function formatEventClientReport(
+  event: HourEvent,
+  opts?: { now?: Date; timeZone?: string | null },
+): string {
+  const now = opts?.now ?? new Date();
+  const tz = effectiveTimeZone(
+    opts?.timeZone || event.workplaceTimeZone,
+  );
+  const place =
+    event.workplaceAddress?.trim() ||
+    event.workplaceName?.trim() ||
+    "Workplace";
+  const range =
+    event.rangeStart && event.rangeEnd
+      ? `${event.rangeStart} → ${event.rangeEnd}`
+      : null;
+  const totals = eventSplit(event, now, tz);
+  const workedDays = (event.days ?? []).filter(
+    (d) => d.startedAt || dayPhase(d) === "finished",
+  );
+  const travelIn = (event.days ?? []).filter((d) => d.flyIn);
+  const travelOut = (event.days ?? []).filter((d) => d.flyOut);
+  const showDays = (event.days ?? []).filter((d) => d.show);
+  const prepDays = (event.days ?? []).filter((d) => d.prep);
+  const loadOutDays = (event.days ?? []).filter((d) => d.loadOut);
+
+  const lines: string[] = [
+    `Event hours report — ${event.name}`,
+    `Place: ${place}`,
+    `Timezone: ${tz}`,
+  ];
+  if (range) lines.push(`Dates: ${range}`);
+  lines.push(
+    "",
+    "TOTALS",
+    `• Total hours: ${formatDuration(totals.totalMs)} (${formatHoursDecimal(totals.totalMs)} h)`,
+    `• Regular (first ${OVERTIME_AFTER_HOURS}h per day, summed): ${formatDuration(totals.regularMs)} (${formatHoursDecimal(totals.regularMs)} h)`,
+    `• Overtime (past ${OVERTIME_AFTER_HOURS}h/day): ${formatDuration(totals.overtimeMs)} (${formatHoursDecimal(totals.overtimeMs)} h)`,
+    `• Day hours (6am–10pm): ${formatDuration(totals.dayMs)} (${formatHoursDecimal(totals.dayMs)} h)`,
+    `• Night hours (10pm–6am): ${formatDuration(totals.nightMs)} (${formatHoursDecimal(totals.nightMs)} h)`,
+    `• Weekday hours: ${formatDuration(totals.weekdayMs)} (${formatHoursDecimal(totals.weekdayMs)} h)`,
+    `• Weekend hours: ${formatDuration(totals.weekendMs)} (${formatHoursDecimal(totals.weekendMs)} h)`,
+  );
+
+  if (
+    travelIn.length ||
+    travelOut.length ||
+    showDays.length ||
+    prepDays.length ||
+    loadOutDays.length
+  ) {
+    lines.push("", "DAY TAGS");
+    if (showDays.length) {
+      lines.push(
+        `• Show: ${showDays.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
+    if (prepDays.length) {
+      lines.push(
+        `• Prep: ${prepDays.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
+    if (travelIn.length) {
+      lines.push(
+        `• Fly in: ${travelIn.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
+    if (travelOut.length) {
+      lines.push(
+        `• Fly out: ${travelOut.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
+    if (loadOutDays.length) {
+      lines.push(
+        `• Load out: ${loadOutDays.map((d) => `${d.name} (${dayDateLabel(d, tz)})`).join("; ")}`,
+      );
+    }
+  }
+
+  lines.push("", "BY DAY");
+  if (workedDays.length === 0) {
+    lines.push("• No clocked days yet.");
+  } else {
+    for (const day of event.days ?? []) {
+      const phase = dayPhase(day);
+      if (phase === "ready" && !day.startedAt) {
+        const tags = flyTags(day);
+        lines.push(
+          `• ${day.name} — ${dayDateLabel(day, tz)} — not clocked${
+            tags.length ? ` [${tags.join(", ")}]` : ""
+          }`,
+        );
+        continue;
+      }
+      const split = daySplit(day, now, tz);
+      const tags = flyTags(day);
+      const tagStr = tags.length ? ` [${tags.join(", ")}]` : "";
+      const status =
+        phase === "running" ? " (live)" : phase === "finished" ? "" : "";
+      lines.push(
+        `• ${day.name} — ${dayDateLabel(day, tz)}${tagStr}${status}`,
+        `  Total ${formatDuration(split.totalMs)} (${formatHoursDecimal(split.totalMs)} h) · Regular ${formatDuration(split.regularMs)} · OT ${formatDuration(split.overtimeMs)}`,
+        `  Day ${formatDuration(split.dayMs)} · Night ${formatDuration(split.nightMs)} · Weekday ${formatDuration(split.weekdayMs)} · Weekend ${formatDuration(split.weekendMs)}`,
+      );
+    }
+  }
+
+  lines.push(
+    "",
+    "Notes for client / ChatGPT:",
+    "- Regular hours = first 8 hours of each continuous day/shift.",
+    "- Overtime = time past 8 hours on that same day/shift.",
+    "- Night band = 10:00 PM–6:00 AM in the event timezone.",
+    "- Weekend = Saturday and Sunday in the event timezone.",
+    "- SHOW / PREP / FLY IN / FLY OUT / LOAD OUT mark day tags (prep, fly & load-out skip virtual approx).",
+    "",
+    "Please turn this into a clear client-facing hours email or invoice note.",
+  );
+
+  return lines.join("\n");
+}

@@ -1,0 +1,660 @@
+/** Build client invoices matching the hawerz day-rate table layout. */
+import {
+  daySplit,
+  type EventDay,
+  type HourEvent,
+} from "./hours";
+import {
+  DEFAULT_INVOICE_LOGO_STYLE,
+  invoiceLogoAssets,
+  normalizeInvoiceLogoStyle,
+  type InvoiceLogoStyle,
+} from "./invoiceLogo";
+import { shouldAvoidWindowOpen } from "./platform";
+
+export type { InvoiceLogoStyle };
+
+export type InvoiceExpense = {
+  id: string;
+  label: string;
+  amount: number;
+};
+
+export type InvoiceRates = {
+  /**
+   * Legacy flat worked-day rate — also the Over 10h tier when
+   * under10Rate / over14Rate are omitted.
+   */
+  dayRate: number;
+  /** Flat rate per travel day (Tony Robbins: $225). */
+  travelRate: number;
+  /** Under 10 hour days (Tony Robbins: $450). */
+  under10Rate?: number;
+  /** Over 10 hour days (Tony Robbins: $650) — defaults to dayRate. */
+  over10Rate?: number;
+  /** Over 14 hour days (Tony Robbins: $850). */
+  over14Rate?: number;
+  currency?: string;
+};
+
+/** Pick $/day from hours worked using the Tony Robbins tier schedule. */
+export function workDayRateForHours(ms: number, rates: InvoiceRates): number {
+  const hours = Math.max(0, ms) / 3_600_000;
+  const under10 =
+    typeof rates.under10Rate === "number" && Number.isFinite(rates.under10Rate)
+      ? Math.max(0, rates.under10Rate)
+      : Math.max(0, Number(rates.dayRate) || 0);
+  const over10 =
+    typeof rates.over10Rate === "number" && Number.isFinite(rates.over10Rate)
+      ? Math.max(0, rates.over10Rate)
+      : Math.max(0, Number(rates.dayRate) || 0);
+  const over14 =
+    typeof rates.over14Rate === "number" && Number.isFinite(rates.over14Rate)
+      ? Math.max(0, rates.over14Rate)
+      : over10;
+  if (hours >= 14) return over14;
+  if (hours >= 10) return over10;
+  return under10;
+}
+
+export type InvoiceMeta = {
+  accountInfo: string;
+  payeeName?: string;
+  eventName?: string;
+  fromName?: string;
+  fromAddress?: string;
+  phone?: string;
+  taxId?: string;
+  billTo?: string;
+  invoiceNo?: number;
+  /** Invoice date as YYYY/MM/DD (sheet style). */
+  invoiceDate?: string;
+  clientLabel?: string;
+  /** Letterhead mark: modern cream (default) or dark MG. */
+  logoStyle?: InvoiceLogoStyle;
+};
+
+export type InvoiceLine = {
+  id: string;
+  /** e.g. "Nov 3" or "Nov 2&10" */
+  dateLabel: string;
+  /** e.g. "Travel days" or "11h45min" */
+  description: string;
+  /** Optional hours column (often blank in the sample). */
+  hoursLabel: string;
+  rate: number;
+  total: number;
+  kind: "travel" | "work" | "expense";
+};
+
+export type InvoiceDoc = {
+  lines: InvoiceLine[];
+  grandTotal: number;
+  currency: string;
+  accountInfo: string;
+  payeeName: string;
+  eventName: string;
+  fromName: string;
+  fromAddress: string;
+  phone: string;
+  taxId: string;
+  billTo: string;
+  invoiceNo: number;
+  /** Display date like 2026/11/10 */
+  invoiceDate: string;
+  /** Google Sheets tab title, e.g. "November 2026 Tony Robbins". */
+  sheetTabName: string;
+  /** Letterhead mark variant used on HTML + Sheets. */
+  logoStyle: InvoiceLogoStyle;
+};
+
+/** Payload posted to the user's Apps Script (one workbook, new tab per invoice). */
+export type SheetsInvoicePayload = {
+  tabName: string;
+  fromName: string;
+  fromAddress: string[];
+  phone: string;
+  taxId: string;
+  billTo: string[];
+  invoiceNo: number;
+  invoiceDate: string;
+  projectTitle: string;
+  accountInfo: string;
+  currency: string;
+  grandTotal: number;
+  /** Image base64 (no data: prefix) for Michail Gurov letterhead mark (PNG or JPEG). */
+  logoPngBase64?: string;
+  lines: Array<{
+    dateLabel: string;
+    description: string;
+    hoursLabel: string;
+    rate: number | null;
+    total: number;
+    kind: InvoiceLine["kind"];
+  }>;
+};
+
+/** Invoice-style duration: 11h45min / 12h / 14.2h when fractional. */
+export function formatInvoiceDuration(ms: number): string {
+  const totalMin = Math.max(0, Math.round(ms / 60_000));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (m === 0) return `${h}h`;
+  // Prefer compact sample style "11h45min"
+  return `${h}h${String(m).padStart(2, "0")}min`;
+}
+
+export function formatMoney(amount: number, currency = "USD"): string {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `$${amount.toFixed(2)}`;
+  }
+}
+
+/** Compact $ for dashboards — drop .00 when whole dollars. */
+export function formatMoneyShort(amount: number, currency = "USD"): string {
+  const n = Math.max(0, Number(amount) || 0);
+  const whole = Math.abs(n - Math.round(n)) < 0.005;
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+      minimumFractionDigits: whole ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(n);
+  } catch {
+    return whole ? `$${Math.round(n)}` : `$${n.toFixed(2)}`;
+  }
+}
+
+/** Map saved Settings day-rate fields → invoice tier schedule. */
+export function invoiceRatesFromSettings(settings: {
+  invoiceDayRate?: number;
+  invoiceTravelRate?: number;
+  invoiceUnder10Rate?: number;
+  invoiceOver14Rate?: number;
+}): InvoiceRates {
+  const dayRate = Math.max(0, Number(settings.invoiceDayRate) || 0);
+  const travelRate = Math.max(0, Number(settings.invoiceTravelRate) || 0);
+  const under10Rate = Math.max(0, Number(settings.invoiceUnder10Rate) || 0);
+  const over14Rate = Math.max(0, Number(settings.invoiceOver14Rate) || 0);
+  return {
+    dayRate,
+    travelRate,
+    under10Rate,
+    over10Rate: dayRate,
+    over14Rate,
+    currency: "USD",
+  };
+}
+
+/**
+ * Approx event earnings from saved rates + clocked / travel days
+ * (same math as the invoice TOTAL, including expenses).
+ */
+export function estimateEventEarnings(
+  event: HourEvent,
+  rates: InvoiceRates,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+  } = {},
+): { total: number; currency: string } {
+  const doc = buildInvoiceDoc(
+    event,
+    rates,
+    { accountInfo: "" },
+    {
+      now: opts.now,
+      timeZone: opts.timeZone ?? event.workplaceTimeZone,
+      expenses: event.invoiceExpenses ?? undefined,
+    },
+  );
+  return { total: doc.grandTotal, currency: doc.currency };
+}
+
+/** Approx $ for one day — travel flat rate, or hour-tier / per-day override. */
+export function estimateDayEarnings(
+  day: EventDay,
+  rates: InvoiceRates,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+  } = {},
+): number {
+  const travelRate = Math.max(0, Number(rates.travelRate) || 0);
+  if (day.flyIn || day.flyOut) return travelRate;
+  const now = opts.now ?? new Date();
+  const ms = dayWorkMs(day, now, opts.timeZone);
+  if (ms <= 0) return 0;
+  if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
+    return day.invoiceRate;
+  }
+  return workDayRateForHours(ms, rates);
+}
+
+function monthDayLabel(isoDate: string | null | undefined, fallbackIso?: string | null): string {
+  const raw = (isoDate || fallbackIso || "").slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!m) return "—";
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function dayWorkMs(day: EventDay, now: Date, timeZone?: string | null): number {
+  if (!day.startedAt) return 0;
+  return daySplit(day, now, timeZone).totalMs;
+}
+
+/**
+ * Build invoice rows like the sample:
+ * - one combined Travel days row for fly-in/out days
+ * - one row per worked day (hours in description, flat day rate)
+ * - expense rows
+ */
+export function buildInvoiceDoc(
+  event: HourEvent,
+  rates: InvoiceRates,
+  meta: InvoiceMeta,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+    expenses?: InvoiceExpense[];
+  } = {},
+): InvoiceDoc {
+  const now = opts.now ?? new Date();
+  const tz = opts.timeZone ?? event.workplaceTimeZone;
+  const currency = rates.currency || "USD";
+  const travelRate = Math.max(0, Number(rates.travelRate) || 0);
+  const lines: InvoiceLine[] = [];
+
+  const days = [...(event.days || [])].sort((a, b) => {
+    const ak = a.calendarDate || a.startedAt || "";
+    const bk = b.calendarDate || b.startedAt || "";
+    return ak.localeCompare(bk);
+  });
+
+  const travelDays = days.filter((d) => d.flyIn || d.flyOut);
+  if (travelDays.length > 0 && travelRate > 0) {
+    const labels = travelDays.map((d) =>
+      monthDayLabel(d.calendarDate, d.startedAt),
+    );
+    lines.push({
+      id: `travel_${travelDays.map((d) => d.id).join("_")}`,
+      dateLabel: combineDateLabels(labels),
+      description: "Travel days",
+      hoursLabel: "",
+      rate: travelRate,
+      total: travelRate * travelDays.length,
+      kind: "travel",
+    });
+  }
+
+  for (const day of days) {
+    // Travel days are billed as the flat travel row (sample layout).
+    if (day.flyIn || day.flyOut) continue;
+    const ms = dayWorkMs(day, now, tz);
+    if (ms <= 0) continue;
+    const rate =
+      typeof day.invoiceRate === "number" && day.invoiceRate >= 0
+        ? day.invoiceRate
+        : workDayRateForHours(ms, rates);
+    lines.push({
+      id: `work_${day.id}`,
+      dateLabel: monthDayLabel(day.calendarDate, day.startedAt),
+      description: formatInvoiceDuration(ms),
+      hoursLabel: "",
+      rate,
+      total: rate,
+      kind: "work",
+    });
+  }
+
+  for (const exp of opts.expenses || event.invoiceExpenses || []) {
+    const amount = Math.max(0, Number(exp.amount) || 0);
+    if (!exp.label?.trim() && amount <= 0) continue;
+    lines.push({
+      id: exp.id || `exp_${lines.length}`,
+      dateLabel: "",
+      description: exp.label.trim() || "Expense",
+      hoursLabel: "",
+      rate: amount,
+      total: amount,
+      kind: "expense",
+    });
+  }
+
+  const grandTotal = lines.reduce((n, l) => n + l.total, 0);
+  const eventName = meta.eventName || event.name;
+  const clientLabel =
+    (meta.clientLabel || "").trim() || eventName || "Invoice";
+  const invoiceNo =
+    typeof meta.invoiceNo === "number" && meta.invoiceNo > 0
+      ? Math.floor(meta.invoiceNo)
+      : 1;
+  return {
+    lines,
+    grandTotal,
+    currency,
+    accountInfo: meta.accountInfo.trim(),
+    payeeName: (meta.payeeName || "").trim(),
+    eventName,
+    fromName: (meta.fromName || "").trim(),
+    fromAddress: (meta.fromAddress || "").trim(),
+    phone: (meta.phone || "").trim(),
+    taxId: (meta.taxId || "").trim(),
+    billTo: (meta.billTo || "").trim(),
+    invoiceNo,
+    invoiceDate:
+      (meta.invoiceDate || "").trim() ||
+      inferInvoiceDate(event, opts.now ?? now),
+    sheetTabName: buildSheetTabName(event, clientLabel),
+    logoStyle: normalizeInvoiceLogoStyle(
+      meta.logoStyle ?? DEFAULT_INVOICE_LOGO_STYLE,
+    ),
+  };
+}
+
+/** Prefer event end / last worked day; fallback today. Format YYYY/MM/DD. */
+export function inferInvoiceDate(event: HourEvent, now: Date = new Date()): string {
+  const iso =
+    (event.rangeEnd ||
+      [...(event.days || [])]
+        .map((d) => d.calendarDate || (d.endedAt || "").slice(0, 10) || "")
+        .filter(Boolean)
+        .sort()
+        .at(-1) ||
+      event.rangeStart ||
+      ""
+    ).slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (m) return `${m[1]}/${m[2]}/${m[3]}`;
+  const y = now.getFullYear();
+  const mo = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}/${mo}/${d}`;
+}
+
+/** "November 2026 Tony Robbins" from event dates + client label. */
+export function buildSheetTabName(
+  event: HourEvent,
+  clientLabel: string,
+): string {
+  const label = clientLabel.trim() || event.name || "Invoice";
+  const iso =
+    (event.rangeStart ||
+      event.days.find((d) => d.calendarDate)?.calendarDate ||
+      event.days.find((d) => d.startedAt)?.startedAt ||
+      ""
+    ).slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return label.slice(0, 80);
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
+  const monthYear = d.toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
+  return `${monthYear} ${label}`.slice(0, 90);
+}
+
+export function buildSheetsInvoicePayload(doc: InvoiceDoc): SheetsInvoicePayload {
+  const splitLines = (s: string) =>
+    s
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  const logo = invoiceLogoAssets(doc.logoStyle);
+  return {
+    tabName: doc.sheetTabName,
+    fromName: doc.fromName,
+    fromAddress: splitLines(doc.fromAddress),
+    phone: doc.phone,
+    taxId: doc.taxId,
+    billTo: splitLines(doc.billTo),
+    invoiceNo: doc.invoiceNo,
+    invoiceDate: doc.invoiceDate,
+    projectTitle: "PROJECT DETAILS",
+    accountInfo: doc.accountInfo,
+    currency: doc.currency,
+    grandTotal: doc.grandTotal,
+    logoPngBase64: logo.imageBase64,
+    lines: doc.lines.map((l) => ({
+      dateLabel: l.dateLabel,
+      description: l.description,
+      hoursLabel: l.hoursLabel,
+      rate: l.kind === "expense" ? null : l.rate,
+      total: l.total,
+      kind: l.kind,
+    })),
+  };
+}
+
+function combineDateLabels(labels: string[]): string {
+  if (labels.length === 0) return "";
+  if (labels.length === 1) return labels[0]!;
+  // ["Nov 2", "Nov 10"] → "Nov 2&10"
+  const parts = labels.map((l) => {
+    const m = /^([A-Za-z]+)\s+(\d+)/.exec(l.trim());
+    return m ? { mon: m[1]!, day: m[2]! } : null;
+  });
+  if (parts.every((p) => p && p.mon === parts[0]!.mon)) {
+    return `${parts[0]!.mon} ${parts.map((p) => p!.day).join("&")}`;
+  }
+  return labels.join(", ");
+}
+
+/** Plain text for copy/paste. */
+export function formatInvoiceText(doc: InvoiceDoc): string {
+  const rows = doc.lines.map((l) => {
+    const rate =
+      l.kind === "expense" ? "" : formatMoney(l.rate, doc.currency);
+    return `${l.dateLabel}\t${l.description}\t${l.hoursLabel}\t${rate}\t${formatMoney(l.total, doc.currency)}`;
+  });
+  const from = [
+    doc.fromName,
+    ...doc.fromAddress.split(/\r?\n/).filter(Boolean),
+    doc.phone,
+    doc.taxId ? `Federal Tax ID - ${doc.taxId}` : "",
+  ].filter(Boolean);
+  const billTo = doc.billTo
+    ? ["BILL TO", ...doc.billTo.split(/\r?\n/).filter(Boolean), ""]
+    : [];
+  return [
+    ...from,
+    "",
+    doc.invoiceDate,
+    `INVOICE NO. ${doc.invoiceNo}`,
+    "",
+    ...billTo,
+    "PROJECT DETAILS",
+    "Date\tDESCRIPTION OF WORK\tHours\tRATE\tTOTAL",
+    ...rows,
+    "",
+    `TOTAL\t${formatMoney(doc.grandTotal, doc.currency)}`,
+    doc.accountInfo ? `Account information: ${doc.accountInfo}` : "",
+    "",
+    "THANK YOU",
+  ]
+    .filter((line, i, arr) => !(line === "" && arr[i - 1] === ""))
+    .join("\n");
+}
+
+/** Printable HTML matching the Google Sheets invoice layout. */
+export function formatInvoiceHtml(doc: InvoiceDoc): string {
+  const money = (n: number) => formatMoney(n, doc.currency);
+  const bodyRows = doc.lines
+    .map(
+      (l) => `
+      <tr>
+        <td>${escapeHtml(l.dateLabel)}</td>
+        <td class="desc">${escapeHtml(l.description)}</td>
+        <td class="num">${escapeHtml(l.hoursLabel)}</td>
+        <td class="num">${l.kind === "expense" ? "" : money(l.rate)}</td>
+        <td class="num total-col">${money(l.total)}</td>
+      </tr>`,
+    )
+    .join("");
+  const linesHtml = (s: string) =>
+    s
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((l) => escapeHtml(l))
+      .join("<br/>");
+  const fromHtml = [
+    doc.fromName ? escapeHtml(doc.fromName) : "",
+    linesHtml(doc.fromAddress),
+    doc.phone ? escapeHtml(doc.phone) : "",
+    doc.taxId ? `Federal Tax ID - ${escapeHtml(doc.taxId)}` : "",
+  ]
+    .filter(Boolean)
+    .join("<br/>");
+  const billToHtml = linesHtml(doc.billTo);
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Invoice — ${escapeHtml(doc.sheetTabName || doc.eventName || "hawerz")}</title>
+  <style>
+    :root { color-scheme: light; }
+    body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; margin: 36px; color: #1a1a1a; background: #fff; }
+    .page { max-width: 720px; }
+    .brand { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 18px; }
+    .brand img { width: 72px; height: 72px; border-radius: 12px; display: block; }
+    .brand .wordmark { padding-top: 6px; }
+    .brand .wordmark .name { font-size: 18px; font-weight: 700; letter-spacing: 0.04em; }
+    .brand .wordmark .tag { margin-top: 2px; font-size: 11px; color: #666; letter-spacing: 0.12em; text-transform: uppercase; }
+    .top { display: grid; grid-template-columns: 1.2fr 0.9fr; gap: 24px; margin-bottom: 8px; }
+    .from { font-size: 13px; line-height: 1.5; }
+    .meta-box { text-align: center; padding-top: 4px; }
+    .meta-box .date { font-size: 14px; padding: 8px 0; border-top: 1px solid #bbb; border-bottom: 1px solid #bbb; margin-bottom: 10px; }
+    .meta-box .invoice-no { font-size: 15px; font-weight: 700; letter-spacing: 0.02em; padding-bottom: 8px; border-bottom: 1px solid #bbb; }
+    .bill-to { margin: 22px 0 20px; font-size: 13px; line-height: 1.5; }
+    .bill-to strong { display: block; letter-spacing: 0.08em; font-size: 12px; margin-bottom: 6px; }
+    h2 { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; margin: 0 0 10px; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #c9c9c9; padding: 8px 10px; font-size: 13px; vertical-align: middle; }
+    th { font-weight: 600; text-align: center; background: #f7f7f7; }
+    td.desc { text-align: left; }
+    td.num, th.num { text-align: right; }
+    .total-col { background: #d5dfb8; font-weight: 600; }
+    .footer { margin-top: 16px; display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+    .account { font-size: 12px; max-width: 58%; line-height: 1.4; }
+    .grand { display: flex; align-items: stretch; margin-left: auto; }
+    .grand .label { background: #e6e2d8; border: 1px solid #c9c9c9; padding: 10px 26px; font-weight: 700; letter-spacing: 0.06em; }
+    .grand .value { background: #8fad4f; color: #111; border: 1px solid #c9c9c9; border-left: none; padding: 10px 16px; font-weight: 700; min-width: 7rem; text-align: right; }
+    .thanks { margin-top: 56px; text-align: center; font-size: 26px; font-weight: 800; letter-spacing: 0.08em; }
+    @media print {
+      body { margin: 12mm; }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="brand">
+      <img src="${invoiceLogoAssets(doc.logoStyle).dataUrl}" alt="Michail Gurov" width="72" height="72" />
+      <div class="wordmark">
+        <div class="name">${escapeHtml(doc.fromName || "Michail Gurov")}</div>
+        <div class="tag">Invoice</div>
+      </div>
+    </div>
+    <div class="top">
+      <div class="from">${fromHtml}</div>
+      <div class="meta-box">
+        <div class="date">${escapeHtml(doc.invoiceDate)}</div>
+        <div class="invoice-no">INVOICE NO. ${doc.invoiceNo}</div>
+      </div>
+    </div>
+    ${
+      billToHtml
+        ? `<div class="bill-to"><strong>BILL TO</strong>${billToHtml}</div>`
+        : ""
+    }
+    <h2>PROJECT DETAILS</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:16%"></th>
+          <th>DESCRIPTION OF WORK</th>
+          <th class="num" style="width:12%">Hours</th>
+          <th class="num" style="width:14%">RATE</th>
+          <th class="num" style="width:16%">TOTAL</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${bodyRows}
+      </tbody>
+    </table>
+    <div class="footer">
+      <div class="account">${
+        doc.accountInfo
+          ? `Account information: ${escapeHtml(doc.accountInfo)}`
+          : ""
+      }</div>
+      <div class="grand">
+        <div class="label">TOTAL</div>
+        <div class="value">${money(doc.grandTotal)}</div>
+      </div>
+    </div>
+    <div class="thanks">THANK YOU</div>
+  </div>
+</body>
+</html>`;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function openInvoicePrintWindow(doc: InvoiceDoc): boolean {
+  // Mobile / PWA: blank window.open replaces the app → white screen.
+  // Download HTML instead; user can open & print from Files / browser.
+  if (shouldAvoidWindowOpen()) {
+    return downloadInvoiceHtml(doc);
+  }
+  const html = formatInvoiceHtml(doc);
+  const w = window.open("", "_blank", "noopener,noreferrer");
+  if (!w) return downloadInvoiceHtml(doc);
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  // Give layout a beat, then print.
+  window.setTimeout(() => {
+    try {
+      w.focus();
+      w.print();
+    } catch {
+      /* ignore */
+    }
+  }, 250);
+  return true;
+}
+
+export function downloadInvoiceHtml(doc: InvoiceDoc): boolean {
+  const html = formatInvoiceHtml(doc);
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  const slug = (doc.eventName || "invoice")
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .slice(0, 40);
+  a.download = `hawerz-invoice-${slug}.html`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return true;
+}

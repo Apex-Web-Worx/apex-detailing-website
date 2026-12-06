@@ -1,0 +1,965 @@
+import {
+  Check,
+  Copy,
+  Download,
+  Plus,
+  Printer,
+  Sheet,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  buildInvoiceDoc,
+  buildSheetsInvoicePayload,
+  downloadInvoiceHtml,
+  formatInvoiceText,
+  formatMoney,
+  openInvoicePrintWindow,
+  type InvoiceExpense,
+} from "@/lib/invoice";
+import {
+  invoiceFromNeedsSeed,
+  ROBBINS_RATE_SCHEDULE,
+  removeInvoiceClient,
+  upsertInvoiceClient,
+  withDefaultInvoiceFrom,
+  type InvoiceClient,
+  type InvoiceRateSchedule,
+} from "@/lib/invoiceClients";
+import {
+  invoiceLogoAssets,
+  normalizeInvoiceLogoStyle,
+  type InvoiceLogoStyle,
+} from "@/lib/invoiceLogo";
+import type { HourEvent } from "@/lib/hours";
+import { openExternalUrl } from "@/lib/platform";
+import type { AppSettings } from "@/lib/storage";
+
+function scheduleFromSettings(settings: AppSettings): InvoiceRateSchedule {
+  return {
+    travel: settings.invoiceTravelRate || ROBBINS_RATE_SCHEDULE.travel,
+    under10: settings.invoiceUnder10Rate || ROBBINS_RATE_SCHEDULE.under10,
+    over10: settings.invoiceDayRate || ROBBINS_RATE_SCHEDULE.over10,
+    over14: settings.invoiceOver14Rate || ROBBINS_RATE_SCHEDULE.over14,
+  };
+}
+
+function fromFieldsFromSettings(settings: AppSettings) {
+  return withDefaultInvoiceFrom({
+    invoiceFromName: settings.invoiceFromName,
+    invoiceFromAddress: settings.invoiceFromAddress,
+    invoicePhone: settings.invoicePhone,
+    invoiceTaxId: settings.invoiceTaxId,
+    invoiceAccountInfo: settings.invoiceAccountInfo,
+  });
+}
+
+export function EventInvoice({
+  event,
+  now,
+  timeZone,
+  settings,
+  onChangeSettings,
+  onChangeExpenses,
+  onChangeDayRate,
+}: {
+  event: HourEvent;
+  now: Date;
+  timeZone: string;
+  settings: AppSettings;
+  onChangeSettings: (patch: Partial<AppSettings>) => void;
+  onChangeExpenses: (expenses: InvoiceExpense[]) => void;
+  onChangeDayRate: (dayId: string, rate: number | null) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [sheetMsg, setSheetMsg] = useState<string | null>(null);
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const initialRates = scheduleFromSettings(settings);
+  const initialFrom = fromFieldsFromSettings(settings);
+  const [dayRate, setDayRate] = useState(String(initialRates.over10));
+  const [travelRate, setTravelRate] = useState(String(initialRates.travel));
+  const [under10Rate, setUnder10Rate] = useState(String(initialRates.under10));
+  const [over14Rate, setOver14Rate] = useState(String(initialRates.over14));
+  const [accountInfo, setAccountInfo] = useState(initialFrom.invoiceAccountInfo);
+  const [fromName, setFromName] = useState(initialFrom.invoiceFromName);
+  const [fromAddress, setFromAddress] = useState(initialFrom.invoiceFromAddress);
+  const [phone, setPhone] = useState(initialFrom.invoicePhone);
+  const [taxId, setTaxId] = useState(initialFrom.invoiceTaxId);
+  const [billTo, setBillTo] = useState(settings.invoiceBillTo || "");
+  const [clientLabel, setClientLabel] = useState(
+    settings.invoiceClientLabel || "",
+  );
+  const [clients, setClients] = useState<InvoiceClient[]>(
+    settings.invoiceClients || [],
+  );
+  const [activeClientId, setActiveClientId] = useState(
+    settings.invoiceActiveClientId || "",
+  );
+  const [invoiceNo, setInvoiceNo] = useState(
+    String(settings.invoiceNextNumber || 1),
+  );
+  const [webhook, setWebhook] = useState(settings.invoiceSheetsWebhook || "");
+  const [logoStyle, setLogoStyle] = useState<InvoiceLogoStyle>(
+    normalizeInvoiceLogoStyle(settings.invoiceLogoStyle),
+  );
+  const [expLabel, setExpLabel] = useState("Lyft/Uber expenses");
+  const [expAmount, setExpAmount] = useState("");
+  const [clientMsg, setClientMsg] = useState<string | null>(null);
+  const logo = invoiceLogoAssets(logoStyle);
+
+  // Persist template FROM into settings when vault still has blanks.
+  useEffect(() => {
+    if (!invoiceFromNeedsSeed(settings)) return;
+    onChangeSettings(fromFieldsFromSettings(settings));
+  }, [settings, onChangeSettings]);
+
+  // Stay in sync when Settings / cloud pull updates invoice defaults.
+  useEffect(() => {
+    const from = fromFieldsFromSettings(settings);
+    setClients(settings.invoiceClients || []);
+    setActiveClientId(settings.invoiceActiveClientId || "");
+    if (settings.invoiceClientLabel) setClientLabel(settings.invoiceClientLabel);
+    if (settings.invoiceBillTo) setBillTo(settings.invoiceBillTo);
+    setFromName(from.invoiceFromName);
+    setFromAddress(from.invoiceFromAddress);
+    setPhone(from.invoicePhone);
+    setTaxId(from.invoiceTaxId);
+    setAccountInfo(from.invoiceAccountInfo);
+    if (settings.invoiceTravelRate != null)
+      setTravelRate(String(settings.invoiceTravelRate));
+    if (settings.invoiceUnder10Rate != null)
+      setUnder10Rate(String(settings.invoiceUnder10Rate));
+    if (settings.invoiceDayRate != null)
+      setDayRate(String(settings.invoiceDayRate));
+    if (settings.invoiceOver14Rate != null)
+      setOver14Rate(String(settings.invoiceOver14Rate));
+    setLogoStyle(normalizeInvoiceLogoStyle(settings.invoiceLogoStyle));
+  }, [
+    settings.invoiceClients,
+    settings.invoiceActiveClientId,
+    settings.invoiceClientLabel,
+    settings.invoiceBillTo,
+    settings.invoiceFromName,
+    settings.invoiceFromAddress,
+    settings.invoicePhone,
+    settings.invoiceTaxId,
+    settings.invoiceAccountInfo,
+    settings.invoiceTravelRate,
+    settings.invoiceUnder10Rate,
+    settings.invoiceDayRate,
+    settings.invoiceOver14Rate,
+    settings.invoiceLogoStyle,
+  ]);
+
+  const expenses = event.invoiceExpenses || [];
+
+  const currentSchedule = (): InvoiceRateSchedule => ({
+    travel: Math.max(0, Number(travelRate) || 0),
+    under10: Math.max(0, Number(under10Rate) || 0),
+    over10: Math.max(0, Number(dayRate) || 0),
+    over14: Math.max(0, Number(over14Rate) || 0),
+  });
+
+  const applySchedule = (rates: InvoiceRateSchedule) => {
+    setTravelRate(String(rates.travel));
+    setUnder10Rate(String(rates.under10));
+    setDayRate(String(rates.over10));
+    setOver14Rate(String(rates.over14));
+  };
+
+  const doc = useMemo(
+    () =>
+      buildInvoiceDoc(
+        event,
+        {
+          dayRate: Number(dayRate) || 0,
+          travelRate: Number(travelRate) || 0,
+          under10Rate: Number(under10Rate) || 0,
+          over10Rate: Number(dayRate) || 0,
+          over14Rate: Number(over14Rate) || 0,
+        },
+        {
+          accountInfo,
+          eventName: event.name,
+          fromName,
+          fromAddress,
+          phone,
+          taxId,
+          billTo,
+          invoiceNo: Number(invoiceNo) || 1,
+          clientLabel,
+          logoStyle,
+        },
+        { now, timeZone, expenses },
+      ),
+    [
+      event,
+      dayRate,
+      travelRate,
+      under10Rate,
+      over14Rate,
+      accountInfo,
+      fromName,
+      fromAddress,
+      phone,
+      taxId,
+      billTo,
+      invoiceNo,
+      clientLabel,
+      logoStyle,
+      now,
+      timeZone,
+      expenses,
+    ],
+  );
+
+  function persistRates(extra: Partial<AppSettings> = {}) {
+    const rates = currentSchedule();
+    onChangeSettings({
+      invoiceDayRate: rates.over10,
+      invoiceTravelRate: rates.travel,
+      invoiceUnder10Rate: rates.under10,
+      invoiceOver14Rate: rates.over14,
+      invoiceAccountInfo: accountInfo.trim(),
+      invoiceFromName: fromName.trim(),
+      invoiceFromAddress: fromAddress.trim(),
+      invoicePhone: phone.trim(),
+      invoiceTaxId: taxId.trim(),
+      invoiceBillTo: billTo.trim(),
+      invoiceClientLabel: clientLabel.trim(),
+      invoiceClients: clients,
+      invoiceActiveClientId: activeClientId,
+      invoiceNextNumber: Math.max(1, Math.floor(Number(invoiceNo) || 1)),
+      invoiceLogoStyle: logoStyle,
+      invoiceSheetsWebhook: webhook.trim(),
+      ...extra,
+    });
+  }
+
+  function onBlurPersist() {
+    persistRates();
+  }
+
+  function selectClient(id: string) {
+    if (!id) {
+      setActiveClientId("");
+      persistRates({ invoiceActiveClientId: "" });
+      return;
+    }
+    const c = clients.find((x) => x.id === id);
+    if (!c) return;
+    setActiveClientId(c.id);
+    setClientLabel(c.label);
+    setBillTo(c.billTo);
+    const rates = c.rates || scheduleFromSettings(settings);
+    applySchedule(rates);
+    setClientMsg(`Loaded “${c.label}”`);
+    window.setTimeout(() => setClientMsg(null), 2000);
+    onChangeSettings({
+      invoiceActiveClientId: c.id,
+      invoiceClientLabel: c.label,
+      invoiceBillTo: c.billTo,
+      invoiceClients: clients,
+      invoiceTravelRate: rates.travel,
+      invoiceUnder10Rate: rates.under10,
+      invoiceDayRate: rates.over10,
+      invoiceOver14Rate: rates.over14,
+    });
+  }
+
+  function saveCurrentClient() {
+    try {
+      const rates = currentSchedule();
+      const { clients: next, client } = upsertInvoiceClient(clients, {
+        id: activeClientId || undefined,
+        label: clientLabel,
+        billTo,
+        rates,
+      });
+      setClients(next);
+      setActiveClientId(client.id);
+      setClientLabel(client.label);
+      setBillTo(client.billTo);
+      if (client.rates) applySchedule(client.rates);
+      setClientMsg(`Saved “${client.label}”`);
+      window.setTimeout(() => setClientMsg(null), 2000);
+      onChangeSettings({
+        invoiceClients: next,
+        invoiceActiveClientId: client.id,
+        invoiceClientLabel: client.label,
+        invoiceBillTo: client.billTo,
+        invoiceTravelRate: rates.travel,
+        invoiceUnder10Rate: rates.under10,
+        invoiceDayRate: rates.over10,
+        invoiceOver14Rate: rates.over14,
+      });
+    } catch {
+      setClientMsg("Add a client name first");
+      window.setTimeout(() => setClientMsg(null), 2500);
+    }
+  }
+
+  function deleteActiveClient() {
+    if (!activeClientId) return;
+    const next = removeInvoiceClient(clients, activeClientId);
+    setClients(next);
+    setActiveClientId(next[0]?.id || "");
+    if (next[0]) {
+      setClientLabel(next[0].label);
+      setBillTo(next[0].billTo);
+      if (next[0].rates) applySchedule(next[0].rates);
+      onChangeSettings({
+        invoiceClients: next,
+        invoiceActiveClientId: next[0].id,
+        invoiceClientLabel: next[0].label,
+        invoiceBillTo: next[0].billTo,
+        ...(next[0].rates
+          ? {
+              invoiceTravelRate: next[0].rates.travel,
+              invoiceUnder10Rate: next[0].rates.under10,
+              invoiceDayRate: next[0].rates.over10,
+              invoiceOver14Rate: next[0].rates.over14,
+            }
+          : {}),
+      });
+    } else {
+      onChangeSettings({
+        invoiceClients: next,
+        invoiceActiveClientId: "",
+      });
+    }
+    setClientMsg("Client removed");
+    window.setTimeout(() => setClientMsg(null), 2000);
+  }
+
+  async function copyText() {
+    const text = formatInvoiceText(doc);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 2000);
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+  }
+
+  function addExpense() {
+    const amount = Number(expAmount);
+    if (!expLabel.trim() || !Number.isFinite(amount) || amount < 0) return;
+    onChangeExpenses([
+      ...expenses,
+      {
+        id: `exp_${Date.now().toString(36)}`,
+        label: expLabel.trim(),
+        amount,
+      },
+    ]);
+    setExpAmount("");
+  }
+
+  async function pushToSheets() {
+    const url = webhook.trim();
+    if (!url) {
+      setSheetMsg("Paste your Apps Script webhook in Settings or above first");
+      return;
+    }
+    if (doc.lines.length === 0) return;
+    setSheetBusy(true);
+    setSheetMsg(null);
+    persistRates();
+    try {
+      const res = await fetch("/api/sheets-invoice", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          webhookUrl: url,
+          invoice: buildSheetsInvoicePayload(doc),
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        tabName?: string;
+        sheetUrl?: string | null;
+        logoSent?: boolean;
+        logoInserted?: boolean | null;
+        scriptVersion?: number | null;
+      };
+      if (!res.ok || !body.ok) {
+        setSheetMsg(
+          body.error === "webhook_invalid"
+            ? "Webhook must be a Google Apps Script web-app URL"
+            : body.error === "identity_required"
+              ? "Sign in to Cursor first (Settings → Cloud sync)"
+              : `Sheets export failed (${body.error || res.status})`,
+        );
+        return;
+      }
+      const nextNo = Math.max(1, Math.floor(Number(invoiceNo) || 1) + 1);
+      setInvoiceNo(String(nextNo));
+      onChangeSettings({
+        invoiceSheetsWebhook: url,
+        invoiceNextNumber: nextNo,
+        invoiceFromName: fromName.trim(),
+        invoiceFromAddress: fromAddress.trim(),
+        invoicePhone: phone.trim(),
+        invoiceTaxId: taxId.trim(),
+        invoiceBillTo: billTo.trim(),
+        invoiceClientLabel: clientLabel.trim(),
+        invoiceClients: clients,
+        invoiceActiveClientId: activeClientId,
+        invoiceAccountInfo: accountInfo.trim(),
+      });
+      const logoHint =
+        body.logoSent === true && body.logoInserted === false
+          ? " — logo missing: paste latest hawerz-invoice-sheets.gs and Redeploy the web app"
+          : body.logoSent === true && body.logoInserted === true
+            ? " — logo OK"
+            : body.logoSent === true &&
+                (body.scriptVersion == null || body.scriptVersion < 3)
+              ? " — logo missing: Redeploy Apps Script (Deploy → Manage deployments → Edit → New version)"
+              : "";
+      setSheetMsg(
+        body.sheetUrl
+          ? `Added tab “${body.tabName || doc.sheetTabName}” — open sheet${logoHint}`
+          : `Added tab “${body.tabName || doc.sheetTabName}” to your workbook${logoHint}`,
+      );
+      if (body.sheetUrl) {
+        window.setTimeout(() => {
+          // Mobile PWA: don't navigate the WebView away — keep a tappable link in the status.
+          if (!openExternalUrl(body.sheetUrl!)) {
+            setSheetMsg(
+              `Added tab “${body.tabName || doc.sheetTabName}” — copy this link to open: ${body.sheetUrl}`,
+            );
+          }
+        }, 400);
+      }
+    } catch {
+      setSheetMsg("Could not reach Google Sheets bridge");
+    } finally {
+      setSheetBusy(false);
+    }
+  }
+
+  return (
+    <section className="mb-4 space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--bg-0)]/50 p-3">
+      <div className="flex items-start gap-3">
+        <img
+          src={logo.dataUrl}
+          alt="Michail Gurov"
+          width={56}
+          height={56}
+          className="h-14 w-14 shrink-0 rounded-xl border border-[var(--line)] object-cover"
+        />
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+            Client invoice
+          </p>
+          <p className="mt-0.5 text-sm font-semibold">
+            Michail Gurov letterhead on print &amp; Sheets
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--muted)]">
+            Tab name: {doc.sheetTabName}
+          </p>
+        </div>
+      </div>
+
+      <fieldset className="space-y-2">
+        <legend className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
+          Letterhead logo
+        </legend>
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              ["classic", "Abstract cream"],
+              ["mark", "Dark MG"],
+            ] as const
+          ).map(([value, label]) => {
+            const preview = invoiceLogoAssets(value);
+            const active = logoStyle === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => {
+                  setLogoStyle(value);
+                  onChangeSettings({ invoiceLogoStyle: value });
+                }}
+                className={`flex items-center gap-2 rounded-xl border p-2 text-left transition ${
+                  active
+                    ? "border-[var(--accent)] bg-[var(--accent)]/10"
+                    : "border-[var(--line)] bg-[var(--bg-0)]/40"
+                }`}
+              >
+                <img
+                  src={preview.dataUrl}
+                  alt=""
+                  width={40}
+                  height={40}
+                  className="h-10 w-10 shrink-0 rounded-lg border border-[var(--line)] object-cover"
+                />
+                <span className="text-xs font-medium leading-tight">
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      <div className="grid grid-cols-2 gap-2">
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Travel ($/day)</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={travelRate}
+            onChange={(e) => setTravelRate(e.target.value)}
+            onBlur={onBlurPersist}
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Under 10h ($/day)</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={under10Rate}
+            onChange={(e) => setUnder10Rate(e.target.value)}
+            onBlur={onBlurPersist}
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Over 10h ($/day)</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={dayRate}
+            onChange={(e) => setDayRate(e.target.value)}
+            onBlur={onBlurPersist}
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Over 14h ($/day)</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={over14Rate}
+            onChange={(e) => setOver14Rate(e.target.value)}
+            onBlur={onBlurPersist}
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Invoice no.</span>
+          <input
+            type="number"
+            min={1}
+            step="1"
+            value={invoiceNo}
+            onChange={(e) => setInvoiceNo(e.target.value)}
+            onBlur={onBlurPersist}
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Client (tab label)</span>
+          <input
+            type="text"
+            value={clientLabel}
+            onChange={(e) => setClientLabel(e.target.value)}
+            onBlur={onBlurPersist}
+            placeholder="Tony Robbins"
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+      </div>
+
+      <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 p-3">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Saved clients
+        </p>
+        <p className="text-[11px] leading-snug text-[var(--muted)]">
+          Pick a client to fill the tab label and BILL TO. Save the current
+          fields to keep Tony Robbins (and others) for next invoice.
+        </p>
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Choose client</span>
+          <select
+            value={activeClientId}
+            onChange={(e) => selectClient(e.target.value)}
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          >
+            <option value="">— Select or save a client —</option>
+            {clients.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={saveCurrentClient}
+            className="tap min-h-11 rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
+          >
+            Save this client
+          </button>
+          <button
+            type="button"
+            disabled={!activeClientId}
+            onClick={deleteActiveClient}
+            className="tap min-h-11 rounded-xl border border-[var(--line)] text-sm font-semibold text-[var(--muted)] disabled:opacity-40"
+          >
+            Remove
+          </button>
+        </div>
+        {clientMsg ? (
+          <p className="text-[11px] text-[var(--live)]" role="status">
+            {clientMsg}
+          </p>
+        ) : null}
+      </div>
+
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">Your name (top of invoice)</span>
+        <input
+          type="text"
+          value={fromName}
+          onChange={(e) => setFromName(e.target.value)}
+          onBlur={onBlurPersist}
+          placeholder="Michail Gurov"
+          className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+        />
+      </label>
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">Your address</span>
+        <textarea
+          value={fromAddress}
+          onChange={(e) => setFromAddress(e.target.value)}
+          onBlur={onBlurPersist}
+          rows={2}
+          placeholder="1114 E Lakota st, Nixa, MO 65714"
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
+        />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Phone</span>
+          <input
+            type="text"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            onBlur={onBlurPersist}
+            placeholder="(417) 527-6165"
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+        <label className="space-y-1 text-xs">
+          <span className="text-[var(--muted)]">Federal Tax ID</span>
+          <input
+            type="text"
+            value={taxId}
+            onChange={(e) => setTaxId(e.target.value)}
+            onBlur={onBlurPersist}
+            placeholder="84-4805066"
+            className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+          />
+        </label>
+      </div>
+      <p className="text-[11px] text-[var(--muted)]">
+        Invoice date on sheet: {doc.invoiceDate}
+      </p>
+
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">BILL TO (one line per row)</span>
+        <textarea
+          value={billTo}
+          onChange={(e) => setBillTo(e.target.value)}
+          onBlur={onBlurPersist}
+          rows={3}
+          placeholder={"Robbins Research International, Inc.\n9051 Mira Mesa Blvd, San Diego, CA 92196"}
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
+        />
+      </label>
+
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">Account information</span>
+        <input
+          type="text"
+          value={accountInfo}
+          onChange={(e) => setAccountInfo(e.target.value)}
+          onBlur={onBlurPersist}
+          placeholder="BANK … : account, Your Name"
+          className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+        />
+      </label>
+
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">Google Sheets webhook (Apps Script)</span>
+        <input
+          type="url"
+          value={webhook}
+          onChange={(e) => setWebhook(e.target.value)}
+          onBlur={onBlurPersist}
+          placeholder="https://script.google.com/macros/s/…/exec"
+          className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+        />
+        <span className="block text-[10px] leading-snug text-[var(--muted)]">
+          Paste scripts/hawerz-invoice-sheets.gs into Extensions → Apps Script,
+          then Deploy → Manage deployments → ✎ → New version (needed for the
+          logo). Keep the same webhook URL.
+        </span>
+      </label>
+
+      {doc.lines.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-[var(--line)] px-3 py-4 text-sm text-[var(--muted)]">
+          Log hours or mark fly-in / fly-out days, then this table fills like
+          your sample (travel days, day rates, expenses).
+        </p>
+      ) : (
+        <>
+          {/* Phone: stacked rows so TOTAL isn’t clipped off-screen */}
+          <ul className="space-y-2 sm:hidden">
+            {doc.lines.map((line) => (
+              <li
+                key={line.id}
+                className="rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/60 px-3 py-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-[var(--muted)]">
+                      {line.dateLabel}
+                    </p>
+                    <p className="text-xs leading-snug">{line.description}</p>
+                    {line.kind === "work" ? (
+                      <button
+                        type="button"
+                        className="mt-1 text-[10px] text-[var(--day)]"
+                        onClick={() => {
+                          const next = window.prompt(
+                            `Rate for ${line.dateLabel} (blank = default day rate)`,
+                            String(line.rate),
+                          );
+                          if (next === null) return;
+                          const dayId = line.id.replace(/^work_/, "");
+                          const n = next.trim() === "" ? null : Number(next);
+                          onChangeDayRate(
+                            dayId,
+                            n !== null && Number.isFinite(n) ? n : null,
+                          );
+                        }}
+                      >
+                        edit rate
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="shrink-0 text-right">
+                    {line.kind !== "expense" ? (
+                      <p className="text-[10px] text-[var(--muted)]">
+                        {formatMoney(line.rate)}
+                      </p>
+                    ) : null}
+                    <p className="rounded-md bg-[#c5d39a]/50 px-2 py-0.5 text-xs font-bold tabular-nums text-[#1a2208]">
+                      {formatMoney(line.total)}
+                    </p>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto rounded-xl border border-[var(--line)] sm:block">
+            <table className="w-full min-w-[28rem] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--line)] bg-[var(--bg-0)]/80">
+                  <th className="px-2 py-2 font-semibold" />
+                  <th className="px-2 py-2 font-semibold">DESCRIPTION OF WORK</th>
+                  <th className="px-2 py-2 text-right font-semibold">RATE</th>
+                  <th className="px-2 py-2 text-right font-semibold text-[#3d4f1c]">
+                    TOTAL
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {doc.lines.map((line) => (
+                  <tr key={line.id} className="border-b border-[var(--line)]">
+                    <td className="px-2 py-2 whitespace-nowrap text-[var(--muted)]">
+                      {line.dateLabel}
+                    </td>
+                    <td className="px-2 py-2">
+                      {line.description}
+                      {line.kind === "work" ? (
+                        <button
+                          type="button"
+                          className="ml-2 text-[10px] text-[var(--day)]"
+                          onClick={() => {
+                            const next = window.prompt(
+                              `Rate for ${line.dateLabel} (blank = default day rate)`,
+                              String(line.rate),
+                            );
+                            if (next === null) return;
+                            const dayId = line.id.replace(/^work_/, "");
+                            const n = next.trim() === "" ? null : Number(next);
+                            onChangeDayRate(
+                              dayId,
+                              n !== null && Number.isFinite(n) ? n : null,
+                            );
+                          }}
+                        >
+                          edit rate
+                        </button>
+                      ) : null}
+                    </td>
+                    <td className="px-2 py-2 text-right tabular-nums">
+                      {line.kind === "expense" ? "" : formatMoney(line.rate)}
+                    </td>
+                    <td className="bg-[#c5d39a]/40 px-2 py-2 text-right font-semibold tabular-nums">
+                      {formatMoney(line.total)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-[var(--muted)]">
+          {doc.accountInfo
+            ? `Account: ${doc.accountInfo}`
+            : "Add account info above for the footer"}
+        </p>
+        <p className="rounded-lg bg-[#7f9e45] px-3 py-1.5 text-sm font-bold text-[#111]">
+          TOTAL {formatMoney(doc.grandTotal)}
+        </p>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <input
+          type="text"
+          value={expLabel}
+          onChange={(e) => setExpLabel(e.target.value)}
+          placeholder="Expense label"
+          className="tap min-h-10 min-w-[8rem] flex-1 rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+        />
+        <input
+          type="number"
+          min={0}
+          step="0.01"
+          value={expAmount}
+          onChange={(e) => setExpAmount(e.target.value)}
+          placeholder="0.00"
+          className="tap min-h-10 w-24 rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+        />
+        <button
+          type="button"
+          onClick={addExpense}
+          className="tap inline-flex min-h-10 items-center gap-1 rounded-xl border border-[var(--line)] px-3 text-sm font-semibold"
+        >
+          <Plus className="h-4 w-4" />
+          Add
+        </button>
+      </div>
+
+      {expenses.length > 0 ? (
+        <ul className="space-y-1">
+          {expenses.map((e) => (
+            <li
+              key={e.id}
+              className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]"
+            >
+              <span>
+                {e.label} · {formatMoney(e.amount)}
+              </span>
+              <button
+                type="button"
+                className="tap p-1"
+                aria-label={`Remove ${e.label}`}
+                onClick={() =>
+                  onChangeExpenses(expenses.filter((x) => x.id !== e.id))
+                }
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {sheetMsg ? (
+        <p className="text-xs text-[var(--muted)]">{sheetMsg}</p>
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={doc.lines.length === 0 || sheetBusy || !webhook.trim()}
+          onClick={() => void pushToSheets()}
+          className="tap inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#0f9d58] px-3 text-sm font-bold text-white disabled:opacity-40"
+        >
+          <Sheet className="h-4 w-4" />
+          {sheetBusy ? "Adding tab…" : "Add tab to Google Sheet"}
+        </button>
+        <button
+          type="button"
+          disabled={doc.lines.length === 0}
+          onClick={() => void copyText()}
+          className="tap inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--day)] px-3 text-sm font-bold text-[#041018] disabled:opacity-40"
+        >
+          {copied ? (
+            <>
+              <Check className="h-4 w-4" /> Copied
+            </>
+          ) : (
+            <>
+              <Copy className="h-4 w-4" /> Copy
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          disabled={doc.lines.length === 0}
+          onClick={() => openInvoicePrintWindow(doc)}
+          className="tap inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] px-3 text-sm font-semibold disabled:opacity-40"
+        >
+          <Printer className="h-4 w-4" />
+          Print / PDF
+          <span className="sr-only">
+            On phone this downloads the invoice HTML so hawerz stays open
+          </span>
+        </button>
+        <button
+          type="button"
+          disabled={doc.lines.length === 0}
+          onClick={() => downloadInvoiceHtml(doc)}
+          className="tap inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] px-3 text-sm font-semibold disabled:opacity-40"
+        >
+          <Download className="h-4 w-4" />
+          Download
+        </button>
+      </div>
+    </section>
+  );
+}
