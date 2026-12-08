@@ -515,7 +515,14 @@ function DayCard({
   const [showTimes, setShowTimes] = useState(past);
   const [editing, setEditing] = useState(false);
   const [editingLiveStart, setEditingLiveStart] = useState(false);
+  // Local draft so typing does not spam the vault mid-keystroke.
+  const [draftName, setDraftName] = useState(day.name);
+  const nameFocusedRef = useRef(false);
   const tz = effectiveTimeZone(timeZone);
+
+  useEffect(() => {
+    if (!nameFocusedRef.current) setDraftName(day.name);
+  }, [day.id, day.name, day.labelsAt]);
 
   useEffect(() => {
     if (phase === "finished" && day.startedAt && day.endedAt) {
@@ -646,12 +653,15 @@ function DayCard({
             </span>
             <input
               className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-              value={day.name}
-              onChange={(e) =>
-                tracker.renameDay(event.id, day.id, e.target.value)
-              }
+              value={draftName}
+              onFocus={() => {
+                nameFocusedRef.current = true;
+              }}
+              onChange={(e) => setDraftName(e.target.value)}
               onBlur={(e) => {
+                nameFocusedRef.current = false;
                 const next = e.target.value.trim() || "Day";
+                setDraftName(next);
                 if (next !== day.name) {
                   tracker.renameDay(event.id, day.id, next);
                 }

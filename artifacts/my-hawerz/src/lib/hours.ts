@@ -67,6 +67,11 @@ export type EventDay = {
    * stale finished copy from the other device (clear was reverting on reload).
    */
   resetAt?: string | null;
+  /**
+   * Last time day name or travel/show/prep tags changed. Vault merge uses this
+   * so phone↔desktop label edits beat richer clock copies (and toggles off).
+   */
+  labelsAt?: string | null;
 };
 
 export type HourEvent = {
@@ -281,6 +286,7 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
       : [],
     alertNonce: partial.alertNonce ?? null,
     resetAt: partial.resetAt ?? null,
+    labelsAt: partial.labelsAt ?? null,
   };
 }
 

@@ -1339,3 +1339,141 @@ describe("local backup restore helpers", () => {
     assert.equal(restoreFromBackupIfEmptier(rich as any).events[0]?.id, "ev_mx9ctb97_mxqe27");
   });
 });
+
+describe("day labels (name + tags) dual-device merge", () => {
+  const settings = {
+    workplace: {
+      name: "Tony",
+      address: "",
+      lat: 0,
+      lng: 0,
+      radiusMeters: 120,
+      timeZone: "",
+    },
+    geoTrackingEnabled: true,
+    autoAddToCalendar: true,
+    autoDownloadIcs: false,
+    autoStopMaxHours: 12,
+    autoStopAtEndOfDay: true,
+    hourAlertThresholds: [10, 14],
+    browserNotifications: true,
+    telegramAlertsEnabled: true,
+    telegramBotToken: "",
+    telegramChatId: "",
+    cloudSyncKey: "",
+  };
+
+  function wrap(day: Record<string, unknown>) {
+    return {
+      settings,
+      events: [
+        {
+          id: "ev_1",
+          name: "Destiny",
+          workplaceName: "Destiny",
+          workplaceAddress: null,
+          workplaceLat: null,
+          workplaceLng: null,
+          workplaceTimeZone: "America/New_York",
+          workplaceRadiusMeters: null,
+          rangeStart: "2026-12-05",
+          rangeEnd: "2026-12-05",
+          activeDayId: null,
+          placeholderSyncedAt: null,
+          invoiceExpenses: [],
+          days: [day],
+        },
+      ],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+  }
+
+  it("newer labelsAt rename wins over richer finished clock copy", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const finished = {
+      id: "d1",
+      name: "Day 1",
+      calendarDate: "2026-12-05",
+      flyIn: false,
+      flyOut: false,
+      show: false,
+      prep: false,
+      loadOut: false,
+      startedAt: "2026-12-05T14:00:00.000Z",
+      endedAt: "2026-12-05T22:00:00.000Z",
+      source: "manual",
+      calendarSyncedAt: null,
+      alertedHours: [],
+      labelsAt: "2026-12-05T10:00:00.000Z",
+    };
+    const renamed = {
+      ...finished,
+      name: "Show night",
+      show: true,
+      labelsAt: "2026-12-08T18:00:00.000Z",
+    };
+    // Desktop has finished hours; phone only pushed label edit.
+    const merged = mergeAppStates(
+      wrap(finished) as any,
+      wrap(renamed) as any,
+    );
+    const day = merged.events[0]!.days[0]!;
+    assert.equal(day.name, "Show night");
+    assert.equal(day.show, true);
+    assert.equal(day.startedAt, finished.startedAt);
+    assert.equal(day.endedAt, finished.endedAt);
+  });
+
+  it("newer labelsAt can turn a tag off (not sticky OR)", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const on = {
+      id: "d1",
+      name: "Day 1",
+      calendarDate: "2026-12-05",
+      flyIn: true,
+      flyOut: false,
+      show: false,
+      prep: false,
+      loadOut: false,
+      startedAt: null,
+      endedAt: null,
+      source: "manual",
+      labelsAt: "2026-12-08T12:00:00.000Z",
+    };
+    const off = {
+      ...on,
+      flyIn: false,
+      labelsAt: "2026-12-08T13:00:00.000Z",
+    };
+    const merged = mergeAppStates(wrap(on) as any, wrap(off) as any);
+    assert.equal(merged.events[0]!.days[0]!.flyIn, false);
+  });
+
+  it("pickDayLabels prefers newer stamp", async () => {
+    const { pickDayLabels } = await import("./mergeState");
+    const a = {
+      id: "d1",
+      name: "Old",
+      flyIn: false,
+      show: false,
+      prep: false,
+      flyOut: false,
+      loadOut: false,
+      startedAt: null,
+      endedAt: null,
+      source: "manual" as const,
+      labelsAt: "2026-12-01T00:00:00.000Z",
+    };
+    const b = {
+      ...a,
+      name: "Prep day",
+      prep: true,
+      labelsAt: "2026-12-08T00:00:00.000Z",
+    };
+    const picked = pickDayLabels(a, b);
+    assert.equal(picked.name, "Prep day");
+    assert.equal(picked.prep, true);
+  });
+});

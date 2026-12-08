@@ -8,6 +8,86 @@ import {
 } from "./invoiceClients";
 import type { AppState } from "./storage";
 
+function labelsMs(day: { labelsAt?: string | null }): number {
+  const ms = Date.parse(day.labelsAt || "");
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Day name + Show/Prep/Fly/Load tags are independent of clock richness.
+ * Newer `labelsAt` wins (so a phone tag/rename is not wiped by a finished
+ * desktop copy). Legacy rows without labelsAt: keep any tag that is on, and
+ * prefer a non-default day name when the other side is still "Day N".
+ */
+export function pickDayLabels(a: EventDay, b: EventDay): Pick<
+  EventDay,
+  "name" | "flyIn" | "flyOut" | "show" | "prep" | "loadOut" | "labelsAt"
+> {
+  const am = labelsMs(a);
+  const bm = labelsMs(b);
+  if (am > bm) {
+    return {
+      name: (a.name || "").trim() || b.name || "Day",
+      flyIn: Boolean(a.flyIn),
+      flyOut: Boolean(a.flyOut),
+      show: Boolean(a.show),
+      prep: Boolean(a.prep),
+      loadOut: Boolean(a.loadOut),
+      labelsAt: a.labelsAt || null,
+    };
+  }
+  if (bm > am) {
+    return {
+      name: (b.name || "").trim() || a.name || "Day",
+      flyIn: Boolean(b.flyIn),
+      flyOut: Boolean(b.flyOut),
+      show: Boolean(b.show),
+      prep: Boolean(b.prep),
+      loadOut: Boolean(b.loadOut),
+      labelsAt: b.labelsAt || null,
+    };
+  }
+  if (am > 0) {
+    // Same stamp — fields should match; keep a.
+    return {
+      name: (a.name || "").trim() || b.name || "Day",
+      flyIn: Boolean(a.flyIn),
+      flyOut: Boolean(a.flyOut),
+      show: Boolean(a.show),
+      prep: Boolean(a.prep),
+      loadOut: Boolean(a.loadOut),
+      labelsAt: a.labelsAt || null,
+    };
+  }
+  const aName = (a.name || "").trim();
+  const bName = (b.name || "").trim();
+  let name = aName || bName || "Day";
+  if (aName && bName && aName !== bName) {
+    const aDefault = /^Day\s+\d+/i.test(aName);
+    const bDefault = /^Day\s+\d+/i.test(bName);
+    if (aDefault && !bDefault) name = bName;
+    else if (!aDefault && bDefault) name = aName;
+    else if (bName.length !== aName.length) {
+      name = bName.length > aName.length ? bName : aName;
+    } else {
+      name = bName;
+    }
+  }
+  return {
+    name,
+    flyIn: Boolean(a.flyIn) || Boolean(b.flyIn),
+    flyOut: Boolean(a.flyOut) || Boolean(b.flyOut),
+    show: Boolean(a.show) || Boolean(b.show),
+    prep: Boolean(a.prep) || Boolean(b.prep),
+    loadOut: Boolean(a.loadOut) || Boolean(b.loadOut),
+    labelsAt: null,
+  };
+}
+
+function withDayLabels(base: EventDay, other: EventDay): EventDay {
+  return { ...base, ...pickDayLabels(base, other) };
+}
+
 function dayScore(day: EventDay): number {
   let score = 0;
   if (day.startedAt) score += 2;
@@ -45,16 +125,19 @@ function preferUserClear(
     Date.parse(other.startedAt || "") || 0,
   );
   if (resetMs + 1000 < otherMs) return null;
-  return {
-    ...cleared,
-    startedAt: null,
-    endedAt: null,
-    scheduledStartAt: null,
-    scheduledEndAt: null,
-    calendarSyncedAt: null,
-    resetAt: cleared.resetAt,
-    alertedHours: [],
-  };
+  return withDayLabels(
+    {
+      ...cleared,
+      startedAt: null,
+      endedAt: null,
+      scheduledStartAt: null,
+      scheduledEndAt: null,
+      calendarSyncedAt: null,
+      resetAt: cleared.resetAt,
+      alertedHours: [],
+    },
+    other,
+  );
 }
 
 /** Finished day already written to calendar — do not revive the same clock-in. */
@@ -67,14 +150,17 @@ function isCalendarLockedStop(day: EventDay): boolean {
 }
 
 function applySameStartStop(live: EventDay, stopped: EventDay): EventDay {
-  return {
-    ...live,
-    ...stopped,
-    startedAt: live.startedAt || stopped.startedAt,
-    endedAt: stopped.endedAt,
-    calendarSyncedAt: stopped.calendarSyncedAt || live.calendarSyncedAt || null,
-    source: isAuthoritativeStop(stopped) ? "manual" : stopped.source,
-  };
+  return withDayLabels(
+    {
+      ...live,
+      ...stopped,
+      startedAt: live.startedAt || stopped.startedAt,
+      endedAt: stopped.endedAt,
+      calendarSyncedAt: stopped.calendarSyncedAt || live.calendarSyncedAt || null,
+      source: isAuthoritativeStop(stopped) ? "manual" : stopped.source,
+    },
+    live,
+  );
 }
 
 /**
@@ -123,7 +209,7 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
     if (sameStart && isCalendarLockedStop(b)) {
       return applySameStartStop(a, b);
     }
-    return { ...a, endedAt: null };
+    return withDayLabels({ ...a, endedAt: null }, b);
   }
   if (bPhase === "running" && aPhase === "finished") {
     if (sameStart && isAuthoritativeStop(a)) {
@@ -132,27 +218,30 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
     if (sameStart && isCalendarLockedStop(a)) {
       return applySameStartStop(b, a);
     }
-    return { ...b, endedAt: null };
+    return withDayLabels({ ...b, endedAt: null }, a);
   }
 
   if (aPhase === "finished" && bPhase === "finished" && sameStart) {
     const chosen = preferFinishedSameStart(a, b);
     const other = chosen === a ? b : a;
-    return {
-      ...other,
-      ...chosen,
-      startedAt: chosen.startedAt,
-      endedAt: chosen.endedAt,
-      calendarSyncedAt:
-        chosen.calendarSyncedAt || other.calendarSyncedAt || null,
-      source: chosen.source || other.source,
-      alertedHours: [
-        ...new Set([
-          ...(other.alertedHours || []),
-          ...(chosen.alertedHours || []),
-        ]),
-      ],
-    };
+    return withDayLabels(
+      {
+        ...other,
+        ...chosen,
+        startedAt: chosen.startedAt,
+        endedAt: chosen.endedAt,
+        calendarSyncedAt:
+          chosen.calendarSyncedAt || other.calendarSyncedAt || null,
+        source: chosen.source || other.source,
+        alertedHours: [
+          ...new Set([
+            ...(other.alertedHours || []),
+            ...(chosen.alertedHours || []),
+          ]),
+        ],
+      },
+      other,
+    );
   }
 
   const sa = dayScore(a);
@@ -168,30 +257,34 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
   // Never let null clocks erase logged hours from the other device.
   // If the preferred side is still running, do not inherit the other's end
   // (that was stopping timers after republish / stale sync).
-  return {
-    ...leaner,
-    ...richer,
-    startedAt: richer.startedAt || leaner.startedAt || null,
-    endedAt:
-      richerPhase === "running"
-        ? null
-        : richer.endedAt || leaner.endedAt || null,
-    scheduledStartAt: richer.scheduledStartAt || leaner.scheduledStartAt || null,
-    scheduledEndAt: richer.scheduledEndAt || leaner.scheduledEndAt || null,
-    calendarDate: richer.calendarDate || leaner.calendarDate || null,
-    calendarSyncedAt: richer.calendarSyncedAt || leaner.calendarSyncedAt || null,
-    alertNonce: richer.alertNonce || leaner.alertNonce || null,
-    flyIn: Boolean(richer.flyIn) || Boolean(leaner.flyIn),
-    flyOut: Boolean(richer.flyOut) || Boolean(leaner.flyOut),
-    show: Boolean(richer.show) || Boolean(leaner.show),
-    prep: Boolean(richer.prep) || Boolean(leaner.prep),
-    loadOut: Boolean(richer.loadOut) || Boolean(leaner.loadOut),
-    source: richer.source || leaner.source,
-    resetAt: richer.resetAt || leaner.resetAt || null,
-    alertedHours: [
-      ...new Set([...(leaner.alertedHours || []), ...(richer.alertedHours || [])]),
-    ],
-  };
+  // Name/tags: labelsAt LWW via withDayLabels — not clock richness.
+  return withDayLabels(
+    {
+      ...leaner,
+      ...richer,
+      startedAt: richer.startedAt || leaner.startedAt || null,
+      endedAt:
+        richerPhase === "running"
+          ? null
+          : richer.endedAt || leaner.endedAt || null,
+      scheduledStartAt:
+        richer.scheduledStartAt || leaner.scheduledStartAt || null,
+      scheduledEndAt: richer.scheduledEndAt || leaner.scheduledEndAt || null,
+      calendarDate: richer.calendarDate || leaner.calendarDate || null,
+      calendarSyncedAt:
+        richer.calendarSyncedAt || leaner.calendarSyncedAt || null,
+      alertNonce: richer.alertNonce || leaner.alertNonce || null,
+      source: richer.source || leaner.source,
+      resetAt: richer.resetAt || leaner.resetAt || null,
+      alertedHours: [
+        ...new Set([
+          ...(leaner.alertedHours || []),
+          ...(richer.alertedHours || []),
+        ]),
+      ],
+    },
+    leaner,
+  );
 }
 
 function mergeDays(local: EventDay[], cloud: EventDay[]): EventDay[] {

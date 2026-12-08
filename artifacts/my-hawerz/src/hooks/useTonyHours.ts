@@ -493,16 +493,25 @@ export function useTonyHours() {
 
   const renameDay = useCallback(
     (eventId: string, dayId: string, name: string) => {
-      // Keep the raw string while typing so phone users can clear "Day 1"
-      // and type a new name. Callers should normalize empty on blur.
-      setState((prev) => ({
+      // Stamp labelsAt so vault merge prefers this rename over a richer
+      // clock copy on the other device. Callers commit on blur (not each key).
+      const prev = stateRef.current;
+      const next = {
         ...prev,
         events: prev.events.map((e) =>
-          e.id === eventId ? patchDay(e, dayId, { name }) : e,
+          e.id === eventId
+            ? patchDay(e, dayId, {
+                name,
+                labelsAt: new Date().toISOString(),
+              })
+            : e,
         ),
-      }));
+      };
+      stateRef.current = next;
+      setState(next);
+      void flushCloudNow();
     },
-    [],
+    [flushCloudNow],
   );
 
   const setDayTravel = useCallback(
@@ -517,14 +526,24 @@ export function useTonyHours() {
         loadOut?: boolean;
       },
     ) => {
-      setState((prev) => ({
+      const prev = stateRef.current;
+      const next = {
         ...prev,
         events: prev.events.map((e) =>
-          e.id === eventId ? patchDay(e, dayId, flags) : e,
+          e.id === eventId
+            ? patchDay(e, dayId, {
+                ...flags,
+                labelsAt: new Date().toISOString(),
+              })
+            : e,
         ),
-      }));
+      };
+      stateRef.current = next;
+      setState(next);
+      // Immediate push so phone↔desktop tags do not wait on debounce / poll.
+      void flushCloudNow();
     },
-    [],
+    [flushCloudNow],
   );
 
   const setDayInvoiceRate = useCallback(
