@@ -501,8 +501,10 @@ export function SettingsPanel({
               Bot token is the Cursor secret{" "}
               <span className="font-mono text-[10px]">TELEGRAM_BOT_TOKEN</span>{" "}
               (server only). Open your bot in Telegram → Start → paste your
-              numeric chat id here → Send. Same chat id syncs phone ↔ desktop
-              via the vault. Yes/No links open hawerz — use a browser where
+              numeric chat id here → tap{" "}
+              <span className="font-semibold">Send Yes / No</span> (that syncs
+              the id into the vault, then messages you). Same chat id syncs
+              phone ↔ desktop. Yes/No links open hawerz — use a browser where
               you’re already signed into Cursor (on phone: Open in Safari, not
               only Telegram’s in-app browser).
             </p>

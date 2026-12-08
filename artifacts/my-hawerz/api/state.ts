@@ -486,6 +486,70 @@ function pickDayField(
   return b;
 }
 
+function labelsMsRaw(day: Record<string, unknown>): number {
+  const ms = Date.parse(
+    typeof day.labelsAt === "string" ? day.labelsAt : "",
+  );
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Name + day tags follow newer labelsAt (not clock richness). Keep in sync
+ * with src/lib/mergeState.ts pickDayLabels.
+ */
+function pickDayLabelsRaw(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+): Record<string, unknown> {
+  const am = labelsMsRaw(a);
+  const bm = labelsMsRaw(b);
+  const from = (src: Record<string, unknown>, fallbackName: unknown) => ({
+    name:
+      (typeof src.name === "string" && src.name.trim()) ||
+      (typeof fallbackName === "string" && fallbackName) ||
+      "Day",
+    flyIn: Boolean(src.flyIn),
+    flyOut: Boolean(src.flyOut),
+    show: Boolean(src.show),
+    prep: Boolean(src.prep),
+    loadOut: Boolean(src.loadOut),
+    labelsAt: typeof src.labelsAt === "string" ? src.labelsAt : null,
+  });
+  if (am > bm) return from(a, b.name);
+  if (bm > am) return from(b, a.name);
+  if (am > 0) return from(a, b.name);
+  const aName = typeof a.name === "string" ? a.name.trim() : "";
+  const bName = typeof b.name === "string" ? b.name.trim() : "";
+  let name = aName || bName || "Day";
+  if (aName && bName && aName !== bName) {
+    const aDefault = /^Day\s+\d+/i.test(aName);
+    const bDefault = /^Day\s+\d+/i.test(bName);
+    if (aDefault && !bDefault) name = bName;
+    else if (!aDefault && bDefault) name = aName;
+    else if (bName.length !== aName.length) {
+      name = bName.length > aName.length ? bName : aName;
+    } else {
+      name = bName;
+    }
+  }
+  return {
+    name,
+    flyIn: Boolean(a.flyIn) || Boolean(b.flyIn),
+    flyOut: Boolean(a.flyOut) || Boolean(b.flyOut),
+    show: Boolean(a.show) || Boolean(b.show),
+    prep: Boolean(a.prep) || Boolean(b.prep),
+    loadOut: Boolean(a.loadOut) || Boolean(b.loadOut),
+    labelsAt: null,
+  };
+}
+
+function withDayLabelsRaw(
+  base: Record<string, unknown>,
+  other: Record<string, unknown>,
+): Record<string, unknown> {
+  return { ...base, ...pickDayLabelsRaw(base, other) };
+}
+
 function dayPhaseRaw(
   day: Record<string, unknown>,
 ): "ready" | "running" | "finished" {
@@ -526,16 +590,19 @@ function preferUserClearRaw(
     Date.parse(typeof other.startedAt === "string" ? other.startedAt : "") || 0,
   );
   if (resetMs + 1000 < otherMs) return null;
-  return {
-    ...cleared,
-    startedAt: null,
-    endedAt: null,
-    scheduledStartAt: null,
-    scheduledEndAt: null,
-    calendarSyncedAt: null,
-    resetAt: cleared.resetAt,
-    alertedHours: [],
-  };
+  return withDayLabelsRaw(
+    {
+      ...cleared,
+      startedAt: null,
+      endedAt: null,
+      scheduledStartAt: null,
+      scheduledEndAt: null,
+      calendarSyncedAt: null,
+      resetAt: cleared.resetAt,
+      alertedHours: [],
+    },
+    other,
+  );
 }
 
 /** Finished day already on calendar — do not revive the same clock-in. */
@@ -553,15 +620,21 @@ function applySameStartStopRaw(
   live: Record<string, unknown>,
   stopped: Record<string, unknown>,
 ): Record<string, unknown> {
-  return {
-    ...live,
-    ...stopped,
-    startedAt: live.startedAt || stopped.startedAt,
-    endedAt: stopped.endedAt,
-    calendarSyncedAt:
-      pickDayField(stopped.calendarSyncedAt, live.calendarSyncedAt),
-    source: isAuthoritativeStop(stopped) ? "manual" : stopped.source || "manual",
-  };
+  return withDayLabelsRaw(
+    {
+      ...live,
+      ...stopped,
+      startedAt: live.startedAt || stopped.startedAt,
+      endedAt: stopped.endedAt,
+      calendarSyncedAt:
+        pickDayField(stopped.calendarSyncedAt, live.calendarSyncedAt),
+      source: isAuthoritativeStop(stopped)
+        ? "manual"
+        : stopped.source || "manual",
+      holdOpen: false,
+    },
+    live,
+  );
 }
 
 /**
@@ -614,7 +687,7 @@ function mergeDayRecords(
     if (sameStart && isCalendarLockedStop(b)) {
       return applySameStartStopRaw(a, b);
     }
-    return { ...a, endedAt: null };
+    return withDayLabelsRaw({ ...a, endedAt: null }, b);
   }
   if (bPhase === "running" && aPhase === "finished") {
     if (sameStart && isAuthoritativeStop(a)) {
@@ -623,69 +696,66 @@ function mergeDayRecords(
     if (sameStart && isCalendarLockedStop(a)) {
       return applySameStartStopRaw(b, a);
     }
-    return { ...b, endedAt: null };
+    return withDayLabelsRaw({ ...b, endedAt: null }, a);
   }
 
   if (aPhase === "finished" && bPhase === "finished" && sameStart) {
     const chosen = preferFinishedSameStartRaw(a, b);
     const other = chosen === a ? b : a;
-    return {
-      ...other,
-      ...chosen,
-      startedAt: chosen.startedAt,
-      endedAt: chosen.endedAt,
-      calendarSyncedAt: pickDayField(
-        chosen.calendarSyncedAt,
-        other.calendarSyncedAt,
-      ),
-      source: chosen.source || other.source || "manual",
-      alertedHours: [
-        ...new Set([
-          ...(Array.isArray(other.alertedHours) ? other.alertedHours : []),
-          ...(Array.isArray(chosen.alertedHours) ? chosen.alertedHours : []),
-        ]),
-      ],
-      name:
-        (typeof chosen.name === "string" && chosen.name) ||
-        (typeof other.name === "string" && other.name) ||
-        "Day",
-    };
+    return withDayLabelsRaw(
+      {
+        ...other,
+        ...chosen,
+        startedAt: chosen.startedAt,
+        endedAt: chosen.endedAt,
+        calendarSyncedAt: pickDayField(
+          chosen.calendarSyncedAt,
+          other.calendarSyncedAt,
+        ),
+        source: chosen.source || other.source || "manual",
+        alertedHours: [
+          ...new Set([
+            ...(Array.isArray(other.alertedHours) ? other.alertedHours : []),
+            ...(Array.isArray(chosen.alertedHours) ? chosen.alertedHours : []),
+          ]),
+        ],
+      },
+      other,
+    );
   }
 
   const richer = dayRichness(b) >= dayRichness(a) ? b : a;
   const leaner = richer === b ? a : b;
   const richerPhase = dayPhaseRaw(richer);
-  return {
-    ...leaner,
-    ...richer,
-    startedAt: pickDayField(a.startedAt, b.startedAt),
-    // Running wins: never inherit an end time onto a live day.
-    endedAt:
-      richerPhase === "running"
-        ? null
-        : pickDayField(a.endedAt, b.endedAt),
-    scheduledStartAt: pickDayField(a.scheduledStartAt, b.scheduledStartAt),
-    scheduledEndAt: pickDayField(a.scheduledEndAt, b.scheduledEndAt),
-    calendarDate: pickDayField(a.calendarDate, b.calendarDate),
-    calendarSyncedAt: pickDayField(a.calendarSyncedAt, b.calendarSyncedAt),
-    alertNonce: pickDayField(a.alertNonce, b.alertNonce),
-    resetAt: pickDayField(a.resetAt, b.resetAt),
-    flyIn: Boolean(a.flyIn) || Boolean(b.flyIn),
-    flyOut: Boolean(a.flyOut) || Boolean(b.flyOut),
-    show: Boolean(a.show) || Boolean(b.show),
-    prep: Boolean(a.prep) || Boolean(b.prep),
-    loadOut: Boolean(a.loadOut) || Boolean(b.loadOut),
-    alertedHours: [
-      ...new Set([
-        ...(Array.isArray(a.alertedHours) ? a.alertedHours : []),
-        ...(Array.isArray(b.alertedHours) ? b.alertedHours : []),
-      ]),
-    ],
-    source: richer.source || leaner.source || "manual",
-    name: (typeof richer.name === "string" && richer.name) ||
-      (typeof leaner.name === "string" && leaner.name) ||
-      "Day",
-  };
+  const endedAt =
+    richerPhase === "running"
+      ? null
+      : pickDayField(a.endedAt, b.endedAt);
+  return withDayLabelsRaw(
+    {
+      ...leaner,
+      ...richer,
+      startedAt: pickDayField(a.startedAt, b.startedAt),
+      // Running wins: never inherit an end time onto a live day.
+      endedAt,
+      scheduledStartAt: pickDayField(a.scheduledStartAt, b.scheduledStartAt),
+      scheduledEndAt: pickDayField(a.scheduledEndAt, b.scheduledEndAt),
+      calendarDate: pickDayField(a.calendarDate, b.calendarDate),
+      calendarSyncedAt: pickDayField(a.calendarSyncedAt, b.calendarSyncedAt),
+      alertNonce: pickDayField(a.alertNonce, b.alertNonce),
+      resetAt: pickDayField(a.resetAt, b.resetAt),
+      holdOpen:
+        !endedAt && (Boolean(a.holdOpen) || Boolean(b.holdOpen)),
+      alertedHours: [
+        ...new Set([
+          ...(Array.isArray(a.alertedHours) ? a.alertedHours : []),
+          ...(Array.isArray(b.alertedHours) ? b.alertedHours : []),
+        ]),
+      ],
+      source: richer.source || leaner.source || "manual",
+    },
+    leaner,
+  );
 }
 
 /**

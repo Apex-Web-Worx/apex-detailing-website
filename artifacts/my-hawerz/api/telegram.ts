@@ -525,10 +525,14 @@ export async function POST(request: Request): Promise<Response> {
     };
     const keepUrl = String(body.keepUrl || "").trim();
     const stopUrl = String(body.stopUrl || "").trim();
-    if (keepUrl && stopUrl) {
-      if (!urlOk(keepUrl, request) || !urlOk(stopUrl, request)) {
-        return json(request, 400, { ok: false, error: "bad_urls" });
-      }
+    // Yes/No buttons are best-effort — never fail the whole send on bad URLs
+    // (that looked like “Telegram broken” when only the deep links were wrong).
+    if (
+      keepUrl &&
+      stopUrl &&
+      urlOk(keepUrl, request) &&
+      urlOk(stopUrl, request)
+    ) {
       payload.reply_markup = {
         inline_keyboard: [
           [

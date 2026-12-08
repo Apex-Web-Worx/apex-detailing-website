@@ -493,16 +493,25 @@ export function useTonyHours() {
 
   const renameDay = useCallback(
     (eventId: string, dayId: string, name: string) => {
-      // Keep the raw string while typing so phone users can clear "Day 1"
-      // and type a new name. Callers should normalize empty on blur.
-      setState((prev) => ({
+      // Stamp labelsAt so vault merge prefers this rename over a richer
+      // clock copy on the other device. Callers commit on blur (not each key).
+      const prev = stateRef.current;
+      const next = {
         ...prev,
         events: prev.events.map((e) =>
-          e.id === eventId ? patchDay(e, dayId, { name }) : e,
+          e.id === eventId
+            ? patchDay(e, dayId, {
+                name,
+                labelsAt: new Date().toISOString(),
+              })
+            : e,
         ),
-      }));
+      };
+      stateRef.current = next;
+      setState(next);
+      void flushCloudNow();
     },
-    [],
+    [flushCloudNow],
   );
 
   const setDayTravel = useCallback(
@@ -517,14 +526,24 @@ export function useTonyHours() {
         loadOut?: boolean;
       },
     ) => {
-      setState((prev) => ({
+      const prev = stateRef.current;
+      const next = {
         ...prev,
         events: prev.events.map((e) =>
-          e.id === eventId ? patchDay(e, dayId, flags) : e,
+          e.id === eventId
+            ? patchDay(e, dayId, {
+                ...flags,
+                labelsAt: new Date().toISOString(),
+              })
+            : e,
         ),
-      }));
+      };
+      stateRef.current = next;
+      setState(next);
+      // Immediate push so phone↔desktop tags do not wait on debounce / poll.
+      void flushCloudNow();
     },
-    [],
+    [flushCloudNow],
   );
 
   const setDayInvoiceRate = useCallback(
@@ -613,6 +632,7 @@ export function useTonyHours() {
         source: opts.source ?? "manual",
         alertedHours: [],
         resetAt: null,
+        holdOpen: false,
       };
 
       const next = {
@@ -646,6 +666,62 @@ export function useTonyHours() {
     [flushCloudNow],
   );
 
+  /**
+   * Re-open a finished day (often auto-closed at the planned end) and keep
+   * counting from the original start until an explicit Clock out. Clears the
+   * old scheduled end so flushDueSchedules cannot snap it shut again.
+   */
+  const resumeClock = useCallback(
+    (eventId: string, dayId: string) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day) return;
+      if (dayPhase(day) !== "finished" || !day.startedAt) {
+        setMessage("Resume is for a finished day that still has a clock-in");
+        return;
+      }
+      if (anyDayRunning(prev.events)) {
+        setMessage("Stop the other running day clock first");
+        return;
+      }
+
+      const nextDay: EventDay = {
+        ...day,
+        endedAt: null,
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        calendarSyncedAt: null,
+        holdOpen: true,
+        source: "manual",
+        resetAt: null,
+      };
+      const next = {
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? {
+                ...patchDay(e, dayId, nextDay),
+                activeDayId: dayId,
+              }
+            : e,
+        ),
+        activeEventId: eventId,
+        activeDayId: dayId,
+      };
+      stateRef.current = next;
+      setState(next);
+      setPendingCalendar((cur) =>
+        cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
+      );
+      setMessage(
+        `Resumed “${event.name} / ${day.name}” — running until you Clock out (planned auto-end ignored)`,
+      );
+      void flushCloudNow();
+    },
+    [flushCloudNow],
+  );
+
   const stopClock = useCallback(
     (
       eventId: string,
@@ -666,6 +742,7 @@ export function useTonyHours() {
         endedAt: opts.endedAt ?? new Date().toISOString(),
         scheduledStartAt: null,
         scheduledEndAt: null,
+        holdOpen: false,
         // Always "manual" so sync knows this is a real Clock out — not a
         // stale auto-stop that used to kill the live timer on the other phone.
         source: opts.source ?? "manual",
@@ -1077,6 +1154,7 @@ export function useTonyHours() {
                 endedAt: day.scheduledEndAt,
                 scheduledStartAt: null,
                 scheduledEndAt: null,
+                holdOpen: false,
                 source: "picked",
                 alertedHours: [],
               };
@@ -1151,11 +1229,13 @@ export function useTonyHours() {
               if (due && due.at <= nowMs) {
                 // source "auto" — sync must not let this kill a still-live clock
                 // on the other device (was stopping Destiny days “for no reason”).
+                if (day.holdOpen) continue;
                 const finished: EventDay = {
                   ...day,
                   endedAt: new Date(due.at).toISOString(),
                   scheduledStartAt: null,
                   scheduledEndAt: null,
+                  holdOpen: false,
                   source: "auto",
                 };
                 const { day: synced, opened } = applyCalendarSync(
@@ -1246,10 +1326,34 @@ export function useTonyHours() {
       );
     }
     if (canTelegram) {
-      void sendTelegramMessage(token, chatId, msg.telegram, {
-        keepUrl: telegramDecisionUrl("keep", event.id, day.id, hours, nonce),
-        stopUrl: telegramDecisionUrl("stop", event.id, day.id, hours, nonce),
-      });
+      const keepUrl = telegramDecisionUrl(
+        "keep",
+        event.id,
+        day.id,
+        hours,
+        nonce,
+      );
+      const stopUrl = telegramDecisionUrl(
+        "stop",
+        event.id,
+        day.id,
+        hours,
+        nonce,
+      );
+      // Vault must already hold chat id — push first (server ignores body.chatId).
+      void (async () => {
+        if (cloudReadyRef.current) {
+          const pushed = await pushCloudState(
+            stateRef.current,
+            cloudVersionRef.current,
+          );
+          if (pushed.ok) cloudVersionRef.current = pushed.version;
+        }
+        await sendTelegramMessage(token, chatId, msg.telegram, {
+          keepUrl,
+          stopUrl,
+        });
+      })();
     }
 
     const alertedHours = [...(day.alertedHours ?? []), ...due];
@@ -1320,6 +1424,31 @@ export function useTonyHours() {
     });
   }, []);
 
+  /**
+   * Server reads chat id from vault Settings only (ignores body.chatId).
+   * Push local Settings so /api/telegram sees the id before send.
+   */
+  const pushVaultForTelegram = useCallback(async (): Promise<
+    { ok: true } | { ok: false; error: string }
+  > => {
+    const synced = await pullAndReconcile(true);
+    if (!synced.ok) {
+      return { ok: false, error: syncErrorMessage(synced.error) };
+    }
+    const pushed = await pushCloudState(
+      stateRef.current,
+      cloudVersionRef.current,
+    );
+    if (!pushed.ok) {
+      return { ok: false, error: syncErrorMessage(pushed.error) };
+    }
+    cloudVersionRef.current = pushed.version;
+    syncedEventIdsRef.current = new Set(
+      stateRef.current.events.map((e) => e.id),
+    );
+    return { ok: true };
+  }, [pullAndReconcile]);
+
   /** In-app Yes/No + Telegram message (when chat id is set). */
   const sendTelegramTest = useCallback(async () => {
     const s = stateRef.current.settings;
@@ -1327,11 +1456,24 @@ export function useTonyHours() {
     const token = s.telegramBotToken.trim();
     const hasTg = Boolean(chatId);
 
-    // Ensure Cursor session + vault claim before Telegram (same as hours sync).
+    // Ensure Cursor session + vault has chat id before Telegram
+    // (server ignores body.chatId — only Settings in app_state counts).
     setMessage("Connecting…");
-    const synced = await pullAndReconcile(true);
-    if (!synced.ok) {
-      setMessage(syncErrorMessage(synced.error));
+    if (chatId) {
+      // Keep the typed chat id even if a stale cloud pull had a blank field.
+      stateRef.current = {
+        ...stateRef.current,
+        settings: {
+          ...stateRef.current.settings,
+          telegramChatId: chatId,
+          telegramAlertsEnabled: true,
+        },
+      };
+      setState(stateRef.current);
+    }
+    const vaultReady = await pushVaultForTelegram();
+    if (!vaultReady.ok) {
+      setMessage(vaultReady.error);
       return;
     }
 
@@ -1371,18 +1513,25 @@ export function useTonyHours() {
         dayName: day.name,
         hours: 10,
       };
-      setState((prev) => ({
-        ...prev,
-        events: prev.events.map((e) =>
+      const next = {
+        ...stateRef.current,
+        events: stateRef.current.events.map((e) =>
           e.id === event.id
             ? patchDay(e, day.id, { alertNonce: nonce })
             : e,
         ),
         settings: {
-          ...prev.settings,
+          ...stateRef.current.settings,
           telegramAlertsEnabled: true,
+          telegramChatId:
+            chatId || stateRef.current.settings.telegramChatId,
         },
-      }));
+      };
+      stateRef.current = next;
+      setState(next);
+      // Push nonce + chat id so vault matches before Telegram send.
+      const again = await pushCloudState(next, cloudVersionRef.current);
+      if (again.ok) cloudVersionRef.current = again.version;
     } else {
       setState((prev) => ({
         ...prev,
@@ -1413,7 +1562,7 @@ export function useTonyHours() {
         : result.error ||
             "Telegram send failed — stay signed in, open the bot, tap Start, check chat id",
     );
-  }, [pullAndReconcile]);
+  }, [pullAndReconcile, pushVaultForTelegram]);
 
   /** Same as Telegram test: show Yes/No and message the chat. */
   const showHourAlertTest = useCallback(() => {
@@ -1816,6 +1965,7 @@ export function useTonyHours() {
               source: "manual",
               alertedHours: [],
               resetAt,
+              holdOpen: false,
             })
           : e,
       ),
@@ -1974,6 +2124,7 @@ export function useTonyHours() {
     setEventInvoiceExpenses,
     selectDay,
     startClock,
+    resumeClock,
     stopClock,
     scheduleStart,
     scheduleEnd,
