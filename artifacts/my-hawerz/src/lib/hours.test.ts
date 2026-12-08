@@ -286,6 +286,27 @@ describe("autoStopDeadlineMs", () => {
     assert.equal(due!.reason, "scheduled");
     assert.equal(due!.at, Date.parse("2026-12-04T16:00:00.000Z"));
   });
+
+  it("ignores scheduled/max/endOfDay when holdOpen (Resume past auto-finish)", () => {
+    const day: EventDay = {
+      id: "d1",
+      name: "Day 1",
+      calendarDate: "2026-12-04",
+      flyIn: false,
+      flyOut: false,
+      startedAt: "2026-12-04T14:00:00.000Z",
+      endedAt: null,
+      scheduledStartAt: null,
+      scheduledEndAt: "2026-12-04T16:00:00.000Z",
+      source: "manual",
+      holdOpen: true,
+    };
+    const due = autoStopDeadlineMs(day, event, {
+      maxHours: 4,
+      endOfDay: true,
+    });
+    assert.equal(due, null);
+  });
 });
 
 describe("dueHourAlerts", () => {

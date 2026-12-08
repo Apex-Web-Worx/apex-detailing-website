@@ -58,6 +58,8 @@ export function EventList({
           now,
           timeZone: event.workplaceTimeZone,
         });
+        const showApprox = split.totalMs > 0;
+        const showVirtual = virtual.total > 0;
 
         return (
           <li
@@ -115,7 +117,7 @@ export function EventList({
                         </span>
                       </>
                     ) : null}
-                    {earnings.total > 0 ? (
+                    {showApprox ? (
                       <>
                         <span className="text-[var(--muted)]"> · </span>
                         <span className="font-semibold text-[var(--day)]">
@@ -123,7 +125,7 @@ export function EventList({
                         </span>
                       </>
                     ) : null}
-                    {virtual.total > 0 ? (
+                    {showVirtual ? (
                       <>
                         <span className="text-[var(--muted)]"> · </span>
                         <span className="font-semibold text-[var(--night)]">

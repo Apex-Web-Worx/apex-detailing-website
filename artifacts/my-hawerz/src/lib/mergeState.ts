@@ -158,6 +158,7 @@ function applySameStartStop(live: EventDay, stopped: EventDay): EventDay {
       endedAt: stopped.endedAt,
       calendarSyncedAt: stopped.calendarSyncedAt || live.calendarSyncedAt || null,
       source: isAuthoritativeStop(stopped) ? "manual" : stopped.source,
+      holdOpen: false,
     },
     live,
   );
@@ -258,15 +259,16 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
   // If the preferred side is still running, do not inherit the other's end
   // (that was stopping timers after republish / stale sync).
   // Name/tags: labelsAt LWW via withDayLabels — not clock richness.
+  const endedAt =
+    richerPhase === "running"
+      ? null
+      : richer.endedAt || leaner.endedAt || null;
   return withDayLabels(
     {
       ...leaner,
       ...richer,
       startedAt: richer.startedAt || leaner.startedAt || null,
-      endedAt:
-        richerPhase === "running"
-          ? null
-          : richer.endedAt || leaner.endedAt || null,
+      endedAt,
       scheduledStartAt:
         richer.scheduledStartAt || leaner.scheduledStartAt || null,
       scheduledEndAt: richer.scheduledEndAt || leaner.scheduledEndAt || null,
@@ -276,6 +278,10 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
       alertNonce: richer.alertNonce || leaner.alertNonce || null,
       source: richer.source || leaner.source,
       resetAt: richer.resetAt || leaner.resetAt || null,
+      // Resume-past-autofinish flag: keep while still live.
+      holdOpen:
+        !endedAt &&
+        (Boolean(richer.holdOpen) || Boolean(leaner.holdOpen)),
       alertedHours: [
         ...new Set([
           ...(leaner.alertedHours || []),

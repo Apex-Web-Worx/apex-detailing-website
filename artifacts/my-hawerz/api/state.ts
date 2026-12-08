@@ -631,6 +631,7 @@ function applySameStartStopRaw(
       source: isAuthoritativeStop(stopped)
         ? "manual"
         : stopped.source || "manual",
+      holdOpen: false,
     },
     live,
   );
@@ -726,22 +727,25 @@ function mergeDayRecords(
   const richer = dayRichness(b) >= dayRichness(a) ? b : a;
   const leaner = richer === b ? a : b;
   const richerPhase = dayPhaseRaw(richer);
+  const endedAt =
+    richerPhase === "running"
+      ? null
+      : pickDayField(a.endedAt, b.endedAt);
   return withDayLabelsRaw(
     {
       ...leaner,
       ...richer,
       startedAt: pickDayField(a.startedAt, b.startedAt),
       // Running wins: never inherit an end time onto a live day.
-      endedAt:
-        richerPhase === "running"
-          ? null
-          : pickDayField(a.endedAt, b.endedAt),
+      endedAt,
       scheduledStartAt: pickDayField(a.scheduledStartAt, b.scheduledStartAt),
       scheduledEndAt: pickDayField(a.scheduledEndAt, b.scheduledEndAt),
       calendarDate: pickDayField(a.calendarDate, b.calendarDate),
       calendarSyncedAt: pickDayField(a.calendarSyncedAt, b.calendarSyncedAt),
       alertNonce: pickDayField(a.alertNonce, b.alertNonce),
       resetAt: pickDayField(a.resetAt, b.resetAt),
+      holdOpen:
+        !endedAt && (Boolean(a.holdOpen) || Boolean(b.holdOpen)),
       alertedHours: [
         ...new Set([
           ...(Array.isArray(a.alertedHours) ? a.alertedHours : []),

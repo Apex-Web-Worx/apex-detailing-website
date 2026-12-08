@@ -422,6 +422,7 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
               : null,
           resetAt: typeof d.resetAt === "string" ? d.resetAt : null,
           labelsAt: typeof d.labelsAt === "string" ? d.labelsAt : null,
+          holdOpen: Boolean(d.holdOpen),
         }),
       )
     : [];

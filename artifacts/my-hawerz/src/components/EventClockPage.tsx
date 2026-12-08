@@ -98,23 +98,48 @@ export function EventClockPage({
   onOpenSettings?: () => void;
 }) {
   const now = useNow(1000);
+  const nowMs = now.getTime();
   const place = useMemo(
     () => workplaceForEvent(event, tracker.settings.workplace),
     [event, tracker.settings.workplace],
   );
   const workTz = effectiveTimeZone(place.timeZone);
+  // Primitive rate deps — avoid stale memo when settings object identity flaps
+  // after vault sync while numbers stayed the same (or the reverse).
+  const rates = useMemo(
+    () => invoiceRatesFromSettings(tracker.settings),
+    [
+      tracker.settings.invoiceDayRate,
+      tracker.settings.invoiceTravelRate,
+      tracker.settings.invoiceUnder10Rate,
+      tracker.settings.invoiceOver14Rate,
+    ],
+  );
+  // Money/hours: key off clock + tag fields + nowMs so live ticks and label
+  // toggles always refresh (object-identity useMemo was flaky after sync).
+  const earningsKey = event.days
+    .map(
+      (d) =>
+        `${d.id}:${d.startedAt ?? ""}:${d.endedAt ?? ""}:${Number(d.flyIn)}:${Number(d.flyOut)}:${Number(d.show)}:${Number(d.prep)}:${Number(d.loadOut)}:${d.invoiceRate ?? ""}:${d.labelsAt ?? ""}`,
+    )
+    .join("|");
   const eventHours = useMemo(
     () => eventSplit(event, now, workTz),
-    [event, now, workTz],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- earningsKey covers day fields
+    [earningsKey, nowMs, workTz, event],
   );
-  const approxEarnings = useMemo(() => {
-    const rates = invoiceRatesFromSettings(tracker.settings);
-    return estimateEventEarnings(event, rates, { now, timeZone: workTz });
-  }, [event, now, workTz, tracker.settings]);
+  const approxEarnings = useMemo(
+    () => estimateEventEarnings(event, rates, { now, timeZone: workTz }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [earningsKey, nowMs, workTz, rates, event],
+  );
   const virtualApprox = useMemo(
     () => estimateVirtualEventEarnings(event, { now, timeZone: workTz }),
-    [event, now, workTz],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [earningsKey, nowMs, workTz, event],
   );
+  const showApprox = eventHours.totalMs > 0;
+  const showVirtual = virtualApprox.total > 0;
 
   // Accordion open state is LOCAL only — syncing it via activeDayId made
   // phone + desktop fight (close on one side → reopen on the other).
@@ -237,7 +262,7 @@ export function EventClockPage({
                   Hours
                 </p>
               </div>
-              {approxEarnings.total > 0 ? (
+              {showApprox ? (
                 <div>
                   <p className="font-mono-num text-lg font-semibold leading-none text-[var(--day)]">
                     {formatMoneyShort(
@@ -250,7 +275,7 @@ export function EventClockPage({
                   </p>
                 </div>
               ) : null}
-              {virtualApprox.total > 0 ? (
+              {showVirtual ? (
                 <div>
                   <p className="font-mono-num text-lg font-semibold leading-none text-[var(--night)]">
                     {formatMoneyShort(
@@ -370,7 +395,7 @@ export function EventClockPage({
               open={open}
               now={now}
               timeZone={workTz}
-              rates={invoiceRatesFromSettings(tracker.settings)}
+              rates={rates}
               tracker={tracker}
               onToggle={() => {
                 setOpenDayId(open ? null : day.id);
@@ -493,17 +518,22 @@ function DayCard({
   pendingCalendar: boolean;
 }) {
   const phase = dayPhase(day);
+  const nowMs = now.getTime();
+  const dayMoneyKey = `${day.startedAt ?? ""}:${day.endedAt ?? ""}:${Number(day.flyIn)}:${Number(day.flyOut)}:${Number(day.show)}:${Number(day.prep)}:${Number(day.loadOut)}:${day.invoiceRate ?? ""}:${day.labelsAt ?? ""}:${rates.dayRate}:${rates.travelRate}:${rates.under10Rate ?? ""}:${rates.over14Rate ?? ""}`;
   const hours = useMemo(
     () => daySplit(day, now, timeZone),
-    [day, now, timeZone],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dayMoneyKey, nowMs, timeZone, day],
   );
   const dayEarnings = useMemo(
     () => estimateDayEarnings(day, rates, { now, timeZone }),
-    [day, rates, now, timeZone],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dayMoneyKey, nowMs, timeZone, day, rates],
   );
   const virtualDayEarnings = useMemo(
     () => estimateVirtualDayEarnings(day, { now, timeZone }),
-    [day, now, timeZone],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dayMoneyKey, nowMs, timeZone, day],
   );
   const past = isPastCalendarDay(day, now);
   const defaults = useMemo(
@@ -620,7 +650,7 @@ function DayCard({
             {hours.overtimeMs > 0
               ? ` · OT ${formatDuration(hours.overtimeMs)}`
               : ""}
-            {dayEarnings > 0 ? (
+            {hours.totalMs > 0 ? (
               <>
                 {" · "}
                 <span className="font-semibold text-[var(--day)]">
@@ -949,25 +979,32 @@ function DayCard({
                     : ""}
                 </p>
               ) : null}
-              {(() => {
-                const due = autoStopDeadlineMs(day, event, {
-                  maxHours: tracker.settings.autoStopMaxHours ?? 0,
-                  endOfDay: Boolean(tracker.settings.autoStopAtEndOfDay),
-                });
-                if (!due) return null;
-                const label =
-                  due.reason === "max"
-                    ? `max ${tracker.settings.autoStopMaxHours}h`
-                    : due.reason === "endOfDay"
-                      ? "end of day"
-                      : "scheduled end";
-                return (
-                  <p className="text-[11px] text-[var(--muted)]">
-                    Auto clock-out {formatZonedDateTime(new Date(due.at), tz)}{" "}
-                    ({label}) if you forget.
-                  </p>
-                );
-              })()}
+              {day.holdOpen ? (
+                <p className="text-[11px] text-[var(--live)]">
+                  Resumed — no auto clock-out; ends when you Clock out.
+                </p>
+              ) : (
+                (() => {
+                  const due = autoStopDeadlineMs(day, event, {
+                    maxHours: tracker.settings.autoStopMaxHours ?? 0,
+                    endOfDay: Boolean(tracker.settings.autoStopAtEndOfDay),
+                  });
+                  if (!due) return null;
+                  const label =
+                    due.reason === "max"
+                      ? `max ${tracker.settings.autoStopMaxHours}h`
+                      : due.reason === "endOfDay"
+                        ? "end of day"
+                        : "scheduled end";
+                  return (
+                    <p className="text-[11px] text-[var(--muted)]">
+                      Auto clock-out{" "}
+                      {formatZonedDateTime(new Date(due.at), tz)} ({label}) if
+                      you forget.
+                    </p>
+                  );
+                })()
+              )}
 
               {editingLiveStart ? (
                 <div className="space-y-3 rounded-xl border border-[var(--day)]/35 bg-[var(--day)]/8 p-3">
@@ -1137,6 +1174,24 @@ function DayCard({
 
               {!editing ? (
                 <>
+                  {phase === "finished" && day.startedAt ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        tracker.resumeClock(event.id, day.id)
+                      }
+                      className="tap inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--live)] px-4 text-base font-bold text-[#062416]"
+                    >
+                      <Play className="h-5 w-5 fill-current" />
+                      Resume timer
+                    </button>
+                  ) : null}
+                  {phase === "finished" ? (
+                    <p className="text-[11px] leading-snug text-[var(--muted)]">
+                      Resume keeps counting from the original clock-in past a
+                      planned auto-end until you Clock out.
+                    </p>
+                  ) : null}
                   <div className="grid grid-cols-2 gap-2">
                     {phase === "finished" ? (
                       <button
@@ -1176,9 +1231,8 @@ function DayCard({
                   {day.source === "auto" ? (
                     <p className="text-[11px] leading-snug text-[var(--ot)]">
                       This day was closed by a safety net (max hours or
-                      midnight), not by Clock out. Those nets are off now in
-                      Settings unless you turn them back on. Use Edit if the
-                      end time is wrong.
+                      midnight), not by Clock out. Resume ignores that net until
+                      you Clock out. Use Edit if the end time is wrong.
                     </p>
                   ) : null}
                 </>

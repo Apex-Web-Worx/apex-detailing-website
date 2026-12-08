@@ -54,6 +54,15 @@ function initialRoute(): { eventId: string | null; settings: boolean } {
 export default function App() {
   const tracker = useTonyHours();
   const now = useNow(1000);
+  const listRates = useMemo(
+    () => invoiceRatesFromSettings(tracker.settings),
+    [
+      tracker.settings.invoiceDayRate,
+      tracker.settings.invoiceTravelRate,
+      tracker.settings.invoiceUnder10Rate,
+      tracker.settings.invoiceOver14Rate,
+    ],
+  );
   const [route, setRoute] = useState(initialRoute);
   const routeEventId = route.eventId;
   const showSettings = route.settings;
@@ -497,7 +506,7 @@ export default function App() {
         <EventList
           events={tracker.events}
           now={now}
-          rates={invoiceRatesFromSettings(tracker.settings)}
+          rates={listRates}
           onOpen={openEvent}
           onDelete={tracker.deleteEvent}
         />

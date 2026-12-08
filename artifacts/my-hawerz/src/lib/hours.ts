@@ -72,6 +72,11 @@ export type EventDay = {
    * so phone↔desktop label edits beat richer clock copies (and toggles off).
    */
   labelsAt?: string | null;
+  /**
+   * After Resume past an auto/scheduled finish: keep the day live until an
+   * explicit Clock out — ignore scheduled end / max-hours / midnight nets.
+   */
+  holdOpen?: boolean;
 };
 
 export type HourEvent = {
@@ -115,6 +120,8 @@ export function autoStopDeadlineMs(
   opts: { maxHours: number; endOfDay: boolean },
 ): { at: number; reason: "scheduled" | "max" | "endOfDay" } | null {
   if (!day.startedAt || day.endedAt) return null;
+  // Explicit Resume: stay live past the planned end until Clock out.
+  if (day.holdOpen) return null;
   const startMs = new Date(day.startedAt).getTime();
   if (Number.isNaN(startMs)) return null;
 
@@ -287,6 +294,7 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
     alertNonce: partial.alertNonce ?? null,
     resetAt: partial.resetAt ?? null,
     labelsAt: partial.labelsAt ?? null,
+    holdOpen: partial.holdOpen ?? false,
   };
 }
 

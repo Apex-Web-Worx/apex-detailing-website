@@ -632,6 +632,7 @@ export function useTonyHours() {
         source: opts.source ?? "manual",
         alertedHours: [],
         resetAt: null,
+        holdOpen: false,
       };
 
       const next = {
@@ -665,6 +666,62 @@ export function useTonyHours() {
     [flushCloudNow],
   );
 
+  /**
+   * Re-open a finished day (often auto-closed at the planned end) and keep
+   * counting from the original start until an explicit Clock out. Clears the
+   * old scheduled end so flushDueSchedules cannot snap it shut again.
+   */
+  const resumeClock = useCallback(
+    (eventId: string, dayId: string) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day) return;
+      if (dayPhase(day) !== "finished" || !day.startedAt) {
+        setMessage("Resume is for a finished day that still has a clock-in");
+        return;
+      }
+      if (anyDayRunning(prev.events)) {
+        setMessage("Stop the other running day clock first");
+        return;
+      }
+
+      const nextDay: EventDay = {
+        ...day,
+        endedAt: null,
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        calendarSyncedAt: null,
+        holdOpen: true,
+        source: "manual",
+        resetAt: null,
+      };
+      const next = {
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? {
+                ...patchDay(e, dayId, nextDay),
+                activeDayId: dayId,
+              }
+            : e,
+        ),
+        activeEventId: eventId,
+        activeDayId: dayId,
+      };
+      stateRef.current = next;
+      setState(next);
+      setPendingCalendar((cur) =>
+        cur?.eventId === eventId && cur.dayId === dayId ? null : cur,
+      );
+      setMessage(
+        `Resumed “${event.name} / ${day.name}” — running until you Clock out (planned auto-end ignored)`,
+      );
+      void flushCloudNow();
+    },
+    [flushCloudNow],
+  );
+
   const stopClock = useCallback(
     (
       eventId: string,
@@ -685,6 +742,7 @@ export function useTonyHours() {
         endedAt: opts.endedAt ?? new Date().toISOString(),
         scheduledStartAt: null,
         scheduledEndAt: null,
+        holdOpen: false,
         // Always "manual" so sync knows this is a real Clock out — not a
         // stale auto-stop that used to kill the live timer on the other phone.
         source: opts.source ?? "manual",
@@ -1096,6 +1154,7 @@ export function useTonyHours() {
                 endedAt: day.scheduledEndAt,
                 scheduledStartAt: null,
                 scheduledEndAt: null,
+                holdOpen: false,
                 source: "picked",
                 alertedHours: [],
               };
@@ -1170,11 +1229,13 @@ export function useTonyHours() {
               if (due && due.at <= nowMs) {
                 // source "auto" — sync must not let this kill a still-live clock
                 // on the other device (was stopping Destiny days “for no reason”).
+                if (day.holdOpen) continue;
                 const finished: EventDay = {
                   ...day,
                   endedAt: new Date(due.at).toISOString(),
                   scheduledStartAt: null,
                   scheduledEndAt: null,
+                  holdOpen: false,
                   source: "auto",
                 };
                 const { day: synced, opened } = applyCalendarSync(
@@ -1904,6 +1965,7 @@ export function useTonyHours() {
               source: "manual",
               alertedHours: [],
               resetAt,
+              holdOpen: false,
             })
           : e,
       ),
@@ -2062,6 +2124,7 @@ export function useTonyHours() {
     setEventInvoiceExpenses,
     selectDay,
     startClock,
+    resumeClock,
     stopClock,
     scheduleStart,
     scheduleEnd,
