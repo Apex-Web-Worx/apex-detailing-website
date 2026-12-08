@@ -1246,10 +1246,34 @@ export function useTonyHours() {
       );
     }
     if (canTelegram) {
-      void sendTelegramMessage(token, chatId, msg.telegram, {
-        keepUrl: telegramDecisionUrl("keep", event.id, day.id, hours, nonce),
-        stopUrl: telegramDecisionUrl("stop", event.id, day.id, hours, nonce),
-      });
+      const keepUrl = telegramDecisionUrl(
+        "keep",
+        event.id,
+        day.id,
+        hours,
+        nonce,
+      );
+      const stopUrl = telegramDecisionUrl(
+        "stop",
+        event.id,
+        day.id,
+        hours,
+        nonce,
+      );
+      // Vault must already hold chat id — push first (server ignores body.chatId).
+      void (async () => {
+        if (cloudReadyRef.current) {
+          const pushed = await pushCloudState(
+            stateRef.current,
+            cloudVersionRef.current,
+          );
+          if (pushed.ok) cloudVersionRef.current = pushed.version;
+        }
+        await sendTelegramMessage(token, chatId, msg.telegram, {
+          keepUrl,
+          stopUrl,
+        });
+      })();
     }
 
     const alertedHours = [...(day.alertedHours ?? []), ...due];
@@ -1320,6 +1344,31 @@ export function useTonyHours() {
     });
   }, []);
 
+  /**
+   * Server reads chat id from vault Settings only (ignores body.chatId).
+   * Push local Settings so /api/telegram sees the id before send.
+   */
+  const pushVaultForTelegram = useCallback(async (): Promise<
+    { ok: true } | { ok: false; error: string }
+  > => {
+    const synced = await pullAndReconcile(true);
+    if (!synced.ok) {
+      return { ok: false, error: syncErrorMessage(synced.error) };
+    }
+    const pushed = await pushCloudState(
+      stateRef.current,
+      cloudVersionRef.current,
+    );
+    if (!pushed.ok) {
+      return { ok: false, error: syncErrorMessage(pushed.error) };
+    }
+    cloudVersionRef.current = pushed.version;
+    syncedEventIdsRef.current = new Set(
+      stateRef.current.events.map((e) => e.id),
+    );
+    return { ok: true };
+  }, [pullAndReconcile]);
+
   /** In-app Yes/No + Telegram message (when chat id is set). */
   const sendTelegramTest = useCallback(async () => {
     const s = stateRef.current.settings;
@@ -1327,11 +1376,24 @@ export function useTonyHours() {
     const token = s.telegramBotToken.trim();
     const hasTg = Boolean(chatId);
 
-    // Ensure Cursor session + vault claim before Telegram (same as hours sync).
+    // Ensure Cursor session + vault has chat id before Telegram
+    // (server ignores body.chatId — only Settings in app_state counts).
     setMessage("Connecting…");
-    const synced = await pullAndReconcile(true);
-    if (!synced.ok) {
-      setMessage(syncErrorMessage(synced.error));
+    if (chatId) {
+      // Keep the typed chat id even if a stale cloud pull had a blank field.
+      stateRef.current = {
+        ...stateRef.current,
+        settings: {
+          ...stateRef.current.settings,
+          telegramChatId: chatId,
+          telegramAlertsEnabled: true,
+        },
+      };
+      setState(stateRef.current);
+    }
+    const vaultReady = await pushVaultForTelegram();
+    if (!vaultReady.ok) {
+      setMessage(vaultReady.error);
       return;
     }
 
@@ -1371,18 +1433,25 @@ export function useTonyHours() {
         dayName: day.name,
         hours: 10,
       };
-      setState((prev) => ({
-        ...prev,
-        events: prev.events.map((e) =>
+      const next = {
+        ...stateRef.current,
+        events: stateRef.current.events.map((e) =>
           e.id === event.id
             ? patchDay(e, day.id, { alertNonce: nonce })
             : e,
         ),
         settings: {
-          ...prev.settings,
+          ...stateRef.current.settings,
           telegramAlertsEnabled: true,
+          telegramChatId:
+            chatId || stateRef.current.settings.telegramChatId,
         },
-      }));
+      };
+      stateRef.current = next;
+      setState(next);
+      // Push nonce + chat id so vault matches before Telegram send.
+      const again = await pushCloudState(next, cloudVersionRef.current);
+      if (again.ok) cloudVersionRef.current = again.version;
     } else {
       setState((prev) => ({
         ...prev,
@@ -1413,7 +1482,7 @@ export function useTonyHours() {
         : result.error ||
             "Telegram send failed — stay signed in, open the bot, tap Start, check chat id",
     );
-  }, [pullAndReconcile]);
+  }, [pullAndReconcile, pushVaultForTelegram]);
 
   /** Same as Telegram test: show Yes/No and message the chat. */
   const showHourAlertTest = useCallback(() => {
