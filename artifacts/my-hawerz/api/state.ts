@@ -814,21 +814,49 @@ function mergeStateForWrite(
       const pd = dayById.get(did);
       dayById.set(did, pd ? mergeDayRecords(pd, d) : { ...d });
     }
+    const prevMeta = Date.parse(
+      typeof prev.metaAt === "string" ? prev.metaAt : "",
+    );
+    const nextMeta = Date.parse(
+      typeof ev.metaAt === "string" ? ev.metaAt : "",
+    );
+    const prevMetaMs = Number.isFinite(prevMeta) ? prevMeta : 0;
+    const nextMetaMs = Number.isFinite(nextMeta) ? nextMeta : 0;
+    const metaSrc =
+      nextMetaMs > prevMetaMs ? ev : prevMetaMs > nextMetaMs ? prev : ev;
+    const metaOther = metaSrc === ev ? prev : ev;
     byId.set(id, {
       ...prev,
       ...ev,
-      // Keep a date range if either side has one (null must not wipe the other).
-      rangeStart: pickDayField(prev.rangeStart, ev.rangeStart),
-      rangeEnd: pickDayField(prev.rangeEnd, ev.rangeEnd),
-      workplaceAddress: pickDayField(prev.workplaceAddress, ev.workplaceAddress),
-      workplaceTimeZone: pickDayField(
-        prev.workplaceTimeZone,
-        ev.workplaceTimeZone,
-      ),
+      // Name / place / range: newer metaAt wins (parity with client merge).
       name:
-        (typeof ev.name === "string" && ev.name) ||
-        (typeof prev.name === "string" && prev.name) ||
+        (typeof metaSrc.name === "string" && metaSrc.name) ||
+        (typeof metaOther.name === "string" && metaOther.name) ||
         "Event",
+      workplaceName: pickDayField(
+        metaSrc.workplaceName,
+        metaOther.workplaceName,
+      ),
+      workplaceAddress: pickDayField(
+        metaSrc.workplaceAddress,
+        metaOther.workplaceAddress,
+      ),
+      workplaceTimeZone: pickDayField(
+        metaSrc.workplaceTimeZone,
+        metaOther.workplaceTimeZone,
+      ),
+      workplaceLat: pickDayField(metaSrc.workplaceLat, metaOther.workplaceLat),
+      workplaceLng: pickDayField(metaSrc.workplaceLng, metaOther.workplaceLng),
+      workplaceRadiusMeters: pickDayField(
+        metaSrc.workplaceRadiusMeters,
+        metaOther.workplaceRadiusMeters,
+      ),
+      rangeStart: pickDayField(metaSrc.rangeStart, metaOther.rangeStart),
+      rangeEnd: pickDayField(metaSrc.rangeEnd, metaOther.rangeEnd),
+      metaAt:
+        nextMetaMs >= prevMetaMs
+          ? ev.metaAt || prev.metaAt || null
+          : prev.metaAt || ev.metaAt || null,
       days: [...dayById.values()],
     });
   }
@@ -859,9 +887,33 @@ function mergeStateForWrite(
     activeEventId = (events[0]?.id as string | undefined) || null;
   }
 
+  const curSettings =
+    current.settings && typeof current.settings === "object"
+      ? (current.settings as Record<string, unknown>)
+      : {};
+  const inSettings =
+    incoming.settings && typeof incoming.settings === "object"
+      ? (incoming.settings as Record<string, unknown>)
+      : {};
+  const curAt = Date.parse(
+    typeof curSettings.settingsAt === "string" ? curSettings.settingsAt : "",
+  );
+  const inAt = Date.parse(
+    typeof inSettings.settingsAt === "string" ? inSettings.settingsAt : "",
+  );
+  const curAtMs = Number.isFinite(curAt) ? curAt : 0;
+  const inAtMs = Number.isFinite(inAt) ? inAt : 0;
+  const settings =
+    inAtMs > curAtMs
+      ? { ...curSettings, ...inSettings }
+      : curAtMs > inAtMs
+        ? { ...inSettings, ...curSettings }
+        : { ...curSettings, ...inSettings };
+
   return {
     ...current,
     ...incoming,
+    settings,
     events,
     deletedEventIds,
     activeEventId,
