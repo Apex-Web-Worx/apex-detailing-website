@@ -1498,3 +1498,98 @@ describe("day labels (name + tags) dual-device merge", () => {
     assert.equal(picked.prep, true);
   });
 });
+
+describe("settingsAt + event metaAt dual-device merge", () => {
+  const baseSettings = {
+    workplace: {
+      name: "Tony",
+      address: "",
+      lat: 0,
+      lng: 0,
+      radiusMeters: 120,
+      timeZone: "",
+    },
+    geoTrackingEnabled: true,
+    autoAddToCalendar: true,
+    autoDownloadIcs: false,
+    autoStopMaxHours: 12,
+    autoStopAtEndOfDay: true,
+    hourAlertThresholds: [10, 14],
+    browserNotifications: true,
+    telegramAlertsEnabled: true,
+    telegramBotToken: "",
+    telegramChatId: "",
+    cloudSyncKey: "",
+    invoiceDayRate: 650,
+    invoiceTravelRate: 225,
+    invoiceUnder10Rate: 450,
+    invoiceOver14Rate: 850,
+  };
+
+  it("newer settingsAt rates win over stale local overlay", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const local = {
+      settings: {
+        ...baseSettings,
+        invoiceDayRate: 650,
+        settingsAt: "2026-12-08T10:00:00.000Z",
+      },
+      events: [],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: {
+        ...baseSettings,
+        invoiceDayRate: 900,
+        telegramChatId: "999",
+        settingsAt: "2026-12-08T18:00:00.000Z",
+      },
+      events: [],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.settings.invoiceDayRate, 900);
+    assert.equal(merged.settings.telegramChatId, "999");
+  });
+
+  it("newer event metaAt rename wins over stale cloud name", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const { makeDays } = await import("./hours");
+    const mk = (name: string, metaAt: string | null) => ({
+      id: "ev_1",
+      name,
+      workplaceName: "Place",
+      workplaceAddress: null,
+      workplaceLat: null,
+      workplaceLng: null,
+      workplaceTimeZone: null,
+      workplaceRadiusMeters: null,
+      days: makeDays(1),
+      rangeStart: null,
+      rangeEnd: null,
+      activeDayId: null,
+      placeholderSyncedAt: null,
+      metaAt,
+    });
+    const local = {
+      settings: baseSettings,
+      events: [mk("Renamed on phone", "2026-12-08T19:00:00.000Z")],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mk("Old desktop name", "2026-12-08T12:00:00.000Z")],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.name, "Renamed on phone");
+  });
+});

@@ -79,6 +79,11 @@ export type AppSettings = {
   invoiceSheetsWebhook: string;
   /** Letterhead: modern cream (default) or dark MG mark. */
   invoiceLogoStyle: InvoiceLogoStyle;
+  /**
+   * Last Settings edit (ISO). Vault merge prefers the newer stamp so phone
+   * and desktop stop overwriting each other’s rates / toggles / chat id.
+   */
+  settingsAt?: string | null;
 };
 
 export type AppState = {
@@ -306,6 +311,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoiceNextNumber: 1,
   invoiceSheetsWebhook: "",
   invoiceLogoStyle: DEFAULT_INVOICE_LOGO_STYLE,
+  settingsAt: null,
 };
 
 function blankState(): AppState {
@@ -470,6 +476,7 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
           }))
           .filter((e) => e.label.trim() || e.amount > 0)
       : [],
+    metaAt: typeof raw.metaAt === "string" ? raw.metaAt : null,
   };
 }
 
@@ -632,6 +639,10 @@ export function normalizeStatePayload(parsed: {
         invoiceLogoStyle: normalizeInvoiceLogoStyle(
           rawSettings.invoiceLogoStyle,
         ),
+        settingsAt:
+          typeof rawSettings.settingsAt === "string"
+            ? rawSettings.settingsAt
+            : null,
         workplace: {
           ...DEFAULT_SETTINGS.workplace,
           ...rawSettings.workplace,

@@ -102,6 +102,11 @@ export type HourEvent = {
   placeholderSyncedAt?: string | null;
   /** Extra invoice lines (Uber, meals, etc.). */
   invoiceExpenses?: Array<{ id: string; label: string; amount: number }> | null;
+  /**
+   * Last edit to event name / workplace / date range. Merge prefers newer
+   * so a rename on phone is not wiped by a stale desktop copy.
+   */
+  metaAt?: string | null;
 };
 
 export function dayPhase(day: EventDay): "ready" | "running" | "finished" {

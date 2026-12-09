@@ -303,28 +303,77 @@ function mergeDays(local: EventDay[], cloud: EventDay[]): EventDay[] {
   return [...map.values()];
 }
 
+function metaMs(event: { metaAt?: string | null }): number {
+  const ms = Date.parse(event.metaAt || "");
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/** Event name / place / range — newer metaAt wins; legacy prefers non-empty. */
+function pickEventMeta(local: HourEvent, cloud: HourEvent): Pick<
+  HourEvent,
+  | "name"
+  | "workplaceName"
+  | "workplaceAddress"
+  | "workplaceLat"
+  | "workplaceLng"
+  | "workplaceTimeZone"
+  | "workplaceRadiusMeters"
+  | "rangeStart"
+  | "rangeEnd"
+  | "metaAt"
+> {
+  const lm = metaMs(local);
+  const cm = metaMs(cloud);
+  const from = (src: HourEvent, other: HourEvent) => ({
+    name: src.name || other.name,
+    workplaceName: src.workplaceName || other.workplaceName,
+    workplaceAddress: src.workplaceAddress || other.workplaceAddress || null,
+    workplaceLat: src.workplaceLat ?? other.workplaceLat ?? null,
+    workplaceLng: src.workplaceLng ?? other.workplaceLng ?? null,
+    workplaceTimeZone:
+      src.workplaceTimeZone || other.workplaceTimeZone || null,
+    workplaceRadiusMeters:
+      src.workplaceRadiusMeters ?? other.workplaceRadiusMeters ?? null,
+    rangeStart: src.rangeStart || other.rangeStart || null,
+    rangeEnd: src.rangeEnd || other.rangeEnd || null,
+    metaAt: src.metaAt || null,
+  });
+  if (cm > lm) return from(cloud, local);
+  if (lm > cm) return from(local, cloud);
+  if (cm > 0) return from(cloud, local);
+  // Legacy: prefer whichever side has a value (cloud first for pull freshness).
+  return {
+    name: cloud.name || local.name,
+    workplaceName: cloud.workplaceName || local.workplaceName,
+    workplaceAddress: cloud.workplaceAddress || local.workplaceAddress || null,
+    workplaceLat: cloud.workplaceLat ?? local.workplaceLat ?? null,
+    workplaceLng: cloud.workplaceLng ?? local.workplaceLng ?? null,
+    workplaceTimeZone:
+      cloud.workplaceTimeZone || local.workplaceTimeZone || null,
+    workplaceRadiusMeters:
+      cloud.workplaceRadiusMeters ?? local.workplaceRadiusMeters ?? null,
+    rangeStart: cloud.rangeStart || local.rangeStart || null,
+    rangeEnd: cloud.rangeEnd || local.rangeEnd || null,
+    metaAt: null,
+  };
+}
+
+function settingsMs(s: { settingsAt?: string | null }): number {
+  const ms = Date.parse(s.settingsAt || "");
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
   const days = mergeDays(local.days || [], cloud.days || []);
   // Synced activeDayId is only for the live clock — not accordion open/close.
   // Prefer a running day so UI expand state on either device can't fight.
   const runningId =
     days.find((d) => dayPhase(d) === "running")?.id || null;
+  const meta = pickEventMeta(local, cloud);
   return {
     ...local,
     ...cloud,
-    // Prefer cloud fields when present so stale local snapshots do not
-    // overwrite newer data pulled from another device.
-    name: cloud.name || local.name,
-    workplaceName: cloud.workplaceName || local.workplaceName,
-    workplaceAddress: cloud.workplaceAddress || local.workplaceAddress,
-    workplaceLat: cloud.workplaceLat ?? local.workplaceLat,
-    workplaceLng: cloud.workplaceLng ?? local.workplaceLng,
-    workplaceTimeZone: cloud.workplaceTimeZone || local.workplaceTimeZone,
-    workplaceRadiusMeters:
-      cloud.workplaceRadiusMeters ?? local.workplaceRadiusMeters,
-    // Keep a date range if either side has one (null must not wipe the other).
-    rangeStart: cloud.rangeStart || local.rangeStart || null,
-    rangeEnd: cloud.rangeEnd || local.rangeEnd || null,
+    ...meta,
     days,
     activeDayId: runningId,
   };
@@ -434,10 +483,16 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
   ) {
     invoiceClients = [ROBBINS_INVOICE_CLIENT, ...invoiceClients];
   }
+  const localSettingsAt = settingsMs(local.settings);
+  const cloudSettingsAt = settingsMs(cloud.settings);
   const activeClientId =
-    local.settings.invoiceActiveClientId ||
-    cloud.settings.invoiceActiveClientId ||
-    ROBBINS_CLIENT_ID;
+    cloudSettingsAt > localSettingsAt
+      ? cloud.settings.invoiceActiveClientId ||
+        local.settings.invoiceActiveClientId ||
+        ROBBINS_CLIENT_ID
+      : local.settings.invoiceActiveClientId ||
+        cloud.settings.invoiceActiveClientId ||
+        ROBBINS_CLIENT_ID;
   const activeStillThere = invoiceClients.some((c) => c.id === activeClientId);
   const resolvedActiveId = activeStillThere
     ? activeClientId
@@ -445,38 +500,76 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
   const activeClient =
     invoiceClients.find((c) => c.id === resolvedActiveId) ||
     ROBBINS_INVOICE_CLIENT;
+  // Newer settingsAt wins wholesale (except session-only secrets). Legacy
+  // (no stamp): prefer local overlay then fill blanks from cloud — old behavior
+  // flipped phone edits when desktop still had a stale local snapshot.
+  const settingsBase =
+    cloudSettingsAt > localSettingsAt
+      ? { ...local.settings, ...cloud.settings }
+      : localSettingsAt > cloudSettingsAt
+        ? { ...cloud.settings, ...local.settings }
+        : { ...cloud.settings, ...local.settings };
 
   const invoiceFrom = withDefaultInvoiceFrom({
     invoiceFromName:
-      local.settings.invoiceFromName || cloud.settings.invoiceFromName,
+      settingsBase.invoiceFromName ||
+      local.settings.invoiceFromName ||
+      cloud.settings.invoiceFromName,
     invoiceFromAddress:
-      local.settings.invoiceFromAddress || cloud.settings.invoiceFromAddress,
-    invoicePhone: local.settings.invoicePhone || cloud.settings.invoicePhone,
-    invoiceTaxId: local.settings.invoiceTaxId || cloud.settings.invoiceTaxId,
+      settingsBase.invoiceFromAddress ||
+      local.settings.invoiceFromAddress ||
+      cloud.settings.invoiceFromAddress,
+    invoicePhone:
+      settingsBase.invoicePhone ||
+      local.settings.invoicePhone ||
+      cloud.settings.invoicePhone,
+    invoiceTaxId:
+      settingsBase.invoiceTaxId ||
+      local.settings.invoiceTaxId ||
+      cloud.settings.invoiceTaxId,
     invoiceAccountInfo:
-      local.settings.invoiceAccountInfo || cloud.settings.invoiceAccountInfo,
+      settingsBase.invoiceAccountInfo ||
+      local.settings.invoiceAccountInfo ||
+      cloud.settings.invoiceAccountInfo,
   });
+
+  const newerSettingsAt =
+    cloudSettingsAt >= localSettingsAt
+      ? cloud.settings.settingsAt || local.settings.settingsAt || null
+      : local.settings.settingsAt || cloud.settings.settingsAt || null;
 
   return {
     settings: {
-      ...cloud.settings,
-      ...local.settings,
+      ...settingsBase,
       telegramBotToken: local.settings.telegramBotToken,
       cloudSyncKey: local.settings.cloudSyncKey,
-      // Keep chat id consistent across phone+desktop: prefer cloud value when set.
+      // Chat id: newer settings win; legacy prefer any non-empty.
       telegramChatId:
-        cloud.settings.telegramChatId || local.settings.telegramChatId || "",
+        cloudSettingsAt > localSettingsAt
+          ? cloud.settings.telegramChatId ||
+            local.settings.telegramChatId ||
+            ""
+          : localSettingsAt > cloudSettingsAt
+            ? local.settings.telegramChatId ||
+              cloud.settings.telegramChatId ||
+              ""
+            : cloud.settings.telegramChatId ||
+              local.settings.telegramChatId ||
+              "",
       invoiceClients,
       invoiceActiveClientId: resolvedActiveId,
       invoiceClientLabel:
+        settingsBase.invoiceClientLabel ||
         local.settings.invoiceClientLabel ||
         cloud.settings.invoiceClientLabel ||
         activeClient.label,
       invoiceBillTo:
+        settingsBase.invoiceBillTo ||
         local.settings.invoiceBillTo ||
         cloud.settings.invoiceBillTo ||
         activeClient.billTo,
       ...invoiceFrom,
+      settingsAt: newerSettingsAt,
     },
     events,
     activeEventId,
