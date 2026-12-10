@@ -339,7 +339,25 @@ function hawerzApiPlugin(): Plugin {
           ok: false,
           error: "sheets_upstream",
           status: upstream.status,
+          hint:
+            upstream.status === 401 || upstream.status === 403
+              ? "redeploy_webapp_anyone"
+              : upstream.status === 404
+                ? "redeploy_webapp_copy_url"
+                : upstream.status === 405
+                  ? "apps_script_redirect"
+                  : "check_apps_script_exec",
           detail,
+        });
+        return;
+      }
+      if (detail.ok === false) {
+        sendJson(res, 502, {
+          ok: false,
+          error: "sheets_script_error",
+          hint: "check_apps_script_executions",
+          detail,
+          message: typeof detail.error === "string" ? detail.error : undefined,
         });
         return;
       }
