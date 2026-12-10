@@ -656,6 +656,10 @@ export function useTonyHours() {
       };
       stateRef.current = next;
       setState(next);
+      // Persist before flush so pull→restoreFromBackupIfEmptier cannot resurrect
+      // the day from a richer pre-delete backup while cloud still has it.
+      saveState(next);
+      saveBackupState(next);
       setPendingCalendar((cur) =>
         cur?.eventId === eventId && cur?.dayId === dayId ? null : cur,
       );
