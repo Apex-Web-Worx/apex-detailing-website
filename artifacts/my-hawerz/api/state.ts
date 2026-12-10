@@ -4,6 +4,8 @@
  * Zero static imports from ../cursor|../server (static parent imports crash the host).
  */
 
+import { mergeSettingsByAt } from "./settingsMerge.js";
+
 export const runtime = "nodejs";
 
 const MAX_STATE_BYTES = 200_000;
@@ -895,20 +897,10 @@ function mergeStateForWrite(
     incoming.settings && typeof incoming.settings === "object"
       ? (incoming.settings as Record<string, unknown>)
       : {};
-  const curAt = Date.parse(
-    typeof curSettings.settingsAt === "string" ? curSettings.settingsAt : "",
-  );
-  const inAt = Date.parse(
-    typeof inSettings.settingsAt === "string" ? inSettings.settingsAt : "",
-  );
-  const curAtMs = Number.isFinite(curAt) ? curAt : 0;
-  const inAtMs = Number.isFinite(inAt) ? inAt : 0;
-  const settings =
-    inAtMs > curAtMs
-      ? { ...curSettings, ...inSettings }
-      : curAtMs > inAtMs
-        ? { ...inSettings, ...curSettings }
-        : { ...curSettings, ...inSettings };
+  // Newer settingsAt wins rates/invoice fields, but never let an empty
+  // telegramChatId wipe a non-empty one (dual-device rate edits were wiping
+  // Telegram after #141 wholesale settings LWW).
+  const settings = mergeSettingsByAt(curSettings, inSettings);
 
   return {
     ...current,

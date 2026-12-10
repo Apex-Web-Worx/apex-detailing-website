@@ -146,6 +146,12 @@ export function useTonyHours() {
   const syncedEventIdsRef = useRef<Set<string>>(new Set());
   /** Pause background pull briefly after local deletes so cloud can't resurrect them. */
   const suppressPullUntilRef = useRef(0);
+  /** Stable ref so hour-alert flush can stamp+push chat id without hook order issues. */
+  const pushVaultForTelegramRef = useRef<
+    (
+      preferChatId?: string,
+    ) => Promise<{ ok: true } | { ok: false; error: string }>
+  >(async () => ({ ok: true }));
 
   const enqueueSync = useCallback((job: () => Promise<void>) => {
     const run = syncChainRef.current.then(job, job);
@@ -1434,14 +1440,11 @@ export function useTonyHours() {
         hours,
         nonce,
       );
-      // Vault must already hold chat id — push first (server ignores body.chatId).
+      // Vault must already hold chat id — stamp+push first (server ignores body.chatId).
       void (async () => {
         if (cloudReadyRef.current) {
-          const pushed = await pushCloudState(
-            stateRef.current,
-            cloudVersionRef.current,
-          );
-          if (pushed.ok) cloudVersionRef.current = pushed.version;
+          const vaultReady = await pushVaultForTelegramRef.current(chatId);
+          if (!vaultReady.ok) return;
         }
         await sendTelegramMessage(token, chatId, msg.telegram, {
           keepUrl,
@@ -1526,28 +1529,73 @@ export function useTonyHours() {
 
   /**
    * Server reads chat id from vault Settings only (ignores body.chatId).
-   * Push local Settings so /api/telegram sees the id before send.
+   * Pull+merge, then re-stamp chat id with a fresh settingsAt and push so a
+   * newer rate/settings write cannot leave the vault with a blank chat id.
    */
-  const pushVaultForTelegram = useCallback(async (): Promise<
-    { ok: true } | { ok: false; error: string }
-  > => {
-    const synced = await pullAndReconcile(true);
-    if (!synced.ok) {
-      return { ok: false, error: syncErrorMessage(synced.error) };
-    }
-    const pushed = await pushCloudState(
-      stateRef.current,
-      cloudVersionRef.current,
-    );
-    if (!pushed.ok) {
-      return { ok: false, error: syncErrorMessage(pushed.error) };
-    }
-    cloudVersionRef.current = pushed.version;
-    syncedEventIdsRef.current = new Set(
-      stateRef.current.events.map((e) => e.id),
-    );
-    return { ok: true };
-  }, [pullAndReconcile]);
+  const pushVaultForTelegram = useCallback(
+    async (
+      preferChatId?: string,
+    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+      let outcome: { ok: true } | { ok: false; error: string } = { ok: true };
+      await enqueueSync(async () => {
+        const prefer = (preferChatId || "").trim();
+        const fetched = await fetchCloudState(stateRef.current.settings);
+        if (fetched.ok) {
+          const reconciled = reconcileCloudPull(
+            stateRef.current,
+            fetched.snap,
+            cloudVersionRef.current,
+            syncedEventIdsRef.current,
+          );
+          const merged = restoreFromBackupIfEmptier(reconciled.state);
+          applyingCloudRef.current = true;
+          stateRef.current = merged;
+          setState(merged);
+          cloudVersionRef.current = reconciled.version;
+          syncedEventIdsRef.current = new Set(merged.events.map((e) => e.id));
+          window.setTimeout(() => {
+            applyingCloudRef.current = false;
+          }, 0);
+          cloudReadyRef.current = true;
+        } else {
+          outcome = { ok: false, error: syncErrorMessage(fetched.error) };
+          return;
+        }
+        const chat =
+          prefer || stateRef.current.settings.telegramChatId.trim();
+        if (chat) {
+          const stamped = {
+            ...stateRef.current,
+            settings: {
+              ...stateRef.current.settings,
+              telegramChatId: chat,
+              telegramAlertsEnabled: true,
+              settingsAt: new Date().toISOString(),
+            },
+          };
+          stateRef.current = stamped;
+          setState(stamped);
+        }
+        const pushed = await pushCloudState(
+          stateRef.current,
+          cloudVersionRef.current,
+        );
+        if (!pushed.ok) {
+          outcome = { ok: false, error: syncErrorMessage(pushed.error) };
+          return;
+        }
+        cloudVersionRef.current = pushed.version;
+        syncedEventIdsRef.current = new Set(
+          stateRef.current.events.map((e) => e.id),
+        );
+        outcome = { ok: true };
+      });
+      return outcome;
+    },
+    [enqueueSync],
+  );
+
+  pushVaultForTelegramRef.current = pushVaultForTelegram;
 
   /** In-app Yes/No + Telegram message (when chat id is set). */
   const sendTelegramTest = useCallback(async () => {
@@ -1559,19 +1607,7 @@ export function useTonyHours() {
     // Ensure Cursor session + vault has chat id before Telegram
     // (server ignores body.chatId — only Settings in app_state counts).
     setMessage("Connecting…");
-    if (chatId) {
-      // Keep the typed chat id even if a stale cloud pull had a blank field.
-      stateRef.current = {
-        ...stateRef.current,
-        settings: {
-          ...stateRef.current.settings,
-          telegramChatId: chatId,
-          telegramAlertsEnabled: true,
-        },
-      };
-      setState(stateRef.current);
-    }
-    const vaultReady = await pushVaultForTelegram();
+    const vaultReady = await pushVaultForTelegram(chatId);
     if (!vaultReady.ok) {
       setMessage(vaultReady.error);
       return;
@@ -1662,7 +1698,7 @@ export function useTonyHours() {
         : result.error ||
             "Telegram send failed — stay signed in, open the bot, tap Start, check chat id",
     );
-  }, [pullAndReconcile, pushVaultForTelegram]);
+  }, [pushVaultForTelegram]);
 
   /** Same as Telegram test: show Yes/No and message the chat. */
   const showHourAlertTest = useCallback(() => {
