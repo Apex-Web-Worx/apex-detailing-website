@@ -151,6 +151,12 @@ export function EventInvoice({
     settings.invoiceLogoStyle,
   ]);
 
+  // Keep webhook aligned with Settings / vault. Missing this left the field
+  // sticky-empty after cloud pull so Add tab stayed disabled forever.
+  useEffect(() => {
+    setWebhook(settings.invoiceSheetsWebhook || "");
+  }, [settings.invoiceSheetsWebhook]);
+
   const expenses = event.invoiceExpenses || [];
 
   const currentSchedule = (): InvoiceRateSchedule => ({
@@ -910,12 +916,17 @@ export function EventInvoice({
 
       {sheetMsg ? (
         <p className="text-xs text-[var(--muted)]">{sheetMsg}</p>
+      ) : !webhook.trim() ? (
+        <p className="text-xs text-[var(--muted)]">
+          Paste your Apps Script webhook URL in the field above (or Settings →
+          Google Sheets webhook), then tap Add tab to Google Sheet.
+        </p>
       ) : null}
 
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          disabled={doc.lines.length === 0 || sheetBusy || !webhook.trim()}
+          disabled={doc.lines.length === 0 || sheetBusy}
           onClick={() => void pushToSheets()}
           className="tap inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#0f9d58] px-3 text-sm font-bold text-white disabled:opacity-40"
         >
