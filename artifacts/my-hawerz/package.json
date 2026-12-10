@@ -11,7 +11,7 @@
     "build": "node ./node_modules/vite/bin/vite.js build --config vite.config.ts && node scripts/migrate.mjs",
     "serve": "node ./node_modules/vite/bin/vite.js preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test src/lib/*.test.ts",
+    "test": "tsx --test src/lib/*.test.ts api/*.test.ts",
     "migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {

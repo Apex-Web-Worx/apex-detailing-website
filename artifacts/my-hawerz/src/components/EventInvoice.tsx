@@ -399,6 +399,9 @@ export function EventInvoice({
       const body = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
+        hint?: string;
+        status?: number;
+        message?: string;
         tabName?: string;
         sheetUrl?: string | null;
         logoSent?: boolean;
@@ -406,12 +409,32 @@ export function EventInvoice({
         scriptVersion?: number | null;
       };
       if (!res.ok || !body.ok) {
+        const upstreamHint =
+          body.hint === "redeploy_webapp_anyone"
+            ? "Redeploy Apps Script web app with access Anyone (Execute as Me)"
+            : body.hint === "redeploy_webapp_copy_url"
+              ? "Redeploy the web app and paste the new /exec URL into hawerz"
+              : body.hint === "check_apps_script_executions"
+                ? body.message
+                  ? `Apps Script error: ${body.message}`
+                  : "Open Apps Script → Executions for the script error"
+                : null;
         setSheetMsg(
           body.error === "webhook_invalid"
-            ? "Webhook must be a Google Apps Script web-app URL"
+            ? "Webhook must be a Google Apps Script web-app /exec URL"
             : body.error === "identity_required"
               ? "Sign in to Cursor first (Settings → Cloud sync)"
-              : `Sheets export failed (${body.error || res.status})`,
+              : body.error === "sheets_upstream"
+                ? upstreamHint ||
+                  `Sheets failed upstream${
+                    body.status ? ` (HTTP ${body.status})` : ""
+                  } — check Apps Script deploy (Anyone + /exec URL)`
+                : body.error === "sheets_script_error"
+                  ? upstreamHint ||
+                    "Apps Script ran but returned an error — check Executions"
+                  : body.error === "sheets_unreachable"
+                    ? "Could not reach Google Sheets bridge"
+                    : `Sheets export failed (${body.error || res.status})`,
         );
         return;
       }

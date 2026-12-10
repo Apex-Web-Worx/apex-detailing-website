@@ -106,8 +106,24 @@ export function rateLimitSheetsExport(
 }
 
 /**
+ * Decide the next hop method after an Apps Script (or other) redirect.
+ * Apps Script accepts POST on /exec, then 302s to googleusercontent; that
+ * echo URL must be fetched with GET (re-POST → 405 Method Not Allowed).
+ * 307/308 keep the original method + body per HTTP.
+ */
+export function sheetsRedirectMethod(
+  status: number,
+  currentMethod: "GET" | "POST",
+): "GET" | "POST" {
+  if (status === 301 || status === 302 || status === 303) return "GET";
+  if (status === 307 || status === 308) return currentMethod;
+  return currentMethod;
+}
+
+/**
  * POST invoice JSON to an allowlisted Apps Script URL.
  * Never follows redirects blindly — each hop must pass isAllowedSheetsWebhook.
+ * After 302/303, follows with GET (Apps Script ContentService pattern).
  */
 export async function postSheetsWebhook(
   webhookUrl: string,
@@ -117,21 +133,27 @@ export async function postSheetsWebhook(
   const maxRedirects = opts.maxRedirects ?? 5;
   const timeoutMs = opts.timeoutMs ?? 25_000;
   let current = webhookUrl.trim();
-  const body = JSON.stringify(payload);
+  const postBody = JSON.stringify(payload);
+  let method: "GET" | "POST" = "POST";
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     if (!isAllowedSheetsWebhook(current)) {
       throw new Error("webhook_redirect_blocked");
     }
     const res = await fetch(current, {
-      method: "POST",
+      method,
       // Manual so we re-check Location before any follow (SSRF).
       redirect: "manual",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/plain, */*",
-      },
-      body,
+      headers:
+        method === "POST"
+          ? {
+              "Content-Type": "application/json",
+              Accept: "application/json, text/plain, */*",
+            }
+          : {
+              Accept: "application/json, text/plain, */*",
+            },
+      body: method === "POST" ? postBody : undefined,
       signal: AbortSignal.timeout(timeoutMs),
     });
 
@@ -153,6 +175,7 @@ export async function postSheetsWebhook(
       } catch {
         /* ignore */
       }
+      method = sheetsRedirectMethod(res.status, method);
       current = next;
       continue;
     }
@@ -286,7 +309,25 @@ export async function POST(request: Request): Promise<Response> {
         ok: false,
         error: "sheets_upstream",
         status: upstream.status,
+        hint:
+          upstream.status === 401 || upstream.status === 403
+            ? "redeploy_webapp_anyone"
+            : upstream.status === 404
+              ? "redeploy_webapp_copy_url"
+              : upstream.status === 405
+                ? "apps_script_redirect"
+                : "check_apps_script_exec",
         detail: body,
+      });
+    }
+    // ContentService always uses HTTP 200; script failures set ok:false in JSON.
+    if (body.ok === false) {
+      return json(502, {
+        ok: false,
+        error: "sheets_script_error",
+        hint: "check_apps_script_executions",
+        detail: body,
+        message: typeof body.error === "string" ? body.error : undefined,
       });
     }
     const logoSent = typeof payload.logoPngBase64 === "string";
