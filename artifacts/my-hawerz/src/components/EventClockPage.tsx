@@ -10,6 +10,7 @@ import type { useTonyHours } from "@/hooks/useTonyHours";
 import { distanceMeters } from "@/lib/geo";
 import {
   autoStopDeadlineMs,
+  dayNeedsDeleteConfirm,
   dayPhase,
   daySplit,
   eventSplit,
@@ -483,6 +484,75 @@ function ClearDayButton({ onClear }: { onClear: () => void }) {
           className="tap min-h-11 flex-1 rounded-xl bg-[var(--danger)] text-sm font-bold text-white"
         >
           Clear day
+        </button>
+        <button
+          type="button"
+          onClick={() => setConfirm(false)}
+          className="tap min-h-11 flex-1 rounded-xl border border-[var(--line)] text-sm font-semibold"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DeleteDayButton({
+  day,
+  canDelete,
+  onDelete,
+}: {
+  day: EventDay;
+  canDelete: boolean;
+  onDelete: () => void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  if (!canDelete) {
+    return (
+      <p className="text-[11px] leading-snug text-[var(--muted)]">
+        Last day on this event — delete the whole event from the list if you
+        want it gone.
+      </p>
+    );
+  }
+  const needsConfirm = dayNeedsDeleteConfirm(day);
+  if (!confirm) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          if (needsConfirm) {
+            setConfirm(true);
+            return;
+          }
+          onDelete();
+        }}
+        className="tap min-h-11 w-full rounded-xl border border-[var(--danger)]/35 text-sm font-semibold text-[var(--danger)]"
+      >
+        Remove this day
+      </button>
+    );
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/8 p-3">
+      <p className="text-xs text-[var(--muted)]">
+        {dayPhase(day) === "running"
+          ? "This day is live. Removing it deletes the running clock and syncs to phone and desktop."
+          : day.startedAt || day.endedAt
+            ? "This day has clocked time. Removing it deletes those hours on phone and desktop."
+            : "This day has tags or a schedule. Removing it syncs to phone and desktop."}{" "}
+        You can’t undo this from here.
+      </p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setConfirm(false);
+            onDelete();
+          }}
+          className="tap min-h-11 flex-1 rounded-xl bg-[var(--danger)] text-sm font-bold text-white"
+        >
+          Yes, remove day
         </button>
         <button
           type="button"
@@ -1239,6 +1309,12 @@ function DayCard({
               ) : null}
             </div>
           ) : null}
+
+          <DeleteDayButton
+            day={day}
+            canDelete={event.days.length > 1}
+            onDelete={() => tracker.deleteDay(event.id, day.id)}
+          />
         </div>
       ) : null}
     </li>

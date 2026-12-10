@@ -614,6 +614,64 @@ export function useTonyHours() {
     [flushCloudNow],
   );
 
+  /**
+   * Remove a day row from an event. Tombstone keeps dual-device merge from
+   * resurrecting it. Does not touch settings / telegramChatId.
+   */
+  const deleteDay = useCallback(
+    (eventId: string, dayId: string) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      if (!event) return;
+      if (event.days.length <= 1) {
+        setMessage("Can’t remove the last day — delete the event instead");
+        return;
+      }
+      if (!event.days.some((d) => d.id === dayId)) return;
+
+      const deletedAt = new Date().toISOString();
+      const deletedDayIds = {
+        ...(event.deletedDayIds || {}),
+        [dayId]: deletedAt,
+      };
+      const days = event.days.filter((d) => d.id !== dayId);
+      const nextEvent: HourEvent = {
+        ...event,
+        days,
+        deletedDayIds,
+        activeDayId:
+          event.activeDayId === dayId
+            ? days[0]?.id ?? null
+            : event.activeDayId || null,
+        // Structural edit — stamp metaAt so peers see this event revision.
+        metaAt: deletedAt,
+      };
+      const next: AppState = {
+        ...prev,
+        events: prev.events.map((e) => (e.id === eventId ? nextEvent : e)),
+        activeDayId:
+          prev.activeEventId === eventId && prev.activeDayId === dayId
+            ? nextEvent.activeDayId ?? null
+            : prev.activeDayId,
+      };
+      stateRef.current = next;
+      setState(next);
+      setPendingCalendar((cur) =>
+        cur?.eventId === eventId && cur?.dayId === dayId ? null : cur,
+      );
+      setCalendarOffer((cur) =>
+        cur?.eventId === eventId && cur?.dayId === dayId ? null : cur,
+      );
+      setPendingHourAlert((cur) =>
+        cur?.eventId === eventId && cur?.dayId === dayId ? null : cur,
+      );
+      suppressPullUntilRef.current = Date.now() + 5_000;
+      void flushCloudNow();
+      setMessage("Day removed — gone on phone and desktop");
+    },
+    [flushCloudNow],
+  );
+
   const setDayTravel = useCallback(
     (
       eventId: string,
@@ -2260,6 +2318,7 @@ export function useTonyHours() {
     setEventDayCount,
     setEventDateRange,
     renameDay,
+    deleteDay,
     setDayTravel,
     setDayInvoiceRate,
     setEventInvoiceExpenses,

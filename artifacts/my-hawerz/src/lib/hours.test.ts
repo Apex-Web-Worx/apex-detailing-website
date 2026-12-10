@@ -1657,3 +1657,94 @@ describe("settingsAt + event metaAt dual-device merge", () => {
     assert.equal(merged.events[0]?.name, "Renamed on phone");
   });
 });
+
+describe("delete day tombstones", () => {
+  it("dayNeedsDeleteConfirm when hours or tags exist", async () => {
+    const { dayNeedsDeleteConfirm, makeDays } = await import("./hours");
+    const blank = makeDays(1)[0]!;
+    assert.equal(dayNeedsDeleteConfirm(blank), false);
+    assert.equal(
+      dayNeedsDeleteConfirm({ ...blank, show: true }),
+      true,
+    );
+    assert.equal(
+      dayNeedsDeleteConfirm({
+        ...blank,
+        startedAt: "2026-12-09T12:00:00.000Z",
+        endedAt: "2026-12-09T18:00:00.000Z",
+      }),
+      true,
+    );
+  });
+
+  it("merge keeps deleted day gone when other device still has it", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const { makeDays } = await import("./hours");
+    const days = makeDays(2);
+    const d0 = days[0]!;
+    const d1 = days[1]!;
+    const baseSettings = {
+      workplace: {
+        name: "Tony",
+        address: "",
+        lat: 0,
+        lng: 0,
+        radiusMeters: 120,
+        timeZone: "",
+      },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "555",
+      cloudSyncKey: "",
+    };
+    const mkEvent = (eventDays: typeof days, deletedDayIds: Record<string, string>) => ({
+      id: "ev_1",
+      name: "Show",
+      workplaceName: "Place",
+      workplaceAddress: null,
+      workplaceLat: null,
+      workplaceLng: null,
+      workplaceTimeZone: null,
+      workplaceRadiusMeters: null,
+      days: eventDays,
+      rangeStart: null,
+      rangeEnd: null,
+      activeDayId: null,
+      placeholderSyncedAt: null,
+      deletedDayIds,
+      metaAt: "2026-12-09T20:00:00.000Z",
+    });
+    const local = {
+      settings: baseSettings,
+      events: [
+        mkEvent(
+          [d0],
+          { [d1.id]: "2026-12-09T20:00:00.000Z" },
+        ),
+      ],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent([d0, d1], {})],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days.length, 1);
+    assert.equal(merged.events[0]?.days[0]?.id, d0.id);
+    assert.ok(merged.events[0]?.deletedDayIds?.[d1.id]);
+    // Settings / telegram chat id untouched by day delete merge.
+    assert.equal(merged.settings.telegramChatId, "555");
+  });
+});

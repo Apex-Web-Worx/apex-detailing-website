@@ -400,6 +400,9 @@ function legacyDayFromFlat(raw: Partial<HourEvent> & Record<string, unknown>): E
 }
 
 function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): HourEvent {
+  const deletedDayIds = normalizeDeletedEventIds(
+    raw.deletedDayIds as Record<string, string> | undefined,
+  );
   let days: EventDay[] = Array.isArray(raw.days)
     ? (raw.days as EventDay[]).map((d, i) =>
         healDaySource({
@@ -432,13 +435,19 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
         }),
       )
     : [];
+  days = days.filter((d) => !deletedDayIds[d.id]);
 
   // Migrate flat clock fields → single Day 1
   if (days.length === 0 && (raw.startedAt || raw.endedAt || raw.scheduledStartAt)) {
-    days = [legacyDayFromFlat(raw)];
+    days = [legacyDayFromFlat(raw)].filter((d) => !deletedDayIds[d.id]);
   }
   if (days.length === 0) {
     days = makeDays(1);
+  }
+
+  let activeDayId = (raw.activeDayId as string | null) ?? days[0]?.id ?? null;
+  if (activeDayId && (deletedDayIds[activeDayId] || !days.some((d) => d.id === activeDayId))) {
+    activeDayId = days[0]?.id ?? null;
   }
 
   return {
@@ -459,7 +468,7 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
     days,
     rangeStart: (raw.rangeStart as string | null) ?? null,
     rangeEnd: (raw.rangeEnd as string | null) ?? null,
-    activeDayId: (raw.activeDayId as string | null) ?? days[0]?.id ?? null,
+    activeDayId,
     placeholderSyncedAt: (raw.placeholderSyncedAt as string | null) ?? null,
     invoiceExpenses: Array.isArray(raw.invoiceExpenses)
       ? (raw.invoiceExpenses as Array<Record<string, unknown>>)
@@ -477,6 +486,7 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
           .filter((e) => e.label.trim() || e.amount > 0)
       : [],
     metaAt: typeof raw.metaAt === "string" ? raw.metaAt : null,
+    deletedDayIds,
   };
 }
 
