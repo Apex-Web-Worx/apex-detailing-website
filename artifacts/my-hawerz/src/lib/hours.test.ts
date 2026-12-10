@@ -774,6 +774,27 @@ describe("server mergeSettingsByAt telegram chat id", () => {
     assert.equal(merged.invoiceDayRate, 900);
     assert.equal(merged.telegramChatId, "555111");
   });
+
+  it("does not wipe Sheets webhook when newer settings blank it", async () => {
+    const { mergeSettingsByAt } = await import("../../api/settingsMerge");
+    const cur = {
+      invoiceDayRate: 650,
+      invoiceSheetsWebhook:
+        "https://script.google.com/macros/s/abc123/exec",
+      settingsAt: "2026-12-08T10:00:00.000Z",
+    };
+    const incoming = {
+      invoiceDayRate: 900,
+      invoiceSheetsWebhook: "",
+      settingsAt: "2026-12-08T18:00:00.000Z",
+    };
+    const merged = mergeSettingsByAt(cur, incoming);
+    assert.equal(merged.invoiceDayRate, 900);
+    assert.equal(
+      merged.invoiceSheetsWebhook,
+      "https://script.google.com/macros/s/abc123/exec",
+    );
+  });
 });
 
 

@@ -29,5 +29,13 @@ export function mergeSettingsByAt(
     mergedChat ||
     (inAtMs >= curAtMs ? inChat || curChat : curChat || inChat) ||
     "";
+  // Same for Sheets webhook — blank newer settings must not wipe a saved URL.
+  const curHook = String(curSettings.invoiceSheetsWebhook || "").trim();
+  const inHook = String(inSettings.invoiceSheetsWebhook || "").trim();
+  const mergedHook = String(settings.invoiceSheetsWebhook || "").trim();
+  settings.invoiceSheetsWebhook =
+    mergedHook ||
+    (inAtMs >= curAtMs ? inHook || curHook : curHook || inHook) ||
+    "";
   return settings;
 }

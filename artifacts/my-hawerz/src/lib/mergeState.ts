@@ -569,6 +569,19 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
             : cloud.settings.telegramChatId ||
               local.settings.telegramChatId ||
               "",
+      // Prefer any non-empty Sheets webhook so rate edits don't blank it.
+      invoiceSheetsWebhook:
+        cloudSettingsAt > localSettingsAt
+          ? cloud.settings.invoiceSheetsWebhook ||
+            local.settings.invoiceSheetsWebhook ||
+            ""
+          : localSettingsAt > cloudSettingsAt
+            ? local.settings.invoiceSheetsWebhook ||
+              cloud.settings.invoiceSheetsWebhook ||
+              ""
+            : cloud.settings.invoiceSheetsWebhook ||
+              local.settings.invoiceSheetsWebhook ||
+              "",
       invoiceClients,
       invoiceActiveClientId: resolvedActiveId,
       invoiceClientLabel:
