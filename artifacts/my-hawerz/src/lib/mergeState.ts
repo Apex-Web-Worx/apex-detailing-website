@@ -293,10 +293,18 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
   );
 }
 
-function mergeDays(local: EventDay[], cloud: EventDay[]): EventDay[] {
+function mergeDays(
+  local: EventDay[],
+  cloud: EventDay[],
+  deletedDayIds: Record<string, string> = {},
+): EventDay[] {
   const map = new Map<string, EventDay>();
-  for (const day of cloud) map.set(day.id, day);
+  for (const day of cloud) {
+    if (deletedDayIds[day.id]) continue;
+    map.set(day.id, day);
+  }
   for (const day of local) {
+    if (deletedDayIds[day.id]) continue;
     const prev = map.get(day.id);
     map.set(day.id, prev ? preferDay(prev, day) : day);
   }
@@ -364,7 +372,11 @@ function settingsMs(s: { settingsAt?: string | null }): number {
 }
 
 function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
-  const days = mergeDays(local.days || [], cloud.days || []);
+  const deletedDayIds = mergeDeletedEventIds(
+    local.deletedDayIds || undefined,
+    cloud.deletedDayIds || undefined,
+  );
+  const days = mergeDays(local.days || [], cloud.days || [], deletedDayIds);
   // Synced activeDayId is only for the live clock — not accordion open/close.
   // Prefer a running day so UI expand state on either device can't fight.
   const runningId =
@@ -375,6 +387,7 @@ function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
     ...cloud,
     ...meta,
     days,
+    deletedDayIds,
     activeDayId: runningId,
   };
 }

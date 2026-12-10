@@ -107,7 +107,25 @@ export type HourEvent = {
    * so a rename on phone is not wiped by a stale desktop copy.
    */
   metaAt?: string | null;
+  /**
+   * Day ids removed from this event — blocks sync from resurrecting them
+   * (merge unions days by id otherwise).
+   */
+  deletedDayIds?: Record<string, string> | null;
 };
+
+/** True when deleting the day should ask for confirm (hours or tags). */
+export function dayNeedsDeleteConfirm(day: EventDay): boolean {
+  if (day.startedAt || day.endedAt) return true;
+  if (day.scheduledStartAt || day.scheduledEndAt) return true;
+  if (day.flyIn || day.flyOut || day.show || day.prep || day.loadOut) {
+    return true;
+  }
+  if (typeof day.invoiceRate === "number" && Number.isFinite(day.invoiceRate)) {
+    return true;
+  }
+  return false;
+}
 
 export function dayPhase(day: EventDay): "ready" | "running" | "finished" {
   if (!day.startedAt) return "ready";

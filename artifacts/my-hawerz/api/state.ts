@@ -805,14 +805,19 @@ function mergeStateForWrite(
     const nextDays = Array.isArray(ev.days)
       ? (ev.days as Array<Record<string, unknown>>)
       : [];
+    const deletedDayIds = mergeDeletedEventIds(
+      prev.deletedDayIds,
+      ev.deletedDayIds,
+    );
     const dayById = new Map<string, Record<string, unknown>>();
     for (const d of prevDays) {
       const did = typeof d?.id === "string" ? d.id : "";
-      if (did) dayById.set(did, { ...d });
+      if (!did || deletedDayIds[did]) continue;
+      dayById.set(did, { ...d });
     }
     for (const d of nextDays) {
       const did = typeof d?.id === "string" ? d.id : "";
-      if (!did) continue;
+      if (!did || deletedDayIds[did]) continue;
       const pd = dayById.get(did);
       dayById.set(did, pd ? mergeDayRecords(pd, d) : { ...d });
     }
@@ -859,6 +864,7 @@ function mergeStateForWrite(
         nextMetaMs >= prevMetaMs
           ? ev.metaAt || prev.metaAt || null
           : prev.metaAt || ev.metaAt || null,
+      deletedDayIds,
       days: [...dayById.values()],
     });
   }
