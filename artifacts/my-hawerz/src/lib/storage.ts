@@ -123,6 +123,16 @@ export function stateRichness(state: AppState | null | undefined): number {
   return real * 10_000 + timed * 100 + days * 10;
 }
 
+/** Event + day tombstone count — intentional deletes must beat “richer” backups. */
+export function tombstoneScore(state: AppState | null | undefined): number {
+  if (!state) return 0;
+  let n = Object.keys(state.deletedEventIds || {}).length * 1_000;
+  for (const ev of state.events || []) {
+    n += Object.keys(ev.deletedDayIds || {}).length;
+  }
+  return n;
+}
+
 function readBackupRaw(key: string): AppState | null {
   try {
     const raw = localStorage.getItem(key);
@@ -148,8 +158,9 @@ export function saveBackupState(state: AppState): void {
     if (score <= 0) return;
     const primary = readBackupRaw(BACKUP_KEY);
     if (primary && stateRichness(primary) > score) {
-      // Incoming is weaker — do not clobber the good backup.
-      return;
+      // Incoming has fewer days/hours — only keep if intentional deletes grew
+      // (day remove / event delete). Otherwise a sparse sync would clobber backup.
+      if (tombstoneScore(state) <= tombstoneScore(primary)) return;
     }
     if (primary && stateRichness(primary) > 0 && stateRichness(primary) < score) {
       // Roll the previous good copy aside before upgrading.
@@ -164,8 +175,46 @@ export function saveBackupState(state: AppState): void {
 }
 
 /**
+ * Apply live day-delete tombstones onto a backup event so Remove-day cannot be
+ * undone by a richer pre-delete backup (stateRichness drops when a day leaves).
+ */
+function honorDayDeletesOnEvent(
+  backupEv: HourEvent,
+  liveEv: HourEvent | undefined,
+): HourEvent {
+  const deletedDayIds = normalizeDeletedEventIds({
+    ...(backupEv.deletedDayIds || {}),
+    ...(liveEv?.deletedDayIds || {}),
+  });
+  const byId = new Map<string, EventDay>();
+  for (const d of backupEv.days || []) {
+    if (deletedDayIds[d.id]) continue;
+    byId.set(d.id, d);
+  }
+  for (const d of liveEv?.days || []) {
+    if (deletedDayIds[d.id]) continue;
+    if (!byId.has(d.id)) byId.set(d.id, d);
+  }
+  const days = [...byId.values()];
+  let activeDayId = liveEv?.activeDayId ?? backupEv.activeDayId ?? null;
+  if (
+    activeDayId &&
+    (deletedDayIds[activeDayId] || !days.some((d) => d.id === activeDayId))
+  ) {
+    activeDayId = days[0]?.id ?? null;
+  }
+  return {
+    ...backupEv,
+    metaAt: liveEv?.metaAt || backupEv.metaAt || null,
+    deletedDayIds,
+    days,
+    activeDayId,
+  };
+}
+
+/**
  * Prefer live state; if sync wiped events/hours, fall back to the local backup
- * unless those events are intentionally tombstoned.
+ * unless those events (or days) are intentionally tombstoned.
  */
 export function restoreFromBackupIfEmptier(state: AppState): AppState {
   const backup = loadBackupState();
@@ -176,13 +225,16 @@ export function restoreFromBackupIfEmptier(state: AppState): AppState {
     ...(backup.deletedEventIds || {}),
     ...(state.deletedEventIds || {}),
   };
-  const liveIds = new Set((state.events || []).map((e) => e.id));
-  const backupEvents = (backup.events || []).filter((e) => !deleted[e.id]);
+  const liveById = new Map((state.events || []).map((e) => [e.id, e]));
+  const liveIds = new Set(liveById.keys());
+  const backupEvents = (backup.events || [])
+    .filter((e) => !deleted[e.id])
+    .map((e) => honorDayDeletesOnEvent(e, liveById.get(e.id)));
   // If every backup event missing from live is tombstoned, honor the wipe.
   const unexplained = backupEvents.filter((e) => !liveIds.has(e.id));
   if (unexplained.length === 0 && state.events.length > 0) {
-    // Same events, but backup has richer clocks — merge via caller; here keep
-    // backup days by returning backup shell with live settings/tombstones.
+    // Same events, but backup has richer clocks — keep backup day clocks
+    // while applying live day-delete tombstones (Remove this day).
     return {
       ...backup,
       events: backupEvents,
@@ -200,6 +252,7 @@ export function restoreFromBackupIfEmptier(state: AppState): AppState {
         backup.activeEventId ||
         backupEvents[0]?.id ||
         null,
+      activeDayId: state.activeDayId,
     };
   }
   if (backupEvents.length === 0) return state;

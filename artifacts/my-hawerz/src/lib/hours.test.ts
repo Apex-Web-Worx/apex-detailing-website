@@ -1747,4 +1747,113 @@ describe("delete day tombstones", () => {
     // Settings / telegram chat id untouched by day delete merge.
     assert.equal(merged.settings.telegramChatId, "555");
   });
+
+  it("restoreFromBackupIfEmptier does not resurrect a tombstoned day", async () => {
+    const { makeDays } = await import("./hours");
+    const storage = await import("./storage");
+    const days = makeDays(2);
+    const d0 = days[0]!;
+    const d1 = days[1]!;
+    const baseSettings = {
+      workplace: {
+        name: "Tony",
+        address: "",
+        lat: 0,
+        lng: 0,
+        radiusMeters: 120,
+        timeZone: "",
+      },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "555",
+      cloudSyncKey: "",
+    };
+    const richEvent = {
+      id: "ev_1",
+      name: "Show",
+      workplaceName: "Place",
+      workplaceAddress: null,
+      workplaceLat: null,
+      workplaceLng: null,
+      workplaceTimeZone: null,
+      workplaceRadiusMeters: null,
+      days: [
+        {
+          ...d0,
+          startedAt: "2026-12-09T12:00:00.000Z",
+          endedAt: "2026-12-09T18:00:00.000Z",
+        },
+        {
+          ...d1,
+          startedAt: "2026-12-10T12:00:00.000Z",
+          endedAt: "2026-12-10T18:00:00.000Z",
+        },
+      ],
+      rangeStart: null,
+      rangeEnd: null,
+      activeDayId: null,
+      placeholderSyncedAt: null,
+      deletedDayIds: {},
+      metaAt: null,
+    };
+    const leanEvent = {
+      ...richEvent,
+      days: [richEvent.days[0]!],
+      deletedDayIds: { [d1.id]: "2026-12-10T04:00:00.000Z" },
+      metaAt: "2026-12-10T04:00:00.000Z",
+    };
+    const backup = {
+      settings: baseSettings,
+      events: [richEvent],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const live = {
+      settings: baseSettings,
+      events: [leanEvent],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    // Seed backup richer than live (more timed days) — the live bug path.
+    const mem = new Map<string, string>();
+    const g = globalThis as {
+      localStorage?: {
+        getItem: (k: string) => string | null;
+        setItem: (k: string, v: string) => void;
+        removeItem: (k: string) => void;
+      };
+    };
+    const prev = g.localStorage;
+    g.localStorage = {
+      getItem: (k) => mem.get(k) ?? null,
+      setItem: (k, v) => {
+        mem.set(k, v);
+      },
+      removeItem: (k) => {
+        mem.delete(k);
+      },
+    };
+    try {
+      storage.saveBackupState(backup as any);
+      assert.ok(
+        storage.stateRichness(backup as any) > storage.stateRichness(live as any),
+      );
+      const restored = storage.restoreFromBackupIfEmptier(live as any);
+      assert.equal(restored.events[0]?.days.length, 1);
+      assert.equal(restored.events[0]?.days[0]?.id, d0.id);
+      assert.ok(restored.events[0]?.deletedDayIds?.[d1.id]);
+      assert.equal(restored.settings.telegramChatId, "555");
+    } finally {
+      g.localStorage = prev;
+    }
+  });
 });
