@@ -7,7 +7,7 @@ import {
   Sheet,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildInvoiceDoc,
   buildSheetsInvoicePayload,
@@ -99,6 +99,7 @@ export function EventInvoice({
     String(settings.invoiceNextNumber || 1),
   );
   const [webhook, setWebhook] = useState(settings.invoiceSheetsWebhook || "");
+  const webhookInputRef = useRef<HTMLInputElement | null>(null);
   const [logoStyle, setLogoStyle] = useState<InvoiceLogoStyle>(
     normalizeInvoiceLogoStyle(settings.invoiceLogoStyle),
   );
@@ -156,6 +157,12 @@ export function EventInvoice({
   useEffect(() => {
     setWebhook(settings.invoiceSheetsWebhook || "");
   }, [settings.invoiceSheetsWebhook]);
+
+  // Never leave a stuck busy lock if the user switches events mid-request.
+  useEffect(() => {
+    setSheetBusy(false);
+    setSheetMsg(null);
+  }, [event.id]);
 
   const expenses = event.invoiceExpenses || [];
 
@@ -237,7 +244,10 @@ export function EventInvoice({
       invoiceActiveClientId: activeClientId,
       invoiceNextNumber: Math.max(1, Math.floor(Number(invoiceNo) || 1)),
       invoiceLogoStyle: logoStyle,
-      invoiceSheetsWebhook: webhook.trim(),
+      // Blurring rate/address fields must not blank a vault webhook when the
+      // local input is still empty (settings load / sync race).
+      invoiceSheetsWebhook:
+        webhook.trim() || settings.invoiceSheetsWebhook || "",
       ...extra,
     });
   }
@@ -379,7 +389,14 @@ export function EventInvoice({
   async function pushToSheets() {
     const url = webhook.trim();
     if (!url) {
-      setSheetMsg("Paste your Apps Script webhook in Settings or above first");
+      setSheetMsg(
+        "Paste your Apps Script webhook URL above (or Settings → Google Sheets webhook), then tap again",
+      );
+      webhookInputRef.current?.focus();
+      webhookInputRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
       return;
     }
     if (doc.lines.length === 0) return;
@@ -722,23 +739,6 @@ export function EventInvoice({
         />
       </label>
 
-      <label className="block space-y-1 text-xs">
-        <span className="text-[var(--muted)]">Google Sheets webhook (Apps Script)</span>
-        <input
-          type="url"
-          value={webhook}
-          onChange={(e) => setWebhook(e.target.value)}
-          onBlur={onBlurPersist}
-          placeholder="https://script.google.com/macros/s/…/exec"
-          className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
-        />
-        <span className="block text-[10px] leading-snug text-[var(--muted)]">
-          Paste scripts/hawerz-invoice-sheets.gs into Extensions → Apps Script,
-          then Deploy → Manage deployments → ✎ → New version (needed for the
-          logo). Keep the same webhook URL.
-        </span>
-      </label>
-
       {doc.lines.length === 0 ? (
         <p className="rounded-xl border border-dashed border-[var(--line)] px-3 py-4 text-sm text-[var(--muted)]">
           Log hours or mark fly-in / fly-out days, then this table fills like
@@ -914,12 +914,40 @@ export function EventInvoice({
         </ul>
       ) : null}
 
+      <label className="block space-y-1 text-xs">
+        <span className="text-[var(--muted)]">
+          Google Sheets webhook (Apps Script) — required for Add tab
+        </span>
+        <input
+          ref={webhookInputRef}
+          type="url"
+          value={webhook}
+          onChange={(e) => setWebhook(e.target.value)}
+          onBlur={onBlurPersist}
+          placeholder="https://script.google.com/macros/s/…/exec"
+          className={`tap min-h-10 w-full rounded-xl border bg-[var(--bg-0)] px-3 text-sm ${
+            webhook.trim()
+              ? "border-[var(--line)]"
+              : "border-[#c4a35a]/80"
+          }`}
+        />
+        <span className="block text-[10px] leading-snug text-[var(--muted)]">
+          Paste scripts/hawerz-invoice-sheets.gs → Deploy as web app → paste the
+          /exec URL here. Gray placeholder text is not a real webhook.
+        </span>
+      </label>
+
       {sheetMsg ? (
         <p className="text-xs text-[var(--muted)]">{sheetMsg}</p>
-      ) : !webhook.trim() ? (
+      ) : doc.lines.length === 0 ? (
         <p className="text-xs text-[var(--muted)]">
-          Paste your Apps Script webhook URL in the field above (or Settings →
-          Google Sheets webhook), then tap Add tab to Google Sheet.
+          Add hours, travel days, or expenses so the invoice has lines — then
+          Add tab unlocks.
+        </p>
+      ) : !webhook.trim() ? (
+        <p className="text-xs font-medium text-[#e6c57a]">
+          Webhook is empty. Paste your Apps Script /exec link above, then tap
+          Add tab.
         </p>
       ) : null}
 
@@ -928,10 +956,27 @@ export function EventInvoice({
           type="button"
           disabled={doc.lines.length === 0 || sheetBusy}
           onClick={() => void pushToSheets()}
-          className="tap inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#0f9d58] px-3 text-sm font-bold text-white disabled:opacity-40"
+          title={
+            doc.lines.length === 0
+              ? "Add invoice lines first"
+              : !webhook.trim()
+                ? "Paste Apps Script webhook URL first"
+                : "Add invoice as a new Google Sheet tab"
+          }
+          className={`tap inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-bold disabled:opacity-40 ${
+            doc.lines.length > 0 && !webhook.trim() && !sheetBusy
+              ? "border border-[#c4a35a] bg-[#2a2416] text-[#f0d9a0]"
+              : "bg-[#0f9d58] text-white"
+          }`}
         >
           <Sheet className="h-4 w-4" />
-          {sheetBusy ? "Adding tab…" : "Add tab to Google Sheet"}
+          {sheetBusy
+            ? "Adding tab…"
+            : doc.lines.length === 0
+              ? "Add tab to Google Sheet"
+              : !webhook.trim()
+                ? "Paste Sheets webhook, then tap"
+                : "Add tab to Google Sheet"}
         </button>
         <button
           type="button"
