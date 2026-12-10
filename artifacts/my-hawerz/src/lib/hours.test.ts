@@ -710,6 +710,70 @@ describe("mergeAppStates telegram chat id", () => {
     const merged = mergeAppStates(local as any, cloud as any);
     assert.equal(merged.settings.telegramChatId, "222");
   });
+
+  it("newer settingsAt without chat id keeps the other side's chat id", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const baseSettings = {
+      workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "",
+      cloudSyncKey: "",
+      invoiceDayRate: 650,
+    };
+    const local = {
+      settings: {
+        ...baseSettings,
+        telegramChatId: "555111",
+        settingsAt: "2026-12-08T10:00:00.000Z",
+      },
+      events: [],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: {
+        ...baseSettings,
+        invoiceDayRate: 900,
+        telegramChatId: "",
+        settingsAt: "2026-12-08T18:00:00.000Z",
+      },
+      events: [],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.settings.invoiceDayRate, 900);
+    assert.equal(merged.settings.telegramChatId, "555111");
+  });
+});
+
+describe("server mergeSettingsByAt telegram chat id", () => {
+  it("does not wipe vault chat id when newer settings omit it", async () => {
+    const { mergeSettingsByAt } = await import("../../api/settingsMerge");
+    const cur = {
+      invoiceDayRate: 650,
+      telegramChatId: "555111",
+      settingsAt: "2026-12-08T10:00:00.000Z",
+    };
+    const incoming = {
+      invoiceDayRate: 900,
+      telegramChatId: "",
+      settingsAt: "2026-12-08T18:00:00.000Z",
+    };
+    const merged = mergeSettingsByAt(cur, incoming);
+    assert.equal(merged.invoiceDayRate, 900);
+    assert.equal(merged.telegramChatId, "555111");
+  });
 });
 
 
