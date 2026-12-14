@@ -3,10 +3,8 @@ import { Link, useLocation } from "wouter";
 import { useAdmin } from "../context";
 import {
   bookingIso,
-  bookingStoredDetailMs,
   customerKey,
   displayStatus,
-  formatElapsedLong,
   groupCustomers,
 } from "../utils";
 import { AdminCard, EmptyState, fieldClass, GhostButton, StatusBadge } from "../components/ui";
@@ -105,7 +103,6 @@ export default function CustomersPage() {
           </h3>
           <div className="space-y-3">
             {selected.bookings.map((b) => {
-              const took = bookingStoredDetailMs(b);
               return (
                 <div
                   key={b.id}
@@ -118,14 +115,7 @@ export default function CustomersPage() {
                       {new Date(bookingIso(b)).toLocaleString()}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {took != null ? (
-                      <span className="text-xs font-semibold tabular-nums text-[#23B9FF]">
-                        {formatElapsedLong(took)}
-                      </span>
-                    ) : null}
-                    <StatusBadge status={displayStatus(b)} />
-                  </div>
+                  <StatusBadge status={displayStatus(b)} />
                 </div>
               );
             })}

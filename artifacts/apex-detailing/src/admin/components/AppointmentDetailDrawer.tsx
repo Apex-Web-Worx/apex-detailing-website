@@ -1,20 +1,17 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
-import { Mail, MessageSquare, Phone, X, Check, Play, Square, Star } from "lucide-react";
+import { Mail, MessageSquare, Phone, X, Check, Play, Star } from "lucide-react";
 import { formatDateTimeLong, formatDuration } from "@/lib/format";
 import { useAdmin } from "../context";
 import {
   bookingIso,
-  bookingStoredDetailMs,
   canMarkCompleted,
   canMarkReady,
   canStartJob,
   displayStatus,
-  formatElapsedLong,
 } from "../utils";
 import { GhostButton, PrimaryButton, StatusBadge } from "./ui";
 import { cn } from "@/lib/utils";
-import DetailTimer from "./DetailTimer";
 import {
   CustomerPhotoGallery,
   photoIdsForBooking,
@@ -54,7 +51,6 @@ export default function AppointmentDetailDrawer() {
     refetch,
     openReadyModal,
     startBooking,
-    stopTimer,
     resetToStart,
     completeBooking,
     sendReviewRequest,
@@ -107,7 +103,6 @@ export default function AppointmentDetailDrawer() {
   const complete = canMarkCompleted(detail);
   const canStart = canStartJob(detail);
   const alreadyReady = status === "ready_for_pickup" || status === "completed";
-  const storedDetailMs = bookingStoredDetailMs(detail);
   const smsHref = `sms:${detail.phone}`;
   const inboundReplies = comms.filter(
     (c) => c.messageType === "customer_reply" || c.direction === "inbound",
@@ -297,19 +292,7 @@ export default function AppointmentDetailDrawer() {
                 <dt className="text-[#9CA3AF] text-xs">Status</dt>
                 <dd className="mt-1"><StatusBadge status={status} /></dd>
               </div>
-              {storedDetailMs != null ? (
-                <div className="col-span-2">
-                  <dt className="text-[#9CA3AF] text-xs">Time on this car</dt>
-                  <dd className="text-white mt-0.5">{formatElapsedLong(storedDetailMs)}</dd>
-                </div>
-              ) : null}
             </dl>
-            {(status === "in_progress" || alreadyReady) &&
-            (detail.inProgressAt || detail.detailDurationMinutes != null) ? (
-              <div className="mt-4 rounded-xl border border-white/10 bg-[#111111] p-4">
-                <DetailTimer booking={detail} size="lg" />
-              </div>
-            ) : null}
           </section>
 
           {status !== "cancelled" ? (
@@ -321,14 +304,14 @@ export default function AppointmentDetailDrawer() {
                 <StatusStep
                   n={1}
                   label="Confirmed"
-                  hint="Starts automatically at the scheduled time if you forget — or tap Start when you begin."
+                  hint="Tap Start detailing when work begins."
                   current={status === "confirmed"}
                   done={status === "in_progress" || status === "ready_for_pickup" || status === "completed"}
                 />
                 <StatusStep
                   n={2}
                   label="Detailing"
-                  hint="Timer runs automatically from the scheduled start until Ready for pickup."
+                  hint="Mark the vehicle ready for pickup when the work is finished."
                   current={status === "in_progress"}
                   done={status === "ready_for_pickup" || status === "completed"}
                 />
@@ -355,7 +338,7 @@ export default function AppointmentDetailDrawer() {
                   onClick={async () => {
                     if (
                       !confirm(
-                        "Reset this appointment to Confirmed / Start? This clears the timer and pickup status. No messages will be sent to the customer.",
+                        "Reset this appointment to Confirmed? This clears the pickup status. No messages will be sent to the customer.",
                       )
                     ) {
                       return;
@@ -368,7 +351,7 @@ export default function AppointmentDetailDrawer() {
                     }
                   }}
                 >
-                  Reset to Start (clear timer, no messages)
+                  Reset to Confirmed
                 </GhostButton>
               ) : null}
             </section>
@@ -515,23 +498,6 @@ export default function AppointmentDetailDrawer() {
             <PrimaryButton type="button" className="w-full min-h-12" disabled={busy} onClick={markInProgress}>
               <Play className="w-4 h-4" /> Start detailing
             </PrimaryButton>
-          )}
-          {status === "in_progress" && (
-            <GhostButton
-              type="button"
-              className="w-full min-h-12"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await stopTimer(detail.id);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <Square className="w-4 h-4" /> Stop timer
-            </GhostButton>
           )}
           {ready && (
             <PrimaryButton

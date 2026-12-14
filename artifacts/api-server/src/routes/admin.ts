@@ -482,7 +482,7 @@ router.post("/admin/bookings/:id/reschedule", requireAdmin, async (req, res) => 
       .set(
         isSameSlot
           ? { scheduledAt: newScheduledAt }
-          : { scheduledAt: newScheduledAt, reminderSentAt: null },
+          : { scheduledAt: newScheduledAt },
       )
       .where(
         and(

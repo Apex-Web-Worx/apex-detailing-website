@@ -738,17 +738,12 @@ router.post("/booking/manage/:id/reschedule", async (req, res) => {
   // The partial unique index protects us from racing with a fresh booking
   // grabbing the new slot (Postgres surfaces 23505 → mapped to 409 below).
   try {
-    // When the slot actually moves, also clear reminder_sent_at so the
-    // 24h reminder cron will fire again for the new appointment time.
-    // (Same-slot reschedules — a no-op the customer didn't realize was
-    // a no-op — must NOT clear it, or we'd re-text someone we already
-    // reminded.)
     const updatedRows = await db
       .update(bookingsTable)
       .set(
         isSameSlot
           ? { scheduledAt: newScheduledAt }
-          : { scheduledAt: newScheduledAt, reminderSentAt: null },
+          : { scheduledAt: newScheduledAt },
       )
       .where(
         and(

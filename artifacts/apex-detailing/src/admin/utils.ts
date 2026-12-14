@@ -173,68 +173,6 @@ export function shopNowPlusMinutes(minutes: number): { date: string; time: strin
   return { date: scheduledAtToShopDate(iso), time: scheduledAtToShopTime(iso) };
 }
 
-export function formatElapsedClock(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
-export function formatElapsedLong(ms: number): string {
-  const totalMin = Math.max(0, Math.round(ms / 60000));
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  if (totalMin === 0) return "less than a minute";
-  if (h === 0) return `${m} min`;
-  if (m === 0) return `${h} hr${h === 1 ? "" : "s"}`;
-  return `${h} hr${h === 1 ? "" : "s"} ${m} min`;
-}
-
-export function bookingDetailElapsedMs(
-  booking: Pick<Booking, "inProgressAt" | "readyAt" | "detailDurationMinutes">,
-  now = Date.now(),
-): number | null {
-  if (booking.inProgressAt) {
-    const start = new Date(booking.inProgressAt).getTime();
-    const end = booking.readyAt ? new Date(booking.readyAt).getTime() : now;
-    return Math.max(0, end - start);
-  }
-  if (booking.detailDurationMinutes != null) return booking.detailDurationMinutes * 60_000;
-  return null;
-}
-
-/** Finished detailing time only — not the live in-progress clock. */
-export function bookingStoredDetailMs(
-  booking: Pick<Booking, "inProgressAt" | "readyAt" | "detailDurationMinutes">,
-): number | null {
-  if (booking.detailDurationMinutes != null) return booking.detailDurationMinutes * 60_000;
-  if (booking.inProgressAt && booking.readyAt) {
-    return Math.max(
-      0,
-      new Date(booking.readyAt).getTime() - new Date(booking.inProgressAt).getTime(),
-    );
-  }
-  return null;
-}
-
-export function vehicleDurationStats(bookings: Booking[]): {
-  lastMs: number | null;
-  averageMs: number | null;
-  timedCount: number;
-} {
-  const times = bookings
-    .map(bookingStoredDetailMs)
-    .filter((ms): ms is number => ms != null);
-  if (times.length === 0) {
-    return { lastMs: null, averageMs: null, timedCount: 0 };
-  }
-  const lastMs = times[0];
-  const averageMs = Math.round(times.reduce((sum, ms) => sum + ms, 0) / times.length);
-  return { lastMs, averageMs, timedCount: times.length };
-}
-
 export function notesPreview(notes: string | null | undefined, max = 72): string {
   const text = (notes ?? "").trim();
   if (!text) return "";
@@ -392,9 +330,6 @@ export type VehicleRecord = {
   ownerEmail: string;
   ownerPhone: string;
   bookings: Booking[];
-  lastDetailMs: number | null;
-  averageDetailMs: number | null;
-  timedVisitCount: number;
 };
 
 export function groupVehicles(bookings: Booking[]): VehicleRecord[] {
@@ -410,9 +345,6 @@ export function groupVehicles(bookings: Booking[]): VehicleRecord[] {
         ownerEmail: booking.email,
         ownerPhone: booking.phone,
         bookings: [booking],
-        lastDetailMs: null,
-        averageDetailMs: null,
-        timedVisitCount: 0,
       });
       continue;
     }
@@ -423,10 +355,6 @@ export function groupVehicles(bookings: Booking[]): VehicleRecord[] {
   }
   for (const vehicle of map.values()) {
     vehicle.bookings.sort((a, b) => +new Date(bookingIso(b)) - +new Date(bookingIso(a)));
-    const stats = vehicleDurationStats(vehicle.bookings);
-    vehicle.lastDetailMs = stats.lastMs;
-    vehicle.averageDetailMs = stats.averageMs;
-    vehicle.timedVisitCount = stats.timedCount;
   }
   return Array.from(map.values()).sort((a, b) => a.vehicle.localeCompare(b.vehicle));
 }

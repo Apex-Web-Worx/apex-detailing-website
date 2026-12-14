@@ -19,7 +19,6 @@ import {
   markInProgress,
   markReadyAndNotify,
   resetWorkflowToStart,
-  stopDetailingTimer,
   renderVehicleReadyPreview,
   retryReviewRequest,
   seedNotificationDefaults,
@@ -206,31 +205,6 @@ router.post("/admin/bookings/:id/in-progress", requireAdmin, async (req, res) =>
   const updated = await markInProgress(id);
   if (!updated) {
     res.status(404).json({ message: "Booking not found" });
-    return;
-  }
-  res.json(updated);
-});
-
-router.post("/admin/bookings/:id/stop-timer", requireAdmin, async (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isFinite(id)) {
-    res.status(400).json({ message: "Invalid id" });
-    return;
-  }
-  const updated = await stopDetailingTimer(id);
-  if (!updated) {
-    const [existing] = await db.select().from(bookingsTable).where(eq(bookingsTable.id, id));
-    if (!existing) {
-      res.status(404).json({ message: "Booking not found" });
-      return;
-    }
-    // Already stopped / not running — treat as success so a stale UI click
-    // after auto-heal does not show an error alert.
-    if (existing.status === "confirmed" && !existing.inProgressAt) {
-      res.json(existing);
-      return;
-    }
-    res.status(400).json({ message: "Only in-progress jobs can stop the timer." });
     return;
   }
   res.json(updated);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import type { Booking } from "@workspace/api-client-react";
-import { MoreHorizontal, Phone, Check, Play, Square } from "lucide-react";
+import { MoreHorizontal, Phone, Check, Play } from "lucide-react";
 import { formatDateShort, formatDuration, formatTime12h } from "@/lib/format";
 import {
   displayStatus,
@@ -14,7 +14,6 @@ import {
 } from "../utils";
 import { StatusBadge } from "./ui";
 import { useAdmin } from "../context";
-import DetailTimer from "./DetailTimer";
 import {
   AdminBookingPhoto,
   CustomerPhotoBadge,
@@ -37,7 +36,6 @@ export default function AppointmentRow({
     token,
     openReadyModal,
     startBooking,
-    stopTimer,
     completeBooking,
     sendReviewRequest,
     skipReviewRequest,
@@ -54,12 +52,8 @@ export default function AppointmentRow({
   const ready = canMarkReady(booking);
   const canStart = canStartJob(booking);
   const canComplete = canMarkCompleted(booking);
-  const canStop = status === "in_progress";
   const date = bookingShopDate(booking);
   const time = formatTime12h(bookingShopTime(booking));
-  const showTimer =
-    (status === "in_progress" || status === "ready_for_pickup" || status === "completed") &&
-    (booking.inProgressAt || booking.detailDurationMinutes != null);
 
   useEffect(() => {
     if (!menu) return;
@@ -84,16 +78,6 @@ export default function AppointmentRow({
     </StatusAction>
   ) : null;
 
-  const stopAction = canStop ? (
-    <button
-      type="button"
-      onClick={() => void stopTimer(booking.id)}
-      className="min-h-11 h-11 px-3 rounded-xl border border-white/15 bg-white/5 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-white/10 touch-manipulation whitespace-nowrap flex-1 md:flex-none"
-    >
-      <Square className="w-3.5 h-3.5" /> Stop timer
-    </button>
-  ) : null;
-
   const menuPanel = menu ? (
     <div className="absolute right-0 top-full mt-1 w-56 max-h-[min(24rem,70vh)] overflow-y-auto rounded-xl border border-white/10 bg-[#0B0B0B] py-1 z-50 shadow-xl">
       <button
@@ -116,18 +100,6 @@ export default function AppointmentRow({
           }}
         >
           Start detailing
-        </button>
-      ) : null}
-      {canStop ? (
-        <button
-          type="button"
-          className="w-full text-left px-3 py-3 text-sm hover:bg-white/5 min-h-11"
-          onClick={() => {
-            setMenu(false);
-            void stopTimer(booking.id);
-          }}
-        >
-          Stop timer
         </button>
       ) : null}
       {ready ? (
@@ -254,7 +226,6 @@ export default function AppointmentRow({
   const actions = (
     <div className="flex w-full md:w-auto flex-row items-center gap-1.5 shrink-0">
       {primaryAction}
-      {stopAction}
       <a
         href={`tel:${booking.phone}`}
         className="w-11 h-11 rounded-xl border border-white/10 flex items-center justify-center text-[#23B9FF] hover:bg-white/5 touch-manipulation shrink-0"
@@ -307,11 +278,6 @@ export default function AppointmentRow({
             <div className="mb-1 md:hidden">
               <StatusBadge status={status} />
             </div>
-            {showTimer ? (
-              <div className="mb-1">
-                <DetailTimer booking={booking} size="sm" />
-              </div>
-            ) : null}
             <p className="font-semibold text-white leading-snug truncate">{booking.serviceName}</p>
             <p className="mt-0.5 text-sm text-[#9CA3AF] truncate">
               {booking.customerName} · {booking.vehicle}
