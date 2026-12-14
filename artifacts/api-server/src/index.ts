@@ -1,5 +1,4 @@
 import app from "./app";
-import { startMaintenanceSchedule } from "./lib/reminders";
 import {
   ensureBlockedDatesContactColumns,
   ensureBookingPhotosTable,
@@ -49,5 +48,4 @@ runSeed()
 
 app.listen(port, () => {
   console.log(`Server listening on port ${port}`);
-  startMaintenanceSchedule();
 });

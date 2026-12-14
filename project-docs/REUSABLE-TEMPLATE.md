@@ -182,7 +182,7 @@ All integrations use Replit Connectors and must be re-authorized for a new Repli
 - **Database:** PostgreSQL via Drizzle ORM
 - **Auth:** Simple token-based (`x-admin-token` header)
 - **Validation:** Zod schemas shared between frontend and backend
-- **Cron:** In-process Node.js timers (reminders)
+- **Photo cleanup:** Triggered by API traffic; no background timer while the API is idle
 
 ### Database (`artifacts/api-server/src/db/`)
 - **ORM:** Drizzle ORM with type-safe queries
