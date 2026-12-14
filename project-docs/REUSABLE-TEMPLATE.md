@@ -11,7 +11,7 @@ This project is designed as a **reusable booking platform template** that can be
 | **Booking engine** | Multi-step flow, date/time picker, availability calculation |
 | **Admin dashboard** | Password-protected, CRUD for bookings, blocked dates, service rules |
 | **Customer self-service** | Manage/reschedule/cancel via token-gated links |
-| **Notification system** | Email + SMS templates, 24h reminder cron |
+| **Notification system** | Email + SMS templates for booking and pickup updates |
 | **Calendar sync** | Google Calendar integration for booking events |
 | **Availability rules** | Service-day rules, whole-day lock, blocked dates |
 | **Database schema** | Services, bookings, blocked dates, service rules |
@@ -121,7 +121,7 @@ Change these Tailwind classes throughout the codebase to retheme.
 **Files to change:**
 - `artifacts/api-server/src/lib/availability.ts` — Sunday closure rule, timezone
 - `artifacts/api-server/src/seed.ts` — Default service-day rules and time slots
-- `artifacts/api-server/src/routes/booking.ts` — Minimum notice rules (10h early-slot, 3-day for ceramic)
+- `artifacts/api-server/src/routes/booking.ts` — Minimum notice rules for customers (10h early-slot, 3-day for ceramic); admin availability/reschedule can bypass via `x-admin-token`
 
 ### 10. Gift Cards
 
@@ -182,7 +182,7 @@ All integrations use Replit Connectors and must be re-authorized for a new Repli
 - **Database:** PostgreSQL via Drizzle ORM
 - **Auth:** Simple token-based (`x-admin-token` header)
 - **Validation:** Zod schemas shared between frontend and backend
-- **Cron:** In-process Node.js timers (reminders)
+- **Photo cleanup:** Triggered by API traffic; no background timer while the API is idle
 
 ### Database (`artifacts/api-server/src/db/`)
 - **ORM:** Drizzle ORM with type-safe queries

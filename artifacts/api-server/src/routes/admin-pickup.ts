@@ -16,8 +16,8 @@ import {
   listCustomerCommunications,
   listReviewQueue,
   markCompleted,
-  markInProgress,
   markReadyAndNotify,
+  resetWorkflowToStart,
   renderVehicleReadyPreview,
   retryReviewRequest,
   seedNotificationDefaults,
@@ -26,6 +26,7 @@ import {
   skipReviewRequest,
   unskipReviewRequest,
 } from "../lib/pickup-workflow";
+import { listRecentInboundSms, sendSampleInboundForward } from "../lib/inbound-sms";
 import {
   DEFAULT_VEHICLE_READY_EMAIL,
   DEFAULT_VEHICLE_READY_SMS,
@@ -134,6 +135,19 @@ router.get("/admin/communications", requireAdmin, async (req, res) => {
   res.status(400).json({ message: "email or bookingId is required" });
 });
 
+router.get("/admin/inbound-sms", requireAdmin, async (_req, res) => {
+  res.json(await listRecentInboundSms());
+});
+
+router.post("/admin/inbound-sms/sample", requireAdmin, async (_req, res) => {
+  const result = await sendSampleInboundForward();
+  if (!result.ok) {
+    res.status(502).json({ message: result.error ?? "Failed to send sample SMS" });
+    return;
+  }
+  res.json({ ok: true });
+});
+
 router.get("/admin/bookings/:id/timeline", requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isFinite(id)) {
@@ -181,18 +195,26 @@ router.get("/admin/bookings/:id/ready-preview", requireAdmin, async (req, res) =
   });
 });
 
-router.post("/admin/bookings/:id/in-progress", requireAdmin, async (req, res) => {
+router.post("/admin/bookings/:id/reset-to-start", requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isFinite(id)) {
     res.status(400).json({ message: "Invalid id" });
     return;
   }
-  const updated = await markInProgress(id);
-  if (!updated) {
-    res.status(404).json({ message: "Booking not found" });
+  const result = await resetWorkflowToStart(id);
+  if ("error" in result) {
+    if (result.error === "not_found") {
+      res.status(404).json({ message: "Booking not found" });
+      return;
+    }
+    if (result.error === "cancelled") {
+      res.status(400).json({ message: "Cannot reset a cancelled booking." });
+      return;
+    }
+    res.status(400).json({ message: "Could not reset booking." });
     return;
   }
-  res.json(updated);
+  res.json(result.booking);
 });
 
 router.post("/admin/bookings/:id/ready-for-pickup", requireAdmin, async (req, res) => {

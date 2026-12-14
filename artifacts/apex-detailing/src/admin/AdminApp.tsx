@@ -3,8 +3,10 @@ import { Link } from "wouter";
 import { Loader2, Lock } from "lucide-react";
 import BrandLogo from "@/components/BrandLogo";
 import { AdminPwaInstallHint } from "@/components/PwaManifestSwitch";
+import { forceDismissSplash } from "@/lib/bootSplash";
 import { TOKEN_KEY } from "./constants";
 import { AdminProvider, useAdmin } from "./context";
+import AdminErrorBoundary from "./AdminErrorBoundary";
 import AdminShell from "./components/AdminShell";
 import AppointmentDetailDrawer from "./components/AppointmentDetailDrawer";
 import BlockDateModal from "./components/BlockDateModal";
@@ -14,11 +16,9 @@ import DashboardHome from "./pages/DashboardHome";
 import AppointmentsPage from "./pages/AppointmentsPage";
 import CalendarPage from "./pages/CalendarPage";
 import CustomersPage from "./pages/CustomersPage";
-import VehiclesPage from "./pages/VehiclesPage";
-import ServicesPage from "./pages/ServicesPage";
-import CommunicationsPage from "./pages/CommunicationsPage";
 import ReviewsPage from "./pages/ReviewsPage";
 import SettingsPage from "./pages/SettingsPage";
+import ServicesPage from "./pages/ServicesPage";
 
 export default function AdminApp() {
   const [token, setToken] = useState<string | null>(() => {
@@ -30,6 +30,8 @@ export default function AdminApp() {
   });
 
   useEffect(() => {
+    // Don't leave /admin stuck behind the marketing splash (common on phone).
+    forceDismissSplash();
     const meta = document.createElement("meta");
     meta.name = "robots";
     meta.content = "noindex, nofollow";
@@ -40,16 +42,22 @@ export default function AdminApp() {
   }, []);
 
   if (!token) {
-    return <Login onSubmit={setToken} />;
+    return (
+      <AdminErrorBoundary>
+        <Login onSubmit={setToken} />
+      </AdminErrorBoundary>
+    );
   }
 
   return (
-    <AdminProvider token={token} onLogout={() => setToken(null)}>
-      <AdminShell>
-        <AdminSection />
-      </AdminShell>
-      <AdminOverlays />
-    </AdminProvider>
+    <AdminErrorBoundary>
+      <AdminProvider token={token} onLogout={() => setToken(null)}>
+        <AdminShell>
+          <AdminSection />
+        </AdminShell>
+        <AdminOverlays />
+      </AdminProvider>
+    </AdminErrorBoundary>
   );
 }
 
@@ -63,16 +71,18 @@ function AdminSection() {
     case "customers":
       return <CustomersPage />;
     case "vehicles":
-      return <VehiclesPage />;
+      // Vehicles tab removed — fall through to dashboard.
+      return <DashboardHome />;
     case "services":
       return <ServicesPage />;
+    case "messages":
+      // Communications tab removed — fall through to dashboard.
+      return <DashboardHome />;
     case "payments":
     case "analytics":
       return <DashboardHome />;
     case "reviews":
       return <ReviewsPage />;
-    case "messages":
-      return <CommunicationsPage />;
     case "settings":
       return <SettingsPage />;
     default:

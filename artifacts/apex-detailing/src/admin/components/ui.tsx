@@ -82,7 +82,7 @@ export function AdminSelect({
                     setOpen(false);
                   }}
                   className={cn(
-                    "w-full text-left px-3.5 py-2.5 text-sm transition duration-150",
+                    "w-full text-left px-3.5 min-h-11 py-3 text-sm transition duration-150 touch-manipulation",
                     option.disabled && "opacity-40 cursor-not-allowed",
                     isActive
                       ? "bg-[#FF2AD4]/20 text-white"
@@ -103,26 +103,31 @@ export function AdminSelect({
 export function StatusBadge({ status }: { status: DisplayStatus }) {
   const map: Record<DisplayStatus, string> = {
     confirmed: "bg-[#FF2AD4]/15 text-[#FF2AD4] border-[#FF2AD4]/30",
-    in_progress: "bg-[#23B9FF]/15 text-[#23B9FF] border-[#23B9FF]/30",
     ready_for_pickup: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
     completed: "bg-white/5 text-gray-400 border-white/10",
     cancelled: "bg-red-500/10 text-red-400 border-red-500/25",
   };
   const label: Record<DisplayStatus, string> = {
     confirmed: "CONFIRMED",
-    in_progress: "IN PROGRESS",
     ready_for_pickup: "READY FOR PICKUP",
     completed: "COMPLETED",
+    cancelled: "CANCELLED",
+  };
+  const short: Record<DisplayStatus, string> = {
+    confirmed: "CONFIRMED",
+    ready_for_pickup: "READY",
+    completed: "DONE",
     cancelled: "CANCELLED",
   };
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] whitespace-nowrap",
+        "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-[0.06em] whitespace-nowrap",
         map[status],
       )}
     >
-      {label[status]}
+      <span className="sm:hidden">{short[status]}</span>
+      <span className="hidden sm:inline">{label[status]}</span>
     </span>
   );
 }

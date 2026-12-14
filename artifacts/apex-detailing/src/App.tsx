@@ -3,8 +3,9 @@ import { Route, Switch, Router, useLocation } from "wouter";
 import PwaManifestSwitch from "@/components/PwaManifestSwitch";
 import { LanguageProvider } from "@/i18n/LanguageProvider";
 import { forceDismissSplash } from "@/lib/bootSplash";
+/* Eager home: lazy Home left phones on a blank black fallback after splash. */
+import Home from "@/pages/home";
 
-const Home = lazy(() => import("@/pages/home"));
 const BookingPage = lazy(() => import("@/pages/booking"));
 const ManagePage = lazy(() => import("@/pages/manage"));
 const AdminPage = lazy(() => import("@/pages/admin"));
@@ -13,7 +14,6 @@ const PrivacyPage = lazy(() => import("@/pages/privacy"));
 const TermsPage = lazy(() => import("@/pages/terms"));
 const NotFound = lazy(() => import("@/pages/not-found"));
 const VideoTemplate = lazy(() => import("@/components/video/VideoTemplate"));
-const ApexContentPage = lazy(() => import("@/pages/ApexContentPage"));
 
 function RouteFallback() {
   return <div className="min-h-dvh bg-[#050505]" />;
@@ -22,7 +22,13 @@ function RouteFallback() {
 function BootOnBook() {
   const [location] = useLocation();
   useEffect(() => {
-    if (location === "/book" || location.startsWith("/book?") || location.endsWith("/book")) {
+    const path = location.split("?")[0] || "/";
+    if (
+      path === "/book" ||
+      path.endsWith("/book") ||
+      path === "/admin" ||
+      path.startsWith("/admin/")
+    ) {
       forceDismissSplash();
     }
   }, [location]);
@@ -59,8 +65,6 @@ function App() {
         <Route path="/privacy" component={PrivacyPage} />
         <Route path="/terms" component={TermsPage} />
         <Route path="/video" component={VideoTemplate} />
-        <Route path="/blog" component={ApexContentPage} />
-        <Route path="/blog/:slug" component={ApexContentPage} />
         <Route component={NotFound} />
       </Switch>
       </Suspense>
