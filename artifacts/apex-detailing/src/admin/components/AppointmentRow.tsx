@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import type { Booking } from "@workspace/api-client-react";
-import { MoreHorizontal, Phone, Check, Play } from "lucide-react";
+import { MoreHorizontal, Phone, Check } from "lucide-react";
 import { formatDateShort, formatDuration, formatTime12h } from "@/lib/format";
 import {
   displayStatus,
@@ -10,7 +10,6 @@ import {
   bookingShopTime,
   canMarkCompleted,
   canMarkReady,
-  canStartJob,
 } from "../utils";
 import { StatusBadge } from "./ui";
 import { useAdmin } from "../context";
@@ -35,7 +34,6 @@ export default function AppointmentRow({
   const {
     token,
     openReadyModal,
-    startBooking,
     completeBooking,
     sendReviewRequest,
     skipReviewRequest,
@@ -50,7 +48,6 @@ export default function AppointmentRow({
   const preview = notesPreview(booking.notes);
   const canAct = status === "confirmed";
   const ready = canMarkReady(booking);
-  const canStart = canStartJob(booking);
   const canComplete = canMarkCompleted(booking);
   const date = bookingShopDate(booking);
   const time = formatTime12h(bookingShopTime(booking));
@@ -64,11 +61,7 @@ export default function AppointmentRow({
     return () => document.removeEventListener("mousedown", onDoc);
   }, [menu]);
 
-  const primaryAction = canStart ? (
-    <StatusAction onClick={() => void startBooking(booking.id)}>
-      <Play className="w-3.5 h-3.5" /> Start detailing
-    </StatusAction>
-  ) : ready ? (
+  const primaryAction = ready ? (
     <StatusAction onClick={() => openReadyModal(booking)}>
       <Check className="w-3.5 h-3.5" /> Ready for pickup
     </StatusAction>
@@ -90,18 +83,6 @@ export default function AppointmentRow({
       >
         View
       </button>
-      {canStart ? (
-        <button
-          type="button"
-          className="w-full text-left px-3 py-3 text-sm hover:bg-white/5 min-h-11"
-          onClick={() => {
-            setMenu(false);
-            void startBooking(booking.id);
-          }}
-        >
-          Start detailing
-        </button>
-      ) : null}
       {ready ? (
         <button
           type="button"
@@ -126,7 +107,7 @@ export default function AppointmentRow({
           Mark completed
         </button>
       ) : null}
-      {status === "in_progress" || status === "ready_for_pickup" || status === "completed" ? (
+      {status === "ready_for_pickup" || status === "completed" ? (
         <button
           type="button"
           className="w-full text-left px-3 py-3 text-sm hover:bg-white/5 min-h-11"
@@ -208,7 +189,7 @@ export default function AppointmentRow({
           Customer link
         </Link>
       )}
-      {(canAct || status === "in_progress" || status === "ready_for_pickup") && onCancel && (
+      {(canAct || status === "ready_for_pickup") && onCancel && (
         <button
           type="button"
           className="w-full text-left px-3 py-3 text-sm text-red-400 hover:bg-red-500/10 min-h-11"

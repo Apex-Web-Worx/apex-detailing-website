@@ -11,7 +11,7 @@ This project is designed as a **reusable booking platform template** that can be
 | **Booking engine** | Multi-step flow, date/time picker, availability calculation |
 | **Admin dashboard** | Password-protected, CRUD for bookings, blocked dates, service rules |
 | **Customer self-service** | Manage/reschedule/cancel via token-gated links |
-| **Notification system** | Email + SMS templates, 24h reminder cron |
+| **Notification system** | Email + SMS templates for booking and pickup updates |
 | **Calendar sync** | Google Calendar integration for booking events |
 | **Availability rules** | Service-day rules, whole-day lock, blocked dates |
 | **Database schema** | Services, bookings, blocked dates, service rules |

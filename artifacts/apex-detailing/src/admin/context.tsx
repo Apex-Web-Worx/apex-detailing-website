@@ -40,7 +40,6 @@ type AdminContextValue = {
   isRefreshing: boolean;
   onLogout: () => void;
   cancelBooking: (id: number) => Promise<void>;
-  startBooking: (id: number) => Promise<void>;
   resetToStart: (id: number) => Promise<void>;
   startHold: (id: number) => Promise<void>;
   completeBooking: (id: number) => Promise<void>;
@@ -157,27 +156,6 @@ export function AdminProvider({
         setDetail((current) => (current?.id === id ? null : current));
       } catch (e) {
         alert(`Failed to cancel: ${e instanceof Error ? e.message : "unknown"}`);
-      }
-    },
-    [headers, refetch],
-  );
-
-  const startBooking = useCallback(
-    async (id: number) => {
-      try {
-        const res = await fetch(`/api/admin/bookings/${id}/in-progress`, {
-          method: "POST",
-          headers,
-        });
-        if (!res.ok) {
-          const text = await res.text().catch(() => "");
-          throw new Error(text || `Could not start job (${res.status})`);
-        }
-        const json = await res.json();
-        refetch();
-        setDetail((current) => (current?.id === id ? json : current));
-      } catch (e) {
-        alert(`Could not start: ${e instanceof Error ? e.message : "unknown"}`);
       }
     },
     [headers, refetch],
@@ -372,7 +350,6 @@ export function AdminProvider({
         onLogout();
       },
       cancelBooking,
-      startBooking,
       resetToStart,
       startHold,
       completeBooking,
@@ -407,7 +384,6 @@ export function AdminProvider({
       refetch,
       onLogout,
       cancelBooking,
-      startBooking,
       resetToStart,
       startHold,
       completeBooking,

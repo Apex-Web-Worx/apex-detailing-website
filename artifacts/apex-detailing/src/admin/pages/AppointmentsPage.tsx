@@ -87,14 +87,13 @@ export default function AppointmentsPage() {
     }
     const rank: Record<string, number> = {
       confirmed: 0,
-      in_progress: 1,
-      ready_for_pickup: 2,
-      completed: 3,
-      cancelled: 4,
+      ready_for_pickup: 1,
+      completed: 2,
+      cancelled: 3,
     };
     list.sort((a, b) => {
       if (rank[a.status] !== rank[b.status]) return rank[a.status] - rank[b.status];
-      if (a.status === "confirmed" || a.status === "in_progress" || a.status === "ready_for_pickup") {
+      if (a.status === "confirmed" || a.status === "ready_for_pickup") {
         if (a.date !== b.date) return a.date.localeCompare(b.date);
         if (a.kind !== b.kind) return a.kind === "hold" ? -1 : 1;
         if (a.kind === "booking" && b.kind === "booking") {
@@ -166,7 +165,6 @@ export default function AppointmentsPage() {
           options={[
             { value: "", label: "Upcoming" },
             { value: "confirmed", label: "Confirmed" },
-            { value: "in_progress", label: "Detailing" },
             { value: "ready_for_pickup", label: "Ready for pickup" },
             { value: "completed", label: "Completed" },
             { value: "cancelled", label: "Cancelled" },

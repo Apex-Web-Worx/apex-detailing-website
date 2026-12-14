@@ -126,12 +126,8 @@ Reply STOP to opt out.
 ```
 
 #### 24-Hour Reminder SMS
-```
-Apex Detailing reminder: You're booked tomorrow [Date] at [Time] 
-for [Service]. Drop-off: 1114 E Lakota St, Nixa, MO 65714. 
-See you soon!
-Reply STOP to opt out.
-```
+
+Disabled. Customers do not receive an automatic day-before reminder.
 
 #### Reschedule SMS
 ```

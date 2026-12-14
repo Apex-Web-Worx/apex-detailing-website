@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
-import { Mail, MessageSquare, Phone, X, Check, Play, Star } from "lucide-react";
+import { Mail, MessageSquare, Phone, X, Check, Star } from "lucide-react";
 import { formatDateTimeLong, formatDuration } from "@/lib/format";
 import { useAdmin } from "../context";
 import {
   bookingIso,
   canMarkCompleted,
   canMarkReady,
-  canStartJob,
   displayStatus,
 } from "../utils";
 import { GhostButton, PrimaryButton, StatusBadge } from "./ui";
@@ -50,7 +49,6 @@ export default function AppointmentDetailDrawer() {
     token,
     refetch,
     openReadyModal,
-    startBooking,
     resetToStart,
     completeBooking,
     sendReviewRequest,
@@ -101,7 +99,6 @@ export default function AppointmentDetailDrawer() {
   const canAct = status === "confirmed";
   const ready = canMarkReady(detail);
   const complete = canMarkCompleted(detail);
-  const canStart = canStartJob(detail);
   const alreadyReady = status === "ready_for_pickup" || status === "completed";
   const smsHref = `sms:${detail.phone}`;
   const inboundReplies = comms.filter(
@@ -124,15 +121,6 @@ export default function AppointmentDetailDrawer() {
       const json = await res.json();
       setEvents(json.events ?? []);
       setComms(json.communications ?? []);
-    }
-  };
-
-  const markInProgress = async () => {
-    setBusy(true);
-    try {
-      await startBooking(detail.id);
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -304,26 +292,19 @@ export default function AppointmentDetailDrawer() {
                 <StatusStep
                   n={1}
                   label="Confirmed"
-                  hint="Tap Start detailing when work begins."
+                  hint="When work is finished, mark it ready and send the pickup time."
                   current={status === "confirmed"}
-                  done={status === "in_progress" || status === "ready_for_pickup" || status === "completed"}
-                />
-                <StatusStep
-                  n={2}
-                  label="Detailing"
-                  hint="Mark the vehicle ready for pickup when the work is finished."
-                  current={status === "in_progress"}
                   done={status === "ready_for_pickup" || status === "completed"}
                 />
                 <StatusStep
-                  n={3}
+                  n={2}
                   label="Ready for pickup"
-                  hint="Saves time for this car and notifies the customer."
+                  hint="Choose the pickup time and send the customer notification."
                   current={status === "ready_for_pickup"}
                   done={status === "completed"}
                 />
                 <StatusStep
-                  n={4}
+                  n={3}
                   label="Completed"
                   hint="Tap Mark completed after they pick up."
                   current={status === "completed"}
@@ -494,11 +475,6 @@ export default function AppointmentDetailDrawer() {
         </div>
 
         <div className="shrink-0 border-t border-white/10 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[#0B0B0B] space-y-2">
-          {canStart && (
-            <PrimaryButton type="button" className="w-full min-h-12" disabled={busy} onClick={markInProgress}>
-              <Play className="w-4 h-4" /> Start detailing
-            </PrimaryButton>
-          )}
           {ready && (
             <PrimaryButton
               type="button"
@@ -548,7 +524,7 @@ export default function AppointmentDetailDrawer() {
               </GhostButton>
             </div>
           )}
-          {(status === "in_progress" || status === "ready_for_pickup") && (
+          {status === "ready_for_pickup" && (
             <GhostButton
               type="button"
               className="w-full min-h-12 text-red-400 border-red-500/20 hover:bg-red-500/10"

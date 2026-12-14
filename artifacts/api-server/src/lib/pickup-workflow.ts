@@ -341,30 +341,6 @@ export async function listReviewQueue() {
   return { reviewLink: settings.reviewLink, items };
 }
 
-export async function markInProgress(bookingId: number) {
-  const now = new Date();
-  const [updated] = await db
-    .update(bookingsTable)
-    .set({ status: "in_progress" })
-    .where(
-      and(eq(bookingsTable.id, bookingId), eq(bookingsTable.status, "confirmed")),
-    )
-    .returning();
-  if (!updated) {
-    const [existing] = await db.select().from(bookingsTable).where(eq(bookingsTable.id, bookingId));
-    return existing ?? null;
-  }
-  await logEvent({
-    bookingId,
-    actor: "admin",
-    action: "status_in_progress",
-    status: "in_progress",
-    detail: "Job marked as detailing",
-    occurredAt: now,
-  });
-  return updated;
-}
-
 /**
  * Put a job back to Confirmed and clear pickup workflow fields.
  * Does NOT send any customer SMS/email.

@@ -49,7 +49,6 @@ export function bookingShopTime(booking: Booking): string {
 
 export type DisplayStatus =
   | "confirmed"
-  | "in_progress"
   | "ready_for_pickup"
   | "completed"
   | "cancelled";
@@ -59,12 +58,8 @@ export function displayStatus(booking: Booking, _now = new Date()): DisplayStatu
   if (stored === "cancelled") return "cancelled";
   if (stored === "completed") return "completed";
   if (stored === "ready_for_pickup") return "ready_for_pickup";
-  if (stored === "in_progress") return "in_progress";
+  // Treat legacy detailing records as confirmed after removing the Detail stage.
   return "confirmed";
-}
-
-export function canStartJob(booking: Booking): boolean {
-  return displayStatus(booking) === "confirmed";
 }
 
 export function holdBookingEmail(holdId: number): string {
@@ -139,7 +134,7 @@ export function canStartHold(row: BlockedDate): boolean {
 }
 
 export function canMarkReady(booking: Booking): boolean {
-  return booking.status === "in_progress";
+  return booking.status === "confirmed" || booking.status === "in_progress";
 }
 
 export function canMarkCompleted(booking: Booking): boolean {

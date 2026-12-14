@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MoreHorizontal, Phone, Play } from "lucide-react";
+import { MoreHorizontal, Phone } from "lucide-react";
 import type { BlockedDate } from "@workspace/api-client-react";
 import { formatDateShort } from "@/lib/format";
 import { canStartHold, holdDisplayStatus, heldCustomerName, holdServiceLabel } from "../utils";
@@ -34,7 +34,7 @@ export default function HeldAppointmentRow({
       onClick={() => void startHold(hold.id)}
       className="min-h-11 h-11 px-3 rounded-xl bg-[#FF2AD4] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#ff4adc] touch-manipulation whitespace-nowrap flex-1 md:flex-none"
     >
-      <Play className="w-3.5 h-3.5" /> Start detailing
+      Open appointment
     </button>
   ) : null;
 
@@ -81,7 +81,7 @@ export default function HeldAppointmentRow({
                   void startHold(hold.id);
                 }}
               >
-                Start detailing
+                Open appointment
               </button>
             ) : null}
           </div>

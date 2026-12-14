@@ -32,8 +32,7 @@ function jobStatus(item: ReviewItem): DisplayStatus {
   if (
     status === "cancelled" ||
     status === "completed" ||
-    status === "ready_for_pickup" ||
-    status === "in_progress"
+    status === "ready_for_pickup"
   ) {
     return status;
   }
@@ -207,7 +206,7 @@ export default function ReviewsPage() {
       ) : visible.length === 0 ? (
         <EmptyState
           title={filter === "action" ? "Nothing waiting to send" : "No reviews in this list"}
-          body="Jobs show here after you start detailing. Send the Google review from this page or the dashboard when you want. Nothing is sent automatically."
+          body="Jobs show here after they are ready for pickup. Send the Google review from this page or the dashboard when you want. Nothing is sent automatically."
         />
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">

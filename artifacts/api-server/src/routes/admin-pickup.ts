@@ -16,7 +16,6 @@ import {
   listCustomerCommunications,
   listReviewQueue,
   markCompleted,
-  markInProgress,
   markReadyAndNotify,
   resetWorkflowToStart,
   renderVehicleReadyPreview,
@@ -194,20 +193,6 @@ router.get("/admin/bookings/:id/ready-preview", requireAdmin, async (req, res) =
     smsConsent: booking.smsConsent,
     vars: bookingTemplateVars(booking, pickupAt, settings),
   });
-});
-
-router.post("/admin/bookings/:id/in-progress", requireAdmin, async (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isFinite(id)) {
-    res.status(400).json({ message: "Invalid id" });
-    return;
-  }
-  const updated = await markInProgress(id);
-  if (!updated) {
-    res.status(404).json({ message: "Booking not found" });
-    return;
-  }
-  res.json(updated);
 });
 
 router.post("/admin/bookings/:id/reset-to-start", requireAdmin, async (req, res) => {

@@ -8,7 +8,6 @@ import {
 import { and, asc, eq, sql } from "drizzle-orm";
 import { buildScheduledAt, shopLocalDateString } from "./availability";
 import { OCCUPYING_STATUS_LIST } from "./occupying-statuses";
-import { markInProgress } from "./pickup-workflow";
 import { hasSmsPhone, holdBookingEmail } from "./customer-sms";
 
 export type HoldRow = typeof blockedDatesTable.$inferSelect;
@@ -174,9 +173,7 @@ export async function ensureClientHoldBookings(): Promise<void> {
 export async function startHoldBooking(hold: HoldRow): Promise<BookingRow | null> {
   const booking = await ensureHoldBooking(hold);
   if (!booking) return null;
-  if (booking.status === "in_progress") return booking;
-  if (booking.status !== "confirmed") return booking;
-  return markInProgress(booking.id);
+  return booking;
 }
 
 export async function cancelIdleHoldBooking(holdId: number): Promise<void> {
