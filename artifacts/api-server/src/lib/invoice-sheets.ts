@@ -58,6 +58,40 @@ export async function postSheetsWebhook(
   throw new Error("webhook_redirect_limit");
 }
 
+export async function readSheetsScriptInfo(webhookUrl: string): Promise<{
+  version: number;
+  supportsCertLogos: boolean;
+}> {
+  let current = webhookUrl.trim();
+  for (let hop = 0; hop <= 5; hop++) {
+    if (!isAllowedSheetsWebhook(current)) {
+      throw new Error("webhook_redirect_blocked");
+    }
+    const res = await fetch(current, {
+      method: "GET",
+      redirect: "manual",
+      headers: { Accept: "application/json, text/plain, */*" },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) throw new Error("webhook_redirect_missing");
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    const text = await res.text().catch(() => "");
+    const json = JSON.parse(text) as {
+      version?: number;
+      supportsCertLogos?: boolean;
+    };
+    return {
+      version: Number(json.version) || 0,
+      supportsCertLogos: json.supportsCertLogos === true,
+    };
+  }
+  throw new Error("webhook_redirect_limit");
+}
+
 export async function readSheetsResult(res: Response): Promise<{
   ok: boolean;
   sheetUrl?: string;

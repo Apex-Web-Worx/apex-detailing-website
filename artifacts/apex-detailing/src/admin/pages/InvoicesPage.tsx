@@ -262,7 +262,7 @@ function InvoiceClientList({ token }: { token: string }) {
           <ol className="text-xs text-[#9CA3AF] list-decimal pl-4 space-y-1">
             <li>Create one Google Sheet for all Apex invoices.</li>
             <li>Open Extensions → Apps Script.</li>
-            <li>Delete the sample code, paste the latest Apex invoice script, Save. Redeploy if you already had an older copy.</li>
+            <li>Delete the sample code, paste the latest Apex invoice script, Save. Then Deploy → Manage deployments → Edit → New version. Older scripts only place the Apex mark on the Sheet.</li>
             <li>Deploy → New deployment → Web app. Execute as Me. Who has access: Anyone.</li>
             <li>Copy the Web app URL and paste it below, then Save webhook.</li>
           </ol>
@@ -431,6 +431,12 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
         setNote(`Invoice #${created.invoiceNo} saved as ${created.filename}.`);
       }
       await load();
+      const invoices = await adminJson<{ invoices: InvoiceRow[] }>(
+        `/api/admin/invoice-clients/${clientId}`,
+        token,
+      );
+      const latest = invoices.invoices[0];
+      if (latest) await preview(latest);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create invoice");
     } finally {

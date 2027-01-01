@@ -13,6 +13,7 @@ import {
   isAllowedSheetsWebhook,
   postSheetsWebhook,
   readSheetsResult,
+  readSheetsScriptInfo,
 } from "../lib/invoice-sheets";
 import { loadStoredInvoiceLogos } from "../lib/invoice-logo";
 import { formatInvoiceHtml, invoiceClientName } from "../lib/invoice-html";
@@ -406,6 +407,20 @@ async function pushInvoiceToSheet(
   }
   try {
     const logos = await loadStoredInvoiceLogos();
+    let supportsCertLogos = false;
+    try {
+      const info = await readSheetsScriptInfo(webhook);
+      supportsCertLogos = info.supportsCertLogos || info.version >= 5;
+    } catch (err) {
+      console.error("[admin] sheets script version check failed:", err);
+    }
+    // Older deployed scripts only draw logoPngBase64. Send a combined letterhead
+    // so Cerakote and Pro Team still appear until the new script is pasted.
+    const sheetLogo = supportsCertLogos
+      ? logos.apex
+      : logos.letterhead?.length
+        ? logos.letterhead
+        : logos.apex;
     const payload = {
       tabName: snapshot.sheetTabName,
       fromName: snapshot.fromName,
@@ -420,9 +435,9 @@ async function pushInvoiceToSheet(
       accountInfo: snapshot.accountInfo,
       currency: "USD",
       grandTotal: snapshot.grandTotalCents / 100,
-      logoPngBase64: logos.apex?.toString("base64") || "",
-      cerakoteLogoBase64: logos.cerakote?.toString("base64") || "",
-      proTeamLogoBase64: logos.proTeam?.toString("base64") || "",
+      logoPngBase64: sheetLogo?.toString("base64") || "",
+      cerakoteLogoBase64: supportsCertLogos ? logos.cerakote?.toString("base64") || "" : "",
+      proTeamLogoBase64: supportsCertLogos ? logos.proTeam?.toString("base64") || "" : "",
       lines: snapshot.lines.map((l) => ({
         dateLabel: l.dateLabel,
         description: l.description,

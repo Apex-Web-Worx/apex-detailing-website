@@ -10,7 +10,12 @@ export const INVOICE_LOGO_KEYS = {
   apex: "invoice-logo-apex",
   cerakote: "invoice-logo-cerakote",
   proTeam: "invoice-logo-proteam",
+  letterhead: "invoice-logo-letterhead",
 } as const;
+
+export type StoredInvoiceLogos = InvoiceXlsxLogos & {
+  letterhead?: Buffer;
+};
 
 function readFirst(relPaths: string[]): Buffer | null {
   const roots = [
@@ -31,7 +36,7 @@ function readFirst(relPaths: string[]): Buffer | null {
   return null;
 }
 
-function readLogoFiles(): InvoiceXlsxLogos {
+function readLogoFiles(): StoredInvoiceLogos {
   return {
     apex: readFirst(["logo-nav.png"]) ?? undefined,
     cerakote:
@@ -40,6 +45,7 @@ function readLogoFiles(): InvoiceXlsxLogos {
         "cerakote/cerakote-wordmark-orange.png",
       ]) ?? undefined,
     proTeam: readFirst(["cerakote/cerakote-proteam-badge.png"]) ?? undefined,
+    letterhead: readFirst(["cerakote/invoice-letterhead.png"]) ?? undefined,
   };
 }
 
@@ -67,6 +73,7 @@ export async function ensureInvoiceLogosInDb(): Promise<void> {
   if (files.apex?.length) await upsertAsset(INVOICE_LOGO_KEYS.apex, files.apex);
   if (files.cerakote?.length) await upsertAsset(INVOICE_LOGO_KEYS.cerakote, files.cerakote);
   if (files.proTeam?.length) await upsertAsset(INVOICE_LOGO_KEYS.proTeam, files.proTeam);
+  if (files.letterhead?.length) await upsertAsset(INVOICE_LOGO_KEYS.letterhead, files.letterhead);
 }
 
 async function loadLogo(key: string, fallback?: Buffer): Promise<Buffer | undefined> {
@@ -80,13 +87,14 @@ async function loadLogo(key: string, fallback?: Buffer): Promise<Buffer | undefi
 }
 
 /** Invoice logos from the website database, with file fallback. */
-export async function loadStoredInvoiceLogos(): Promise<InvoiceXlsxLogos> {
+export async function loadStoredInvoiceLogos(): Promise<StoredInvoiceLogos> {
   await ensureInvoiceLogosInDb();
   const files = readLogoFiles();
   return {
     apex: await loadLogo(INVOICE_LOGO_KEYS.apex, files.apex),
     cerakote: await loadLogo(INVOICE_LOGO_KEYS.cerakote, files.cerakote),
     proTeam: await loadLogo(INVOICE_LOGO_KEYS.proTeam, files.proTeam),
+    letterhead: await loadLogo(INVOICE_LOGO_KEYS.letterhead, files.letterhead),
   };
 }
 
