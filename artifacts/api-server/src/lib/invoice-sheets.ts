@@ -71,12 +71,16 @@ export async function readSheetsResult(res: Response): Promise<{
     }
     return { ok: true, sheetUrl: json.sheetUrl };
   } catch {
-    const snippet = text.replace(/\s+/g, " ").slice(0, 180);
+    if (res.status === 401 || res.status === 403 || /<!DOCTYPE html>/i.test(text)) {
+      return {
+        ok: false,
+        error:
+          "Google blocked the script. In Apps Script open Deploy → Manage deployments → Edit, set Who has access to Anyone, Deploy, then paste the /exec Web app URL.",
+      };
+    }
     return {
       ok: false,
-      error: snippet
-        ? `Sheets did not return JSON (${res.status}): ${snippet}`
-        : `Sheets returned ${res.status}`,
+      error: `Sheets returned ${res.status}. Redeploy the web app and save the /exec URL again.`,
     };
   }
 }
