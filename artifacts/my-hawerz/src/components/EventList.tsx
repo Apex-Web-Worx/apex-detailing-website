@@ -1,5 +1,5 @@
 import { ChevronRight, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   dayPhase,
   eventPhase,
@@ -15,6 +15,8 @@ import {
   type InvoiceRates,
 } from "@/lib/invoice";
 import { estimateVirtualEventEarnings } from "@/lib/virtualRates";
+
+type ListTab = "upcoming" | "ended";
 
 function EventRow({
   event,
@@ -60,23 +62,23 @@ function EventRow({
         <button
           type="button"
           onClick={() => onOpen(event.id)}
-          className="tap flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 text-left"
+          className="tap flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2.5 text-left md:gap-3 md:px-4 md:py-3.5"
         >
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <p className="truncate font-semibold">{event.name}</p>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <p className="min-w-0 truncate font-semibold">{event.name}</p>
               {phase === "running" ? (
-                <span className="rounded-md bg-[var(--live)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[var(--live)]">
+                <span className="shrink-0 rounded-md bg-[var(--live)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[var(--live)]">
                   Live
                 </span>
               ) : null}
               {phase === "finished" ? (
-                <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[var(--day)]">
+                <span className="shrink-0 rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[var(--day)]">
                   Done
                 </span>
               ) : null}
             </div>
-            <p className="mt-0.5 text-xs text-[var(--muted)]">
+            <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
               {city ? `${city} · ` : ""}
               {event.rangeStart && event.rangeEnd
                 ? `${event.rangeStart.slice(5)} → ${event.rangeEnd.slice(5)} · `
@@ -89,42 +91,45 @@ function EventRow({
               {travelBits.includes("FLY OUT") ? " · OUT" : ""}
               {travelBits.includes("LOAD OUT") ? " · LOAD" : ""}
             </p>
-            <p className="font-mono-num mt-1 text-sm">
-              {formatDuration(split.totalMs)}
-              <span className="text-[var(--muted)]"> · </span>
-              <span className="text-[var(--day)]">
-                {formatDuration(split.dayMs)}
-              </span>
-              <span className="text-[var(--muted)]"> / </span>
-              <span className="text-[var(--night)]">
-                {formatDuration(split.nightMs)}
-              </span>
-              {split.overtimeMs > 0 ? (
-                <>
-                  <span className="text-[var(--muted)]"> · </span>
-                  <span className="text-[var(--ot)]">
-                    OT {formatDuration(split.overtimeMs)}
-                  </span>
-                </>
+            <div className="mt-1 flex min-w-0 items-baseline gap-2">
+              <p className="font-mono-num min-w-0 truncate text-xs md:text-sm">
+                {formatDuration(split.totalMs)}
+                <span className="text-[var(--muted)]"> · </span>
+                <span className="text-[var(--day)]">
+                  {formatDuration(split.dayMs)}
+                </span>
+                <span className="text-[var(--muted)]"> / </span>
+                <span className="text-[var(--night)]">
+                  {formatDuration(split.nightMs)}
+                </span>
+                {split.overtimeMs > 0 ? (
+                  <>
+                    <span className="text-[var(--muted)]"> · </span>
+                    <span className="text-[var(--ot)]">
+                      OT {formatDuration(split.overtimeMs)}
+                    </span>
+                  </>
+                ) : null}
+              </p>
+              {showApprox || showVirtual ? (
+                <p className="font-mono-num ml-auto shrink-0 text-xs md:text-sm">
+                  {showApprox ? (
+                    <span className="font-semibold text-[var(--day)]">
+                      ~{formatMoneyShort(earnings.total, earnings.currency)}
+                    </span>
+                  ) : null}
+                  {showApprox && showVirtual ? (
+                    <span className="text-[var(--muted)]"> · </span>
+                  ) : null}
+                  {showVirtual ? (
+                    <span className="font-semibold text-[var(--night)]">
+                      virt ~
+                      {formatMoneyShort(virtual.total, virtual.currency)}
+                    </span>
+                  ) : null}
+                </p>
               ) : null}
-              {showApprox ? (
-                <>
-                  <span className="text-[var(--muted)]"> · </span>
-                  <span className="font-semibold text-[var(--day)]">
-                    ~{formatMoneyShort(earnings.total, earnings.currency)}
-                  </span>
-                </>
-              ) : null}
-              {showVirtual ? (
-                <>
-                  <span className="text-[var(--muted)]"> · </span>
-                  <span className="font-semibold text-[var(--night)]">
-                    virt ~
-                    {formatMoneyShort(virtual.total, virtual.currency)}
-                  </span>
-                </>
-              ) : null}
-            </p>
+            </div>
           </div>
           <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)]" />
         </button>
@@ -132,7 +137,7 @@ function EventRow({
           <button
             type="button"
             onClick={() => onAskDelete(event.id)}
-            className="tap flex min-h-[3.25rem] w-12 shrink-0 items-center justify-center border-l border-[var(--line)] text-[var(--danger)]"
+            className="tap flex min-h-11 w-12 shrink-0 items-center justify-center self-stretch border-l border-[var(--line)] text-[var(--danger)]"
             aria-label={`Delete ${event.name}`}
           >
             <Trash2 className="h-4 w-4" />
@@ -201,6 +206,7 @@ function EventSection({
   rates,
   empty,
   confirmId,
+  hideTitle,
   onOpen,
   onAskDelete,
   onCancelDelete,
@@ -212,6 +218,7 @@ function EventSection({
   rates: InvoiceRates;
   empty?: string;
   confirmId: string | null;
+  hideTitle?: boolean;
   onOpen: (id: string) => void;
   onAskDelete: (id: string) => void;
   onCancelDelete: () => void;
@@ -219,10 +226,12 @@ function EventSection({
 }) {
   return (
     <section>
-      <div className="mb-2 flex items-end justify-between px-0.5">
-        <h3 className="font-display text-base tracking-tight">{title}</h3>
-        <span className="text-xs text-[var(--muted)]">{events.length}</span>
-      </div>
+      {hideTitle ? null : (
+        <div className="mb-2 flex items-end justify-between px-0.5">
+          <h3 className="font-display text-base tracking-tight">{title}</h3>
+          <span className="text-xs text-[var(--muted)]">{events.length}</span>
+        </div>
+      )}
       {events.length === 0 ? (
         <p className="text-sm text-[var(--muted)]">{empty}</p>
       ) : (
@@ -261,10 +270,17 @@ export function EventList({
   onCalendarDay?: (eventId: string, dayId: string) => void;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [tab, setTab] = useState<ListTab>("upcoming");
   const { upcoming, ended } = useMemo(
     () => partitionEventsForList(events, now),
     [events, now],
   );
+
+  const showEnded = ended.length > 0;
+
+  useEffect(() => {
+    if (!showEnded && tab === "ended") setTab("upcoming");
+  }, [showEnded, tab]);
 
   if (events.length === 0) {
     return (
@@ -274,41 +290,100 @@ export function EventList({
     );
   }
 
-  const showEndedColumn = ended.length > 0;
+  const mobileEvents = tab === "ended" && showEnded ? ended : upcoming;
+  const mobileTitle = tab === "ended" && showEnded ? "Ended" : "Upcoming";
+  const mobileEmpty =
+    tab === "ended" ? "No ended events." : "No upcoming events.";
+
+  const sectionProps = {
+    now,
+    rates,
+    confirmId,
+    onOpen,
+    onAskDelete: setConfirmId,
+    onCancelDelete: () => setConfirmId(null),
+    onDelete,
+  };
 
   return (
-    <div
-      className={
-        showEndedColumn
-          ? "grid gap-5 md:grid-cols-2 md:items-start"
-          : "space-y-5"
-      }
-    >
-      <EventSection
-        title="Upcoming"
-        events={upcoming}
-        now={now}
-        rates={rates}
-        empty="No upcoming events."
-        confirmId={confirmId}
-        onOpen={onOpen}
-        onAskDelete={setConfirmId}
-        onCancelDelete={() => setConfirmId(null)}
-        onDelete={onDelete}
-      />
-      {showEndedColumn ? (
+    <>
+      <div className="md:hidden">
+        {showEnded ? (
+          <div
+            className="mb-2 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--line)] bg-[var(--bg-1)]/70 p-1"
+            role="tablist"
+            aria-label="Upcoming or ended events"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "upcoming"}
+              className={`tap min-h-11 rounded-xl px-3 text-sm font-semibold ${
+                tab === "upcoming"
+                  ? "bg-[var(--bg-2)] text-[var(--ink)]"
+                  : "text-[var(--muted)]"
+              }`}
+              onClick={() => {
+                setTab("upcoming");
+                setConfirmId(null);
+              }}
+            >
+              Upcoming
+              <span className="ml-1.5 text-xs font-medium text-[var(--muted)]">
+                {upcoming.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "ended"}
+              className={`tap min-h-11 rounded-xl px-3 text-sm font-semibold ${
+                tab === "ended"
+                  ? "bg-[var(--bg-2)] text-[var(--ink)]"
+                  : "text-[var(--muted)]"
+              }`}
+              onClick={() => {
+                setTab("ended");
+                setConfirmId(null);
+              }}
+            >
+              Ended
+              <span className="ml-1.5 text-xs font-medium text-[var(--muted)]">
+                {ended.length}
+              </span>
+            </button>
+          </div>
+        ) : null}
         <EventSection
-          title="Ended"
-          events={ended}
-          now={now}
-          rates={rates}
-          confirmId={confirmId}
-          onOpen={onOpen}
-          onAskDelete={setConfirmId}
-          onCancelDelete={() => setConfirmId(null)}
-          onDelete={onDelete}
+          title={mobileTitle}
+          events={mobileEvents}
+          empty={mobileEmpty}
+          hideTitle={showEnded}
+          {...sectionProps}
         />
-      ) : null}
-    </div>
+      </div>
+
+      <div
+        className={
+          showEnded
+            ? "hidden gap-5 md:grid md:grid-cols-2 md:items-start"
+            : "hidden space-y-5 md:block"
+        }
+      >
+        <EventSection
+          title="Upcoming"
+          events={upcoming}
+          empty="No upcoming events."
+          {...sectionProps}
+        />
+        {showEnded ? (
+          <EventSection
+            title="Ended"
+            events={ended}
+            {...sectionProps}
+          />
+        ) : null}
+      </div>
+    </>
   );
 }

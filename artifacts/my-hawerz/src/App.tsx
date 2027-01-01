@@ -366,20 +366,22 @@ export default function App() {
   const nightPct = (weekSplit.nightMs / weekTotal) * 100;
 
   return (
-    <div className="safe-pad relative mx-auto min-h-[100dvh] max-w-lg px-3 pb-8 pt-3 md:max-w-4xl">
+    <div className="safe-pad relative mx-auto min-h-[100dvh] max-w-lg overflow-x-hidden px-3 pb-8 pt-2 md:max-w-4xl md:pt-3">
       {stopConfirm}
       {hourPrompt}
       {calendarOffer}
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <BrandMark size="sm" />
-        <button
-          type="button"
-          onClick={openSettings}
-          className="tap inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--bg-1)]/60"
-          aria-label="Settings"
-        >
-          <Settings className="h-4 w-4" />
-        </button>
+      <div className="sticky top-[env(safe-area-inset-top)] z-20 -mx-3 mb-2 border-b border-[var(--line)] bg-[var(--bg-0)]/95 px-3 py-1.5 backdrop-blur-md md:mb-3 md:py-2">
+        <div className="flex items-center justify-between gap-2">
+          <BrandMark size="sm" />
+          <button
+            type="button"
+            onClick={openSettings}
+            className="tap inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--bg-1)]/60"
+            aria-label="Settings"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       <BrandHero weekLabel={formatDuration(weekSplit.totalMs)} />
@@ -436,11 +438,60 @@ export default function App() {
         </motion.div>
       ) : null}
 
+      <section className="hero-panel mb-3 overflow-hidden rounded-2xl px-3 py-2.5 md:hidden">
+        <div className="flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+              Week split
+            </p>
+            <p className="font-mono-num mt-1 text-xl font-semibold leading-none tracking-tight">
+              {formatHoursDecimal(weekSplit.totalMs)} h
+            </p>
+          </div>
+          <div className="flex shrink-0 gap-4">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--day)]">
+                Day
+              </p>
+              <p className="font-mono-num mt-0.5 text-sm font-semibold">
+                {formatDuration(weekSplit.dayMs)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--night)]">
+                Night
+              </p>
+              <p className="font-mono-num mt-0.5 text-sm font-semibold">
+                {formatDuration(weekSplit.nightMs)}
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-black/35">
+          <div
+            className="bg-[var(--day)]"
+            style={{ width: `${dayPct}%` }}
+          />
+          <div
+            className="bg-[var(--night)]"
+            style={{ width: `${nightPct}%` }}
+          />
+        </div>
+        {weekSplit.overtimeMs > 0 ? (
+          <p className="mt-1.5 text-[11px] text-[var(--muted)]">
+            OT{" "}
+            <span className="font-mono-num font-semibold text-[var(--ot)]">
+              {formatDuration(weekSplit.overtimeMs)}
+            </span>
+          </p>
+        ) : null}
+      </section>
+
       <motion.section
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.06 }}
-        className="hero-panel mb-5 overflow-hidden rounded-[1.75rem] px-5 pb-5 pt-5"
+        className="hero-panel mb-5 hidden overflow-hidden rounded-[1.75rem] px-5 pb-5 pt-5 md:block"
       >
         <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[var(--muted)]">
           Week split
@@ -492,11 +543,11 @@ export default function App() {
         ) : null}
       </motion.section>
 
-      <section className="mb-5">
+      <section className="mb-5 hidden md:block">
         <CreateEventForm onCreate={handleCreate} />
       </section>
 
-      <section className="mb-5">
+      <section className="mb-4 md:mb-5">
         <div className="mb-2 flex items-end justify-between px-0.5">
           <h2 className="font-display text-lg tracking-tight">Events</h2>
           <span className="text-xs text-[var(--muted)]">
@@ -510,6 +561,10 @@ export default function App() {
           onOpen={openEvent}
           onDelete={tracker.deleteEvent}
         />
+      </section>
+
+      <section className="mb-5 md:hidden">
+        <CreateEventForm onCreate={handleCreate} startCollapsed />
       </section>
 
     </div>

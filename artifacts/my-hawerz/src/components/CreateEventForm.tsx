@@ -16,8 +16,11 @@ export type NewEventPlace = EventPlaceInput;
 
 export function CreateEventForm({
   onCreate,
+  startCollapsed = false,
 }: {
   onCreate: (name: string, place: EventPlaceInput | null) => void;
+  /** Phone: start as one Add button so Events stay in the first viewport. */
+  startCollapsed?: boolean;
 }) {
   const [name, setName] = useState("");
   const [query, setQuery] = useState("");
@@ -25,6 +28,7 @@ export function CreateEventForm({
   const [hits, setHits] = useState<GeocodeHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(!startCollapsed);
   const searchSeq = useRef(0);
 
   useEffect(() => {
@@ -108,14 +112,46 @@ export function CreateEventForm({
     clearPlace();
   }
 
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="tap glass inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-2xl px-4 text-sm font-bold"
+        onClick={() => setOpen(true)}
+      >
+        <Plus className="h-4 w-4" strokeWidth={2.5} />
+        Add event
+      </button>
+    );
+  }
+
   return (
-    <form onSubmit={submit} className="glass space-y-3 rounded-2xl p-3">
+    <form onSubmit={submit} className="glass space-y-2 rounded-2xl p-3 md:space-y-3">
+      {startCollapsed ? (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+            New event
+          </p>
+          <button
+            type="button"
+            className="tap min-h-11 px-1 text-xs font-semibold text-[var(--muted)]"
+            onClick={() => {
+              setOpen(false);
+              setName("");
+              clearPlace();
+              setError(null);
+            }}
+          >
+            Close
+          </button>
+        </div>
+      ) : null}
       <label className="block space-y-1">
         <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
           Event name
         </span>
         <input
-          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+          className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 text-base outline-none focus:ring-2 focus:ring-[var(--day)] md:py-3"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="e.g. Destiny week"
@@ -130,7 +166,7 @@ export function CreateEventForm({
         </span>
         <div className="relative">
           <input
-            className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 pr-10 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2.5 pr-10 text-base outline-none focus:ring-2 focus:ring-[var(--day)] md:py-3"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -148,7 +184,7 @@ export function CreateEventForm({
           )}
         </div>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
-          Optional — pick a city from the list for timezone and location.
+          Optional — city sets timezone and location.
         </p>
       </div>
 
@@ -203,7 +239,7 @@ export function CreateEventForm({
 
       <button
         type="submit"
-        className="tap inline-flex min-h-12 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--day)] px-4 text-sm font-bold text-[#041018]"
+        className="tap inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--day)] px-4 text-sm font-bold text-[#041018] md:min-h-12"
       >
         <Plus className="h-4 w-4" strokeWidth={2.5} />
         Add event
