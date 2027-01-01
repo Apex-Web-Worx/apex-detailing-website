@@ -1,6 +1,11 @@
 /** Build client invoices matching the hawerz day-rate table layout. */
 import {
+  estimateAcoladOnsiteDayEarnings,
+  isAcoladTravelOnlyDay,
+} from "./acoladOnsiteRates";
+import {
   dayBillsToPayer,
+  dayInvoicePayer,
   daySplit,
   dayWorkType,
   type DayPayer,
@@ -210,8 +215,9 @@ export function invoiceRatesFromSettings(settings: {
 }
 
 /**
- * Approx event earnings from saved rates + clocked / travel days
+ * Approx event earnings from each day's counting card
  * (same math as the invoice TOTAL, including expenses).
+ * Hybrid events sum Acolad virtual, Acolad onsite, and Tony onsite.
  */
 export function estimateEventEarnings(
   event: HourEvent,
@@ -234,6 +240,72 @@ export function estimateEventEarnings(
   return { total: doc.grandTotal, currency: doc.currency };
 }
 
+/**
+ * Tony Robbins approx: onsite days billed to Tony (including untagged),
+ * plus event expenses. Acolad virtual and Acolad onsite days are excluded.
+ */
+export function estimateTonyOnsiteEventEarnings(
+  event: HourEvent,
+  rates: InvoiceRates,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+  } = {},
+): { total: number; currency: string } {
+  const doc = buildInvoiceDoc(
+    event,
+    rates,
+    { accountInfo: "" },
+    {
+      now: opts.now,
+      timeZone: opts.timeZone ?? event.workplaceTimeZone,
+      expenses: event.invoiceExpenses ?? undefined,
+      payer: "tony",
+    },
+  );
+  return { total: doc.grandTotal, currency: doc.currency };
+}
+
+/**
+ * Acolad onsite approx: only onsite days billed to Acolad, using the
+ * Acolad onsite rate card. Virtual days and Tony Robbins days are excluded.
+ */
+export function estimateAcoladOnsiteEventEarnings(
+  event: HourEvent,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+  } = {},
+): { total: number; currency: string } {
+  const tz = opts.timeZone ?? event.workplaceTimeZone;
+  let total = 0;
+  for (const day of event.days || []) {
+    if (countingSystemForDay(day) !== "acolad-onsite") continue;
+    total += estimateAcoladOnsiteDayEarnings(day, {
+      now: opts.now,
+      timeZone: tz,
+    });
+  }
+  return { total: Math.round(total * 100) / 100, currency: "USD" };
+}
+
+/**
+ * Which of the three counting systems a day uses.
+ * Virtual → Acolad virtual. Onsite billed to Acolad → Acolad onsite.
+ * Untagged / Tony onsite → Tony Robbins tiers.
+ */
+export type CountingSystem = "acolad-virtual" | "acolad-onsite" | "tony-onsite";
+
+/** Visible onsite names in the app. Invoice clients and Sheet tabs stay Acolad / Tony Robbins. */
+export const ONSITE_X_LABEL = "onsite - x";
+export const ONSITE_T_LABEL = "onsite - T";
+
+export function countingSystemForDay(day: EventDay): CountingSystem {
+  if (dayWorkType(day) === "virtual") return "acolad-virtual";
+  if (dayInvoicePayer(day) === "acolad") return "acolad-onsite";
+  return "tony-onsite";
+}
+
 /** True when this day would add a travel or work line for its payer. */
 export function dayHasInvoiceWork(
   day: EventDay,
@@ -241,11 +313,17 @@ export function dayHasInvoiceWork(
   opts: { now?: Date; timeZone?: string | null } = {},
 ): boolean {
   const now = opts.now ?? new Date();
-  if (dayWorkType(day) === "virtual") {
+  const card = countingSystemForDay(day);
+  if (card === "acolad-virtual") {
     if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
       return Boolean(day.startedAt);
     }
     return estimateVirtualDayEarnings(day, { now, timeZone: opts.timeZone }) > 0;
+  }
+  if (card === "acolad-onsite") {
+    return (
+      estimateAcoladOnsiteDayEarnings(day, { now, timeZone: opts.timeZone }) > 0
+    );
   }
   if (day.flyIn || day.flyOut) {
     return Math.max(0, Number(rates.travelRate) || 0) > 0;
@@ -267,7 +345,10 @@ export function billableInvoicePayers(
   return (["acolad", "tony"] as const).filter((p) => found.has(p));
 }
 
-/** Approx $ for one day — virtual card, travel flat rate, or hour-tier / override. */
+/**
+ * Approx $ for one day. Routes to exactly one card:
+ * Acolad virtual, Acolad onsite, or Tony Robbins onsite tiers.
+ */
 export function estimateDayEarnings(
   day: EventDay,
   rates: InvoiceRates,
@@ -277,11 +358,18 @@ export function estimateDayEarnings(
   } = {},
 ): number {
   const now = opts.now ?? new Date();
-  if (dayWorkType(day) === "virtual") {
+  const card = countingSystemForDay(day);
+  if (card === "acolad-virtual") {
     if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
       return day.startedAt ? day.invoiceRate : 0;
     }
     return estimateVirtualDayEarnings(day, { now, timeZone: opts.timeZone });
+  }
+  if (card === "acolad-onsite") {
+    return estimateAcoladOnsiteDayEarnings(day, {
+      now,
+      timeZone: opts.timeZone,
+    });
   }
   const travelRate = Math.max(0, Number(rates.travelRate) || 0);
   if (day.flyIn || day.flyOut) return travelRate;
@@ -308,8 +396,10 @@ function dayWorkMs(day: EventDay, now: Date, timeZone?: string | null): number {
 
 /**
  * Build invoice rows like the sample:
- * - one combined Travel days row for fly-in/out days
- * - one row per worked day (hours in description, flat day rate)
+ * - Tony: one combined Travel days row for fly-in/out days
+ * - Acolad onsite: per-day travel bands or work-card totals
+ * - Virtual: Acolad virtual card
+ * - one row per worked day
  * - expense rows
  */
 export function buildInvoiceDoc(
@@ -346,8 +436,10 @@ export function buildInvoiceDoc(
       return ak.localeCompare(bk);
     });
 
+  // Tony travel stays one combined flat-rate row. Acolad travel uses per-day bands.
   const travelDays = days.filter(
-    (d) => dayWorkType(d) !== "virtual" && (d.flyIn || d.flyOut),
+    (d) =>
+      countingSystemForDay(d) === "tony-onsite" && (d.flyIn || d.flyOut),
   );
   if (travelDays.length > 0 && travelRate > 0) {
     const labels = travelDays.map((d) =>
@@ -366,7 +458,8 @@ export function buildInvoiceDoc(
 
   for (const day of days) {
     const ms = dayWorkMs(day, now, tz);
-    if (dayWorkType(day) === "virtual") {
+    const card = countingSystemForDay(day);
+    if (card === "acolad-virtual") {
       const virtualPay =
         typeof day.invoiceRate === "number" && day.invoiceRate >= 0
           ? day.startedAt
@@ -388,7 +481,28 @@ export function buildInvoiceDoc(
       });
       continue;
     }
-    // Travel days are billed as the flat travel row (sample layout).
+    if (card === "acolad-onsite") {
+      const pay = estimateAcoladOnsiteDayEarnings(day, { now, timeZone: tz });
+      if (pay <= 0) continue;
+      const travelOnly = isAcoladTravelOnlyDay(day);
+      lines.push({
+        id: travelOnly ? `travel_${day.id}` : `work_${day.id}`,
+        dateLabel: monthDayLabel(day.calendarDate, day.startedAt),
+        description: travelOnly
+          ? ms > 0
+            ? `Travel · ${formatInvoiceDuration(ms)}`
+            : "Travel"
+          : ms > 0
+            ? formatInvoiceDuration(ms)
+            : "Onsite",
+        hoursLabel: "",
+        rate: pay,
+        total: pay,
+        kind: travelOnly ? "travel" : "work",
+      });
+      continue;
+    }
+    // Tony travel days are billed as the flat travel row (sample layout).
     if (day.flyIn || day.flyOut) continue;
     if (ms <= 0) continue;
     const rate =

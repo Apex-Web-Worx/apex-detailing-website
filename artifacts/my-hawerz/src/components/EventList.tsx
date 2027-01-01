@@ -10,8 +10,11 @@ import {
   type HourEvent,
 } from "@/lib/hours";
 import {
-  estimateEventEarnings,
+  estimateAcoladOnsiteEventEarnings,
+  estimateTonyOnsiteEventEarnings,
   formatMoneyShort,
+  ONSITE_T_LABEL,
+  ONSITE_X_LABEL,
   type InvoiceRates,
 } from "@/lib/invoice";
 import { estimateVirtualEventEarnings } from "@/lib/virtualRates";
@@ -43,7 +46,11 @@ function EventRow({
     event.workplaceAddress?.split(",")[0]?.trim() ||
     (event.workplaceName !== "Workplace" ? event.workplaceName : null);
   const confirming = confirmId === event.id;
-  const earnings = estimateEventEarnings(event, rates, {
+  const earnings = estimateTonyOnsiteEventEarnings(event, rates, {
+    now,
+    timeZone: event.workplaceTimeZone,
+  });
+  const acoladOnsite = estimateAcoladOnsiteEventEarnings(event, {
     now,
     timeZone: event.workplaceTimeZone,
   });
@@ -51,7 +58,8 @@ function EventRow({
     now,
     timeZone: event.workplaceTimeZone,
   });
-  const showApprox = split.totalMs > 0;
+  const showApprox = earnings.total > 0;
+  const showAcoladOnsite = acoladOnsite.total > 0;
   const showVirtual = virtual.total > 0;
 
   return (
@@ -111,7 +119,17 @@ function EventRow({
                 <>
                   <span className="text-[var(--muted)]"> · </span>
                   <span className="font-semibold text-[var(--day)]">
-                    ~{formatMoneyShort(earnings.total, earnings.currency)}
+                    {ONSITE_T_LABEL} ~
+                    {formatMoneyShort(earnings.total, earnings.currency)}
+                  </span>
+                </>
+              ) : null}
+              {showAcoladOnsite ? (
+                <>
+                  <span className="text-[var(--muted)]"> · </span>
+                  <span className="font-semibold text-[var(--day)]">
+                    {ONSITE_X_LABEL} ~
+                    {formatMoneyShort(acoladOnsite.total, acoladOnsite.currency)}
                   </span>
                 </>
               ) : null}

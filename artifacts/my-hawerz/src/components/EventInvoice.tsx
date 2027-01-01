@@ -41,6 +41,8 @@ import {
   OpenSpreadsheetLink,
   SpreadsheetLinkField,
 } from "@/components/SpreadsheetLinkField";
+import { ACOLAD_ONSITE_RATES } from "@/lib/acoladOnsiteRates";
+import { VIRTUAL_RATES } from "@/lib/virtualRates";
 import type { DayPayer } from "@/lib/hours";
 import {
   invoiceLogoAssets,
@@ -763,6 +765,58 @@ export function EventInvoice({
           })}
         </div>
       </fieldset>
+
+      {selectedPayer === "acolad" ? (
+        <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 p-3">
+          <p className="text-[11px] font-semibold tracking-[0.14em] text-[var(--muted)]">
+            onsite - x
+          </p>
+          <p className="text-[11px] leading-snug text-[var(--muted)]">
+            Onsite days use the Acolad onsite card. Virtual days stay on the
+            existing virtual card. Tony Robbins fields below stay the onsite
+            tiers for Tony days.
+          </p>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+            <dt className="text-[var(--muted)]">Weekday full day (8h)</dt>
+            <dd className="text-right font-semibold tabular-nums">
+              {formatMoney(ACOLAD_ONSITE_RATES.weekdayFullDay)}
+            </dd>
+            <dt className="text-[var(--muted)]">Weekday OT / night</dt>
+            <dd className="text-right font-semibold tabular-nums">
+              {formatMoney(ACOLAD_ONSITE_RATES.weekdayOtPerHour)}/h
+            </dd>
+            <dt className="text-[var(--muted)]">Weekend / holiday</dt>
+            <dd className="text-right font-semibold tabular-nums">
+              {formatMoney(ACOLAD_ONSITE_RATES.weekendFullDay)}
+            </dd>
+            <dt className="text-[var(--muted)]">Weekend OT</dt>
+            <dd className="text-right font-semibold tabular-nums">
+              {formatMoney(ACOLAD_ONSITE_RATES.weekendOtPerHour)}/h
+            </dd>
+            <dt className="text-[var(--muted)]">Weekday travel ≤8h</dt>
+            <dd className="text-right font-semibold tabular-nums">
+              {formatMoney(ACOLAD_ONSITE_RATES.weekdayTravelUpTo8)}
+            </dd>
+            <dt className="text-[var(--muted)]">Weekday travel 8–12h</dt>
+            <dd className="text-right font-semibold tabular-nums">
+              {formatMoney(ACOLAD_ONSITE_RATES.weekdayTravelOver8To12)}
+            </dd>
+            <dt className="text-[var(--muted)]">Weekday travel &gt;12h</dt>
+            <dd className="text-right font-semibold tabular-nums">
+              {formatMoney(ACOLAD_ONSITE_RATES.weekdayTravelOver12)}
+            </dd>
+            <dt className="text-[var(--muted)]">Weekend travel</dt>
+            <dd className="text-right font-semibold tabular-nums">
+              {formatMoney(ACOLAD_ONSITE_RATES.weekendTravelUpTo8)}
+            </dd>
+            <dt className="text-[var(--muted)]">Virtual weekday ½ / full</dt>
+            <dd className="text-right font-semibold tabular-nums">
+              {formatMoney(VIRTUAL_RATES.weekdayHalfDay)} /{" "}
+              {formatMoney(VIRTUAL_RATES.weekdayFullDay)}
+            </dd>
+          </dl>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1 text-xs">
