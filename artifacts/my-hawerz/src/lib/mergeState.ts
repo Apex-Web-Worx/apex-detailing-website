@@ -444,7 +444,7 @@ function pickEventTypes(local: HourEvent, cloud: HourEvent): Pick<
   };
   if (cm > lm) return from(cloud, local);
   if (lm > cm) return from(local, cloud);
-  if (cm > 0) return from(cloud, local);
+  if (lm > 0 || cm > 0) return from(local, cloud);
   return from(local, cloud);
 }
 
