@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { Download, Plus, Trash2 } from "lucide-react";
 import { useAdmin } from "../context";
@@ -354,7 +354,6 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState("Invoice preview");
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceRow | null>(null);
-  const previewFrameRef = useRef<HTMLIFrameElement | null>(null);
   const [nextNumber, setNextNumber] = useState("20");
 
   const load = useCallback(async () => {
@@ -543,14 +542,45 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   };
 
   const printPreview = () => {
-    const frame = previewFrameRef.current;
-    const win = frame?.contentWindow;
-    if (!win) {
+    if (!previewHtml) {
       setError("Could not print this invoice");
       return;
     }
-    win.focus();
-    win.print();
+    const runPrint = (win: Window) => {
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        setError("Print did not open. Use the browser print menu on the invoice page.");
+      }
+    };
+    const printWin = window.open("", "_blank");
+    if (printWin) {
+      printWin.document.open();
+      printWin.document.write(previewHtml);
+      printWin.document.close();
+      const start = () => runPrint(printWin);
+      if (printWin.document.readyState === "complete") start();
+      else printWin.addEventListener("load", start);
+      window.setTimeout(start, 250);
+      return;
+    }
+    const frame = document.createElement("iframe");
+    frame.setAttribute("title", "Print invoice");
+    frame.style.cssText =
+      "position:fixed;inset:0;width:100%;height:100%;border:0;z-index:80;background:#fff;";
+    frame.srcdoc = previewHtml;
+    frame.onload = () => {
+      const win = frame.contentWindow;
+      if (!win) {
+        setError("Could not print this invoice");
+        frame.remove();
+        return;
+      }
+      runPrint(win);
+      window.setTimeout(() => frame.remove(), 1500);
+    };
+    document.body.appendChild(frame);
   };
 
   const sharePreview = async () => {
@@ -952,7 +982,6 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
             </div>
           </div>
           <iframe
-            ref={previewFrameRef}
             title={previewTitle}
             srcDoc={previewHtml}
             className="flex-1 w-full bg-white"

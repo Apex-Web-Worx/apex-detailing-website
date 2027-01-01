@@ -109,8 +109,10 @@ export function formatInvoiceHtml(
     .lines-mobile { display: none; }
     .account { overflow-wrap: anywhere; word-break: break-word; }
     @media print {
-      body { margin: 12mm; }
+      body { margin: 12mm; background: #fff; }
       .thanks { margin-top: 28px; }
+      .table-wrap { display: block !important; }
+      .lines-mobile { display: none !important; }
     }
     @media (max-width: 640px) {
       body { margin: 14px; padding-bottom: 24px; }
