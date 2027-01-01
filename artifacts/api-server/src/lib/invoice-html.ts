@@ -40,12 +40,23 @@ export function formatInvoiceHtml(
   const rows = doc.lines
     .map(
       (l) => `<tr>
-        <td>${escapeHtml(l.dateLabel)}</td>
+        <td class="date">${escapeHtml(l.dateLabel)}</td>
         <td>${escapeHtml(l.description)}</td>
-        <td class="num">${escapeHtml(l.hoursLabel)}</td>
+        <td class="num hours">${escapeHtml(l.hoursLabel)}</td>
         <td class="num">${money(l.rateCents)}</td>
         <td class="num total">${money(l.totalCents)}</td>
       </tr>`,
+    )
+    .join("");
+  const mobileLines = doc.lines
+    .map(
+      (l) => `<div class="line">
+        <div>
+          <div class="line-desc">${escapeHtml(l.description)}</div>
+          <div class="line-date">${escapeHtml(l.dateLabel)}${l.hoursLabel ? ` · ${escapeHtml(l.hoursLabel)}` : ""}</div>
+        </div>
+        <div class="line-total">${money(l.totalCents)}</div>
+      </div>`,
     )
     .join("");
   const from = [
@@ -95,14 +106,25 @@ export function formatInvoiceHtml(
     .grand .label { background: #e6e2d8; border: 1px solid #c9c9c9; padding: 10px 22px; font-weight: 700; }
     .grand .value { background: #8fad4f; border: 1px solid #c9c9c9; border-left: none; padding: 10px 16px; font-weight: 700; }
     .thanks { margin-top: 48px; text-align: center; font-size: 26px; font-weight: 800; letter-spacing: 0.08em; }
+    .lines-mobile { display: none; }
+    .account { overflow-wrap: anywhere; word-break: break-word; }
     @media (max-width: 640px) {
-      body { margin: 14px; }
+      body { margin: 14px; padding-bottom: 24px; }
       .brand img.apex { width: 64px; height: 74px; }
       .certs img { height: 48px; }
       .certs { margin-left: 0; width: 100%; }
       .top { flex-direction: column; gap: 12px; }
       .meta { text-align: left; min-width: 0; }
-      th, td { padding: 7px 8px; font-size: 12px; }
+      .table-wrap { display: none; }
+      .lines-mobile { display: block; border: 1px solid #c9c9c9; }
+      .line { display: flex; justify-content: space-between; gap: 12px; padding: 10px; border-bottom: 1px solid #e5e5e5; }
+      .line:last-child { border-bottom: none; }
+      .line-desc { font-size: 14px; font-weight: 600; }
+      .line-date { font-size: 12px; color: #666; margin-top: 2px; }
+      .line-total { font-weight: 700; white-space: nowrap; }
+      .footer { flex-direction: column; }
+      .grand { width: 100%; }
+      .grand .label, .grand .value { flex: 1; text-align: center; }
       .thanks { margin-top: 32px; font-size: 22px; }
     }
   </style>
@@ -137,8 +159,9 @@ export function formatInvoiceHtml(
     <tbody>${rows}</tbody>
   </table>
   </div>
+  <div class="lines-mobile">${mobileLines}</div>
   <div class="footer">
-    <div>${doc.accountInfo ? `Account information: ${escapeHtml(doc.accountInfo)}` : ""}</div>
+    <div class="account">${doc.accountInfo ? `Account information: ${escapeHtml(doc.accountInfo)}` : ""}</div>
     <div class="grand"><div class="label">TOTAL</div><div class="value">${money(doc.grandTotalCents)}</div></div>
   </div>
   <div class="thanks">THANK YOU</div>

@@ -258,13 +258,18 @@ function InvoiceClientList({ token }: { token: string }) {
           {filtered.map((c) => (
             <Link key={c.id} href={`/admin/invoices/${c.id}`} className="block">
               <AdminCard className="p-4 min-h-16">
-                <p className="font-semibold text-white break-words">{c.label}</p>
-                <p className="text-sm text-[#9CA3AF] truncate">
-                  {[c.phone, c.email].filter(Boolean).join(" · ") || "Open to add charges"}
-                </p>
-                {c.sheetsWebhook ? (
-                  <p className="text-xs text-[#23B9FF] mt-1">Own Google Sheet webhook</p>
-                ) : null}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-white break-words">{c.label}</p>
+                    <p className="text-sm text-[#9CA3AF] truncate">
+                      {[c.phone, c.email].filter(Boolean).join(" · ") || "Open to add charges"}
+                    </p>
+                    {c.sheetsWebhook ? (
+                      <p className="text-xs text-[#23B9FF] mt-1">Own Google Sheet webhook</p>
+                    ) : null}
+                  </div>
+                  <span className="text-[#9CA3AF] text-lg leading-none" aria-hidden="true">›</span>
+                </div>
               </AdminCard>
             </Link>
           ))}
@@ -272,8 +277,9 @@ function InvoiceClientList({ token }: { token: string }) {
       )}
 
       <details className="rounded-2xl border border-white/10 bg-[#111111] p-4">
-        <summary className="min-h-12 flex items-center cursor-pointer text-sm font-semibold text-white touch-manipulation">
-          Google Sheets setup
+        <summary className="min-h-12 flex items-center justify-between gap-3 cursor-pointer text-sm font-semibold text-white touch-manipulation">
+          <span>Google Sheets setup</span>
+          <span className="text-[#9CA3AF]" aria-hidden="true">›</span>
         </summary>
         <div className="mt-3 space-y-3">
           <ol className="text-xs text-[#9CA3AF] list-decimal pl-4 space-y-1">
@@ -343,6 +349,8 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [previewTitle, setPreviewTitle] = useState("Invoice preview");
 
   const load = useCallback(async () => {
     const data = await adminJson<{
@@ -496,9 +504,8 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
       return;
     }
     const html = await res.text();
-    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank", "noopener,noreferrer");
+    setPreviewTitle(`Invoice #${inv.invoiceNo}`);
+    setPreviewHtml(html);
   };
 
   const download = async (inv: InvoiceRow) => {
@@ -562,7 +569,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   }
 
   return (
-    <div className="space-y-4 pb-2">
+    <div className={`space-y-4 ${lines.length > 0 ? "pb-36 sm:pb-2" : "pb-2"}`}>
       <Link href="/admin/invoices" className="inline-flex min-h-11 items-center text-sm text-[#9CA3AF] hover:text-white">
         ← Invoices
       </Link>
@@ -570,41 +577,6 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
         <h2 className="text-xl sm:text-2xl font-bold break-words">{client.label}</h2>
         <p className="text-sm text-[#9CA3AF] whitespace-pre-wrap mt-1">{client.billTo}</p>
       </div>
-
-      <AdminCard hover={false} className="p-4 space-y-3">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">Add charge line</p>
-        <form onSubmit={addLine} className="grid grid-cols-1 gap-3">
-          <input
-            className={`${fieldClass} min-h-12`}
-            placeholder="e.g. Range Rover - full detailing"
-            value={desc}
-            onChange={(e) => setDesc(e.target.value)}
-            required
-          />
-          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
-            <input
-              className={`${fieldClass} min-h-12`}
-              placeholder="Price, e.g. 500"
-              inputMode="decimal"
-              value={rate}
-              onChange={(e) => setRate(e.target.value)}
-              required
-            />
-            <label className="block">
-              <span className="sr-only">Work date</span>
-              <input
-                type="date"
-                className={`${fieldClass} min-h-12 [color-scheme:dark]`}
-                value={dateLabel}
-                onChange={(e) => setDateLabel(e.target.value)}
-              />
-            </label>
-          </div>
-          <PrimaryButton type="submit" disabled={busy} className="w-full min-h-12">
-            <Plus className="w-4 h-4" /> Add line
-          </PrimaryButton>
-        </form>
-      </AdminCard>
 
       <AdminCard hover={false} className="p-4 space-y-3">
         <div className="flex items-center justify-between gap-3">
@@ -654,14 +626,14 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
         </label>
         <PrimaryButton
           type="button"
-          className="w-full min-h-12"
+          className="hidden sm:inline-flex w-full min-h-12"
           disabled={busy || lines.length === 0}
           onClick={() => void createInvoice()}
         >
           Create invoice
         </PrimaryButton>
         {error && (
-          <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm">
+          <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm break-words">
             {error}
           </div>
         )}
@@ -670,6 +642,41 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
             {note}
           </div>
         )}
+      </AdminCard>
+
+      <AdminCard hover={false} className="p-4 space-y-3">
+        <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">Add charge line</p>
+        <form onSubmit={addLine} className="grid grid-cols-1 gap-3">
+          <input
+            className={`${fieldClass} min-h-12`}
+            placeholder="e.g. Range Rover - full detailing"
+            value={desc}
+            onChange={(e) => setDesc(e.target.value)}
+            required
+          />
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
+            <input
+              className={`${fieldClass} min-h-12`}
+              placeholder="Price, e.g. 500"
+              inputMode="decimal"
+              value={rate}
+              onChange={(e) => setRate(e.target.value)}
+              required
+            />
+            <label className="block">
+              <span className="sr-only">Work date</span>
+              <input
+                type="date"
+                className={`${fieldClass} min-h-12 [color-scheme:dark]`}
+                value={dateLabel}
+                onChange={(e) => setDateLabel(e.target.value)}
+              />
+            </label>
+          </div>
+          <PrimaryButton type="submit" disabled={busy} className="w-full min-h-12">
+            <Plus className="w-4 h-4" /> Add line
+          </PrimaryButton>
+        </form>
       </AdminCard>
 
       <AdminCard hover={false} className="p-4 space-y-3">
@@ -688,25 +695,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
                 <p className="text-xs text-[#9CA3AF]">
                   {money(inv.grandTotalCents)}
                 </p>
-                <p className="text-xs text-[#9CA3AF] break-all">{inv.filename}</p>
-                {inv.sheetUrl ? (
-                  <a
-                    href={inv.sheetUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex min-h-11 items-center text-xs text-[#23B9FF]"
-                  >
-                    Open Google Sheet tab
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    className="inline-flex min-h-11 items-center text-xs text-[#23B9FF] touch-manipulation"
-                    onClick={() => void sendToSheet(inv)}
-                  >
-                    Send to Google Sheet
-                  </button>
-                )}
+                <p className="hidden sm:block text-xs text-[#9CA3AF] break-all">{inv.filename}</p>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <GhostButton type="button" className="w-full min-h-12" onClick={() => void preview(inv)}>
@@ -715,6 +704,24 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
                 <GhostButton type="button" className="w-full min-h-12" onClick={() => void download(inv)}>
                   <Download className="w-4 h-4" /> Excel
                 </GhostButton>
+                {inv.sheetUrl ? (
+                  <a
+                    href={inv.sheetUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="col-span-2 min-h-12 rounded-xl border border-white/10 inline-flex items-center justify-center text-sm text-[#23B9FF]"
+                  >
+                    Open Google Sheet tab
+                  </a>
+                ) : (
+                  <GhostButton
+                    type="button"
+                    className="col-span-2 w-full min-h-12"
+                    onClick={() => void sendToSheet(inv)}
+                  >
+                    Send to Google Sheet
+                  </GhostButton>
+                )}
                 <button
                   type="button"
                   className="col-span-2 min-h-12 rounded-xl border border-red-500/30 bg-red-500/10 text-sm font-medium text-red-300 touch-manipulation disabled:opacity-40"
@@ -730,8 +737,9 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
       </AdminCard>
 
       <details className="rounded-2xl border border-white/10 bg-[#111111] p-4">
-        <summary className="min-h-12 flex items-center cursor-pointer text-sm font-semibold text-white touch-manipulation">
-          Edit client
+        <summary className="min-h-12 flex items-center justify-between gap-3 cursor-pointer text-sm font-semibold text-white touch-manipulation">
+          <span>Edit client</span>
+          <span className="text-[#9CA3AF]" aria-hidden="true">›</span>
         </summary>
         <form onSubmit={saveClient} className="mt-3 grid grid-cols-1 gap-3">
           <input
@@ -778,6 +786,35 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
           </PrimaryButton>
         </form>
       </details>
+
+      {lines.length > 0 ? (
+        <div className="sm:hidden fixed inset-x-0 z-30 px-3 bottom-[calc(4.25rem+env(safe-area-inset-bottom))]">
+          <PrimaryButton
+            type="button"
+            className="w-full min-h-12 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+            disabled={busy}
+            onClick={() => void createInvoice()}
+          >
+            Create invoice · {money(draftTotal)}
+          </PrimaryButton>
+        </div>
+      ) : null}
+
+      {previewHtml ? (
+        <div className="fixed inset-0 z-50 bg-black flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+          <div className="flex items-center justify-between gap-3 px-3 py-2 border-b border-white/10 bg-[#0B0B0B]">
+            <p className="text-sm font-semibold text-white truncate">{previewTitle}</p>
+            <button
+              type="button"
+              className="min-h-11 px-4 rounded-xl border border-white/10 text-sm text-white touch-manipulation"
+              onClick={() => setPreviewHtml(null)}
+            >
+              Close
+            </button>
+          </div>
+          <iframe title={previewTitle} srcDoc={previewHtml} className="flex-1 w-full bg-white" />
+        </div>
+      ) : null}
     </div>
   );
 }
