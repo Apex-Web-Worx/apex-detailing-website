@@ -354,6 +354,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState("Invoice preview");
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceRow | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
   const [nextNumber, setNextNumber] = useState("20");
 
   const load = useCallback(async () => {
@@ -538,7 +539,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
 
   const closePreview = () => {
     document.body.classList.remove("printing-invoice");
-    document.getElementById("invoice-print-root")?.remove();
+    setPrintOpen(false);
     setPreviewHtml(null);
     setPreviewInvoice(null);
   };
@@ -548,32 +549,21 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
       setError("Could not print this invoice");
       return;
     }
-    document.getElementById("invoice-print-root")?.remove();
-    const parsed = new DOMParser().parseFromString(previewHtml, "text/html");
-    const root = document.createElement("div");
-    root.id = "invoice-print-root";
-    const style = document.createElement("style");
-    style.textContent = parsed.querySelector("style")?.textContent || "";
-    root.appendChild(style);
-    const sheet = document.createElement("div");
-    sheet.className = "invoice-print-sheet";
-    sheet.innerHTML = parsed.body.innerHTML;
-    root.appendChild(sheet);
-    document.body.appendChild(root);
-    document.body.classList.add("printing-invoice");
+    setPrintOpen(true);
+  };
 
+  const printNow = () => {
+    document.body.classList.add("printing-invoice");
     const cleanup = () => {
       document.body.classList.remove("printing-invoice");
-      root.remove();
       window.removeEventListener("afterprint", cleanup);
     };
     window.addEventListener("afterprint", cleanup);
-
     try {
       window.print();
     } catch {
       cleanup();
-      setError("Could not print this invoice");
+      setError("Print did not open. Tap Share, then print from your phone.");
     }
   };
 
@@ -936,7 +926,17 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
         </div>
       ) : null}
 
-      {previewHtml ? (
+      {previewHtml && printOpen ? (
+        <InvoicePrintScreen
+          html={previewHtml}
+          title={previewTitle}
+          onClose={() => setPrintOpen(false)}
+          onPrint={printNow}
+          onShare={() => void sharePreview()}
+        />
+      ) : null}
+
+      {previewHtml && !printOpen ? (
         <div className="fixed inset-0 z-50 bg-black flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
           <div className="border-b border-white/10 bg-[#0B0B0B] px-3 py-2 space-y-2">
             <div className="flex items-center justify-between gap-3">
@@ -982,6 +982,67 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
           />
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function InvoicePrintScreen({
+  html,
+  title,
+  onClose,
+  onPrint,
+  onShare,
+}: {
+  html: string;
+  title: string;
+  onClose: () => void;
+  onPrint: () => void;
+  onShare: () => void;
+}) {
+  const parsed = useMemo(() => new DOMParser().parseFromString(html, "text/html"), [html]);
+  const css = parsed.querySelector("style")?.textContent || "";
+  const body = parsed.body.innerHTML;
+  return (
+    <div
+      id="invoice-print-root"
+      className="fixed inset-0 z-[90] bg-white text-[#1a1a1a] flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+    >
+      <style>{css}</style>
+      <div className="invoice-print-toolbar px-3 py-2 border-b border-black/10 bg-white space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-semibold truncate">{title}</p>
+          <button
+            type="button"
+            className="min-h-11 px-3 rounded-xl border border-black/10 text-sm font-semibold touch-manipulation"
+            onClick={onClose}
+          >
+            Close
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className="min-h-12 rounded-xl bg-[#FF2AD4] text-sm font-semibold text-white touch-manipulation"
+            onClick={onPrint}
+          >
+            Print now
+          </button>
+          <button
+            type="button"
+            className="min-h-12 rounded-xl border border-black/10 text-sm font-semibold touch-manipulation"
+            onClick={onShare}
+          >
+            Share
+          </button>
+        </div>
+      </div>
+      <div
+        className="invoice-print-sheet flex-1 overflow-auto"
+        dangerouslySetInnerHTML={{ __html: body }}
+      />
+      <p className="invoice-print-toolbar px-3 py-2 text-xs text-[#666] border-t border-black/10">
+        If the print sheet does not open, tap Share and print from your phone.
+      </p>
     </div>
   );
 }
