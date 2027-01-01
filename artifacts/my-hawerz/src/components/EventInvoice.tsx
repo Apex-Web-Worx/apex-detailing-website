@@ -11,13 +11,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   billableInvoicePayers,
   buildInvoiceDoc,
-  buildSheetsInvoicePayload,
+  buildSheetsMonthPayloads,
   downloadInvoiceHtml,
   formatInvoiceText,
   formatMoney,
   openInvoicePrintWindow,
   type InvoiceExpense,
 } from "@/lib/invoice";
+import { sheetsExportStatusMessage } from "@/lib/sheetsMonthTab";
 import {
   ACOLAD_CLIENT_ID,
   ACOLAD_INVOICE_CLIENT,
@@ -243,36 +244,71 @@ export function EventInvoice({
     setOver14Rate(String(rates.over14));
   };
 
+  const invoiceRatesForDoc = {
+    dayRate: Number(dayRate) || 0,
+    travelRate: Number(travelRate) || 0,
+    under10Rate: Number(under10Rate) || 0,
+    over10Rate: Number(dayRate) || 0,
+    over14Rate: Number(over14Rate) || 0,
+  };
+  const invoiceMetaForDoc = {
+    accountInfo,
+    eventName: event.name,
+    fromName,
+    fromAddress,
+    phone,
+    taxId,
+    billTo,
+    invoiceNo: Number(invoiceNo) || 1,
+    clientLabel,
+    logoStyle,
+  };
+  const invoiceOptsForDoc = {
+    now,
+    timeZone,
+    expenses:
+      !selectedPayer || selectedPayer === expensePayer ? expenses : [],
+    payer: selectedPayer,
+  };
+
   const doc = useMemo(
     () =>
       buildInvoiceDoc(
         event,
-        {
-          dayRate: Number(dayRate) || 0,
-          travelRate: Number(travelRate) || 0,
-          under10Rate: Number(under10Rate) || 0,
-          over10Rate: Number(dayRate) || 0,
-          over14Rate: Number(over14Rate) || 0,
-        },
-        {
-          accountInfo,
-          eventName: event.name,
-          fromName,
-          fromAddress,
-          phone,
-          taxId,
-          billTo,
-          invoiceNo: Number(invoiceNo) || 1,
-          clientLabel,
-          logoStyle,
-        },
-        {
-          now,
-          timeZone,
-          expenses:
-            !selectedPayer || selectedPayer === expensePayer ? expenses : [],
-          payer: selectedPayer,
-        },
+        invoiceRatesForDoc,
+        invoiceMetaForDoc,
+        invoiceOptsForDoc,
+      ),
+    [
+      event,
+      dayRate,
+      travelRate,
+      under10Rate,
+      over14Rate,
+      accountInfo,
+      fromName,
+      fromAddress,
+      phone,
+      taxId,
+      billTo,
+      invoiceNo,
+      clientLabel,
+      logoStyle,
+      now,
+      timeZone,
+      expenses,
+      selectedPayer,
+      expensePayer,
+    ],
+  );
+
+  const monthPayloads = useMemo(
+    () =>
+      buildSheetsMonthPayloads(
+        event,
+        invoiceRatesForDoc,
+        invoiceMetaForDoc,
+        invoiceOptsForDoc,
       ),
     [
       event,
@@ -474,63 +510,89 @@ export function EventInvoice({
       setSheetMsg("Paste your Apps Script webhook in Settings or above first");
       return;
     }
-    if (doc.lines.length === 0) return;
+    if (monthPayloads.length === 0) return;
     setSheetBusy(true);
     setSheetMsg(null);
     persistRates();
     try {
-      const res = await fetch("/api/sheets-invoice", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          webhookUrl: url,
-          invoice: buildSheetsInvoicePayload(doc),
-        }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        error?: string;
-        hint?: string;
-        status?: number;
-        message?: string;
-        tabName?: string;
+      const written: Array<{
+        tabName: string;
         sheetUrl?: string | null;
         logoSent?: boolean;
         logoInserted?: boolean | null;
         scriptVersion?: number | null;
-      };
-      if (!res.ok || !body.ok) {
-        const upstreamHint =
-          body.hint === "redeploy_webapp_anyone"
-            ? "Redeploy Apps Script web app with access Anyone (Execute as Me)"
-            : body.hint === "redeploy_webapp_copy_url"
-              ? "Redeploy the web app and paste the new /exec URL into hawerz"
-              : body.hint === "check_apps_script_executions"
-                ? body.message
-                  ? `Apps Script error: ${body.message}`
-                  : "Open Apps Script → Executions for the script error"
-                : null;
-        setSheetMsg(
-          body.error === "webhook_invalid"
-            ? "Webhook must be a Google Apps Script web-app /exec URL"
-            : body.error === "identity_required"
-              ? "Sign in to Cursor first (Settings → Cloud sync)"
-              : body.error === "sheets_upstream"
-                ? upstreamHint ||
-                  `Sheets failed upstream${
-                    body.status ? ` (HTTP ${body.status})` : ""
-                  } — check Apps Script deploy (Anyone + /exec URL)`
-                : body.error === "sheets_script_error"
+        mode?: string | null;
+        supportsAppend?: boolean;
+      }> = [];
+      for (const payload of monthPayloads) {
+        const res = await fetch("/api/sheets-invoice", {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            webhookUrl: url,
+            invoice: payload,
+          }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          hint?: string;
+          status?: number;
+          message?: string;
+          tabName?: string;
+          sheetUrl?: string | null;
+          logoSent?: boolean;
+          logoInserted?: boolean | null;
+          scriptVersion?: number | null;
+          mode?: string | null;
+          supportsAppend?: boolean;
+        };
+        if (!res.ok || !body.ok) {
+          const upstreamHint =
+            body.hint === "redeploy_webapp_anyone"
+              ? "Redeploy Apps Script web app with access Anyone (Execute as Me)"
+              : body.hint === "redeploy_webapp_copy_url"
+                ? "Redeploy the web app and paste the new /exec URL into hawerz"
+                : body.hint === "check_apps_script_executions"
+                  ? body.message
+                    ? `Apps Script error: ${body.message}`
+                    : "Open Apps Script → Executions for the script error"
+                  : null;
+          setSheetMsg(
+            body.error === "webhook_invalid"
+              ? "Webhook must be a Google Apps Script web-app /exec URL"
+              : body.error === "identity_required"
+                ? "Sign in to Cursor first (Settings → Cloud sync)"
+                : body.error === "sheets_upstream"
                   ? upstreamHint ||
-                    "Apps Script ran but returned an error — check Executions"
-                  : body.error === "sheets_unreachable"
-                    ? "Could not reach Google Sheets bridge"
-                    : `Sheets export failed (${body.error || res.status})`,
-        );
-        return;
+                    `Sheets failed upstream${
+                      body.status ? ` (HTTP ${body.status})` : ""
+                    } — check Apps Script deploy (Anyone + /exec URL)`
+                  : body.error === "sheets_script_error"
+                    ? upstreamHint ||
+                      "Apps Script ran but returned an error — check Executions"
+                    : body.error === "sheets_unreachable"
+                      ? "Could not reach Google Sheets bridge"
+                      : `Sheets export failed (${body.error || res.status})`,
+          );
+          return;
+        }
+        written.push({
+          tabName: body.tabName || payload.tabName,
+          sheetUrl: body.sheetUrl,
+          logoSent: body.logoSent,
+          logoInserted: body.logoInserted,
+          scriptVersion: body.scriptVersion,
+          mode: body.mode,
+          supportsAppend: body.supportsAppend,
+        });
       }
-      const nextNo = Math.max(1, Math.floor(Number(invoiceNo) || 1) + 1);
+      const nextNo =
+        Math.max(1, Math.floor(Number(invoiceNo) || 1) + written.length);
       setInvoiceNo(String(nextNo));
       onChangeSettings({
         ...(isRobbinsInvoiceClient(webhookClient)
@@ -547,26 +609,42 @@ export function EventInvoice({
         invoiceActiveClientId: activeClientId,
         invoiceAccountInfo: accountInfo.trim(),
       });
+      const first = written[0]!;
       const logoHint =
-        body.logoSent === true && body.logoInserted === false
+        first.logoSent === true && first.logoInserted === false
           ? " — logo missing: paste latest hawerz-invoice-sheets.gs and Redeploy the web app"
-          : body.logoSent === true && body.logoInserted === true
+          : first.logoSent === true && first.logoInserted === true
             ? " — logo OK"
-            : body.logoSent === true &&
-                (body.scriptVersion == null || body.scriptVersion < 3)
+            : first.logoSent === true &&
+                (first.scriptVersion == null || first.scriptVersion < 3)
               ? " — logo missing: Redeploy Apps Script (Deploy → Manage deployments → Edit → New version)"
               : "";
-      setSheetMsg(
-        body.sheetUrl
-          ? `Added tab “${body.tabName || doc.sheetTabName}” — open sheet${logoHint}`
-          : `Added tab “${body.tabName || doc.sheetTabName}” to your workbook${logoHint}`,
+      const oldScript = written.find(
+        (row) =>
+          !sheetsExportStatusMessage({
+            tabName: row.tabName,
+            eventName: doc.eventName,
+            mode: row.mode,
+            scriptVersion: row.scriptVersion,
+            supportsAppend: row.supportsAppend,
+          }).appendConfirmed,
       );
-      if (body.sheetUrl) {
+      const status = sheetsExportStatusMessage({
+        tabName: first.tabName,
+        eventName: doc.eventName,
+        mode: oldScript ? null : first.mode,
+        scriptVersion: oldScript ? oldScript.scriptVersion : first.scriptVersion,
+        supportsAppend: oldScript ? false : first.supportsAppend,
+        sheetUrl: first.sheetUrl,
+        extraTabs: written.slice(1).map((row) => row.tabName),
+      });
+      setSheetMsg(`${status.text}${status.appendConfirmed ? logoHint : ""}`);
+      if (status.appendConfirmed && first.sheetUrl) {
         window.setTimeout(() => {
           // Mobile PWA: don't navigate the WebView away — keep a tappable link in the status.
-          if (!openExternalUrl(body.sheetUrl!)) {
+          if (!openExternalUrl(first.sheetUrl!)) {
             setSheetMsg(
-              `Added tab “${body.tabName || doc.sheetTabName}” — copy this link to open: ${body.sheetUrl}`,
+              `${status.text} Copy this link to open: ${first.sheetUrl}${logoHint}`,
             );
           }
         }, 400);
@@ -596,7 +674,9 @@ export function EventInvoice({
             Michail Gurov letterhead on print &amp; Sheets
           </p>
           <p className="mt-1 text-[11px] text-[var(--muted)]">
-            Tab name: {doc.sheetTabName}
+            {monthPayloads.length > 1
+              ? `Month tabs: ${monthPayloads.map((p) => p.tabName).join(", ")}`
+              : `Tab name: ${monthPayloads[0]?.tabName || doc.sheetTabName}`}
           </p>
         </div>
       </div>
@@ -893,10 +973,12 @@ export function EventInvoice({
           className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
         />
         <span className="block text-[10px] leading-snug text-[var(--muted)]">
-          This URL is only for {webhookClient.label}. Paste
-          scripts/hawerz-invoice-sheets.gs into that workbook’s Apps Script,
-          then Deploy → Manage deployments → ✎ → New version (needed for the
-          logo). Switch payer to edit the other client’s webhook.
+          This URL is only for {webhookClient.label}. One webhook is one
+          workbook. Month tabs look like “January 2026 {webhookClient.label}”.
+          Paste scripts/hawerz-invoice-sheets.gs into that workbook’s Apps
+          Script, then Deploy → Manage deployments → ✎ → New version (needed
+          so a later event is added to the month tab). Switch payer to edit
+          the other client’s webhook.
         </span>
       </label>
 
@@ -1100,8 +1182,8 @@ export function EventInvoice({
       ) : !webhook.trim() ? (
         <p className="text-xs text-[var(--muted)]">
           Paste {webhookClient.label}’s Apps Script webhook URL in the field
-          above (or Settings → {webhookClient.label} webhook), then tap Add tab
-          to Google Sheet.
+          above (or Settings → {webhookClient.label} webhook), then tap Add
+          event to month tab.
         </p>
       ) : null}
 
@@ -1115,12 +1197,16 @@ export function EventInvoice({
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          disabled={doc.lines.length === 0 || sheetBusy}
+          disabled={monthPayloads.length === 0 || sheetBusy}
           onClick={() => void pushToSheets()}
           className="tap inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#0f9d58] px-3 text-sm font-bold text-white disabled:opacity-40"
         >
           <Sheet className="h-4 w-4" />
-          {sheetBusy ? "Adding tab…" : "Add tab to Google Sheet"}
+          {sheetBusy
+            ? "Adding event…"
+            : monthPayloads.length > 1
+              ? "Add event to month tabs"
+              : "Add event to month tab"}
         </button>
         <button
           type="button"

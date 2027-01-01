@@ -446,7 +446,8 @@ export function SettingsPanel({
             In each invoice spreadsheet: Extensions → Apps Script → paste
             scripts/hawerz-invoice-sheets.gs → deploy as web app → paste that
             workbook’s URL on the matching client. Redeploy after script
-            updates so the Michail Gurov logo appears on new tabs.
+            updates so the logo appears and later events append to the month
+            tab.
           </span>
         </div>
       </div>

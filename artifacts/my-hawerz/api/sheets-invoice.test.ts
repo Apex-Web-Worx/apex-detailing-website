@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   isAllowedSheetsWebhook,
   rateLimitSheetsExport,
+  sanitizePayload,
   sheetsRedirectMethod,
 } from "./sheets-invoice.ts";
 
@@ -56,6 +57,36 @@ describe("rateLimitSheetsExport", () => {
       assert.equal(rateLimitSheetsExport(id, 3, 60_000), true);
     }
     assert.equal(rateLimitSheetsExport(id, 3, 60_000), false);
+  });
+});
+
+describe("sanitizePayload", () => {
+  const base = {
+    tabName: "January 2027 Acolad",
+    eventId: "ev_split",
+    eventName: "January job",
+    lines: [
+      {
+        dateLabel: "Jan 4",
+        description: "Virtual",
+        hoursLabel: "",
+        rate: 300,
+        total: 300,
+        kind: "work",
+      },
+    ],
+  };
+
+  it("keeps the stable event id on the Sheets payload", () => {
+    const clean = sanitizePayload(base);
+    assert.equal(clean?.eventId, "ev_split");
+    assert.equal(clean?.eventName, "January job");
+    assert.equal(clean?.tabName, "January 2027 Acolad");
+  });
+
+  it("rejects a payload with no event id", () => {
+    assert.equal(sanitizePayload({ ...base, eventId: "" }), null);
+    assert.equal(sanitizePayload({ ...base, eventId: undefined }), null);
   });
 });
 

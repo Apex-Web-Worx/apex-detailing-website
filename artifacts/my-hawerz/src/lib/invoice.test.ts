@@ -385,6 +385,8 @@ describe("buildSheetTabName", () => {
     );
     const payload = buildSheetsInvoicePayload(doc);
     assert.equal(payload.tabName, "November 2025 Tony Robbins");
+    assert.equal(payload.eventId, "ev_sample");
+    assert.equal(payload.eventName, "Destiny");
     assert.equal(payload.invoiceNo, 7);
     assert.equal(payload.invoiceDate, "2025/11/10");
     assert.equal(payload.fromName, "Michail Gurov");
@@ -413,6 +415,140 @@ describe("buildSheetTabName", () => {
     assert.ok(
       markPayload.logoPngBase64 &&
         markPayload.logoPngBase64 !== payload.logoPngBase64,
+    );
+  });
+});
+
+describe("month tab Sheets payloads", () => {
+  it("keeps the same month+client tab name for two January events", async () => {
+    const { buildSheetsMonthPayloads } = await import("./invoice.ts");
+    const first = splitPayerEvent();
+    const second: HourEvent = {
+      ...splitPayerEvent(),
+      id: "ev_split_b",
+      name: "January follow-up",
+      rangeStart: "2027-01-20",
+      rangeEnd: "2027-01-21",
+      days: [
+        {
+          id: "d20",
+          name: "Day 1 · Jan 20",
+          calendarDate: "2027-01-20",
+          workType: "virtual",
+          payer: "acolad",
+          startedAt: "2027-01-20T14:00:00.000Z",
+          endedAt: "2027-01-20T20:00:00.000Z",
+          source: "manual",
+        },
+      ],
+    };
+    const a = buildSheetsMonthPayloads(
+      first,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Acolad" },
+      { now: new Date("2027-01-22T12:00:00.000Z"), payer: "acolad" },
+    );
+    const b = buildSheetsMonthPayloads(
+      second,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Acolad" },
+      { now: new Date("2027-01-22T12:00:00.000Z"), payer: "acolad" },
+    );
+    assert.equal(a.length, 1);
+    assert.equal(b.length, 1);
+    assert.equal(a[0]?.tabName, "January 2027 Acolad");
+    assert.equal(b[0]?.tabName, "January 2027 Acolad");
+    assert.equal(a[0]?.eventId, "ev_split");
+    assert.equal(b[0]?.eventId, "ev_split_b");
+    assert.notEqual(a[0]?.eventId, b[0]?.eventId);
+  });
+
+  it("puts February days on a February tab, not the January tab", async () => {
+    const { buildInvoiceDoc, buildSheetsMonthPayloads } = await import(
+      "./invoice.ts"
+    );
+    const event: HourEvent = {
+      ...splitPayerEvent(),
+      id: "ev_span",
+      name: "Span job",
+      rangeStart: "2027-01-28",
+      rangeEnd: "2027-02-03",
+      days: [
+        {
+          id: "d_jan",
+          name: "Jan 28",
+          calendarDate: "2027-01-28",
+          workType: "onsite",
+          payer: "tony",
+          startedAt: "2027-01-28T14:00:00.000Z",
+          endedAt: "2027-01-28T22:00:00.000Z",
+          source: "manual",
+        },
+        {
+          id: "d_feb",
+          name: "Feb 3",
+          calendarDate: "2027-02-03",
+          workType: "onsite",
+          payer: "tony",
+          startedAt: "2027-02-03T14:00:00.000Z",
+          endedAt: "2027-02-03T22:00:00.000Z",
+          source: "manual",
+        },
+      ],
+    };
+    const onScreen = buildInvoiceDoc(
+      event,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Tony Robbins" },
+      { now: new Date("2027-02-04T12:00:00.000Z"), payer: "tony" },
+    );
+    assert.equal(onScreen.lines.length, 2);
+    const payloads = buildSheetsMonthPayloads(
+      event,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Tony Robbins" },
+      { now: new Date("2027-02-04T12:00:00.000Z"), payer: "tony" },
+    );
+    assert.deepEqual(
+      payloads.map((p) => p.tabName),
+      ["January 2027 Tony Robbins", "February 2027 Tony Robbins"],
+    );
+    assert.deepEqual(
+      payloads[0]?.lines.map((l) => l.dateLabel),
+      ["Jan 28"],
+    );
+    assert.deepEqual(
+      payloads[1]?.lines.map((l) => l.dateLabel),
+      ["Feb 3"],
+    );
+    assert.equal(payloads[0]?.eventId, "ev_span");
+    assert.equal(payloads[1]?.eventId, "ev_span");
+  });
+
+  it("keeps Acolad and Tony Robbins on separate month tabs", async () => {
+    const { buildSheetsMonthPayloads } = await import("./invoice.ts");
+    const event = splitPayerEvent();
+    const aco = buildSheetsMonthPayloads(
+      event,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Acolad" },
+      { now: new Date("2027-01-16T12:00:00.000Z"), payer: "acolad" },
+    );
+    const tony = buildSheetsMonthPayloads(
+      event,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Tony Robbins" },
+      { now: new Date("2027-01-16T12:00:00.000Z"), payer: "tony" },
+    );
+    assert.equal(aco[0]?.tabName, "January 2027 Acolad");
+    assert.equal(tony[0]?.tabName, "January 2027 Tony Robbins");
+    assert.equal(
+      aco[0]?.lines.some((l) => l.dateLabel === "Jan 12"),
+      false,
+    );
+    assert.deepEqual(
+      tony[0]?.lines.map((l) => l.dateLabel),
+      ["Jan 12"],
     );
   });
 });

@@ -185,12 +185,19 @@ export async function postSheetsWebhook(
   throw new Error("webhook_redirect_limit");
 }
 
-function sanitizePayload(raw: unknown): Record<string, unknown> | null {
+export function sanitizePayload(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== "object") return null;
   const body = raw as Record<string, unknown>;
   const tabName =
     typeof body.tabName === "string" ? body.tabName.trim().slice(0, 90) : "";
   if (!tabName) return null;
+  const eventId =
+    typeof body.eventId === "string" ? body.eventId.trim().slice(0, 80) : "";
+  if (!eventId) return null;
+  const eventName =
+    typeof body.eventName === "string"
+      ? body.eventName.trim().slice(0, 120)
+      : "";
   const lines = Array.isArray(body.lines) ? body.lines : [];
   if (lines.length === 0 || lines.length > 200) return null;
   const cleanLines = [];
@@ -237,6 +244,8 @@ function sanitizePayload(raw: unknown): Record<string, unknown> | null {
   }
   return {
     tabName,
+    eventId,
+    eventName: eventName || "Event",
     fromName: String(body.fromName || "").slice(0, 80),
     fromAddress,
     phone: String(body.phone || "").slice(0, 40),
@@ -342,6 +351,12 @@ export async function POST(request: Request): Promise<Response> {
         typeof body.logoInserted === "boolean" ? body.logoInserted : null,
       scriptVersion:
         typeof body.scriptVersion === "number" ? body.scriptVersion : null,
+      mode: typeof body.mode === "string" ? body.mode : null,
+      supportsAppend: body.supportsAppend === true,
+      eventId: typeof body.eventId === "string" ? body.eventId : null,
+      eventName: typeof body.eventName === "string" ? body.eventName : null,
+      tabGrandTotal:
+        typeof body.tabGrandTotal === "number" ? body.tabGrandTotal : null,
       detail: body,
     });
   } catch (err) {

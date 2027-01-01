@@ -98,6 +98,8 @@ export type InvoiceDoc = {
   accountInfo: string;
   payeeName: string;
   eventName: string;
+  /** Stable hawerz event id — Sheets uses this to update the same event block. */
+  eventId: string;
   fromName: string;
   fromAddress: string;
   phone: string;
@@ -112,9 +114,15 @@ export type InvoiceDoc = {
   logoStyle: InvoiceLogoStyle;
 };
 
-/** Payload posted to the user's Apps Script (one workbook, new tab per invoice). */
+/**
+ * Payload posted to the user's Apps Script.
+ * One client webhook is one workbook. Tabs are month + client, not per event.
+ */
 export type SheetsInvoicePayload = {
   tabName: string;
+  /** Stable hawerz event.id so a re-export updates that event's block. */
+  eventId: string;
+  eventName: string;
   fromName: string;
   fromAddress: string[];
   phone: string;
@@ -137,6 +145,9 @@ export type SheetsInvoicePayload = {
     kind: InvoiceLine["kind"];
   }>;
 };
+
+/** Apps Script version that appends events onto a month+client tab. */
+export const SHEETS_APPEND_SCRIPT_VERSION = 5;
 
 /** Invoice-style duration: 11h45min / 12h / 14.2h when fractional. */
 export function formatInvoiceDuration(ms: number): string {
@@ -311,6 +322,11 @@ export function buildInvoiceDoc(
     expenses?: InvoiceExpense[];
     /** When set, keep only days that bill to this payer. */
     payer?: DayPayer;
+    /**
+     * When set (YYYY-MM), keep only days whose billed month matches.
+     * Used for Sheets month tabs; the on-screen invoice leaves this unset.
+     */
+    monthKey?: string;
   } = {},
 ): InvoiceDoc {
   const now = opts.now ?? new Date();
@@ -321,6 +337,9 @@ export function buildInvoiceDoc(
 
   const days = [...(event.days || [])]
     .filter((d) => (opts.payer ? dayBillsToPayer(d, opts.payer) : true))
+    .filter((d) =>
+      opts.monthKey ? invoiceDayMonthKey(d, event) === opts.monthKey : true,
+    )
     .sort((a, b) => {
       const ak = a.calendarDate || a.startedAt || "";
       const bk = b.calendarDate || b.startedAt || "";
@@ -416,6 +435,7 @@ export function buildInvoiceDoc(
     accountInfo: meta.accountInfo.trim(),
     payeeName: (meta.payeeName || "").trim(),
     eventName,
+    eventId: String(event.id || "").trim(),
     fromName: (meta.fromName || "").trim(),
     fromAddress: (meta.fromAddress || "").trim(),
     phone: (meta.phone || "").trim(),
@@ -424,8 +444,13 @@ export function buildInvoiceDoc(
     invoiceNo,
     invoiceDate:
       (meta.invoiceDate || "").trim() ||
-      inferInvoiceDate(event, opts.now ?? now),
-    sheetTabName: buildSheetTabName(event, clientLabel),
+      inferInvoiceDate(
+        opts.monthKey ? eventForInvoiceMonth(event, opts.monthKey) : event,
+        opts.now ?? now,
+      ),
+    sheetTabName: opts.monthKey
+      ? monthKeyToTabName(opts.monthKey, clientLabel, event.name)
+      : buildSheetTabName(event, clientLabel),
     logoStyle: normalizeInvoiceLogoStyle(
       meta.logoStyle ?? DEFAULT_INVOICE_LOGO_STYLE,
     ),
@@ -452,6 +477,92 @@ export function inferInvoiceDate(event: HourEvent, now: Date = new Date()): stri
   return `${y}/${mo}/${d}`;
 }
 
+/** YYYY-MM for a billed day; falls back to the event start. */
+export function invoiceDayMonthKey(day: EventDay, event: HourEvent): string {
+  const iso = (
+    day.calendarDate ||
+    (day.startedAt || "").slice(0, 10) ||
+    (day.endedAt || "").slice(0, 10) ||
+    event.rangeStart ||
+    ""
+  ).slice(0, 10);
+  const m = /^(\d{4}-\d{2})/.exec(iso);
+  return m ? m[1]! : "";
+}
+
+/** "January 2026 Acolad" from a YYYY-MM key + client label. */
+export function monthKeyToTabName(
+  monthKey: string,
+  clientLabel: string,
+  fallbackName = "Invoice",
+): string {
+  const label = clientLabel.trim() || fallbackName || "Invoice";
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!m) return label.slice(0, 80);
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, 1, 12, 0, 0, 0);
+  const monthYear = d.toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
+  return `${monthYear} ${label}`.slice(0, 90);
+}
+
+/** Copy of the event limited to days billed in one YYYY-MM month. */
+export function eventForInvoiceMonth(
+  event: HourEvent,
+  monthKey: string,
+): HourEvent {
+  const days = (event.days || []).filter(
+    (d) => invoiceDayMonthKey(d, event) === monthKey,
+  );
+  const dates = days
+    .map(
+      (d) =>
+        d.calendarDate ||
+        (d.startedAt || "").slice(0, 10) ||
+        (d.endedAt || "").slice(0, 10) ||
+        "",
+    )
+    .filter(Boolean)
+    .sort();
+  return {
+    ...event,
+    days,
+    rangeStart: dates[0] || event.rangeStart,
+    rangeEnd: dates.at(-1) || event.rangeEnd,
+  };
+}
+
+/** Months that have at least one billable day for this payer. */
+export function eventInvoiceMonthKeys(
+  event: HourEvent,
+  rates: InvoiceRates,
+  opts: { now?: Date; timeZone?: string | null; payer?: DayPayer } = {},
+): string[] {
+  const found = new Set<string>();
+  for (const day of event.days || []) {
+    if (opts.payer && !dayBillsToPayer(day, opts.payer)) continue;
+    if (!dayHasInvoiceWork(day, rates, opts)) continue;
+    const key = invoiceDayMonthKey(day, event);
+    if (key) found.add(key);
+  }
+  return [...found].sort();
+}
+
+/**
+ * Expenses have no date. Put them on the event start month when that month
+ * is being exported; otherwise the earliest billed month.
+ */
+export function invoiceExpenseMonthKey(
+  event: HourEvent,
+  monthKeys: string[],
+): string | null {
+  if (monthKeys.length === 0) return null;
+  const start = (event.rangeStart || "").slice(0, 7);
+  if (start && monthKeys.includes(start)) return start;
+  return monthKeys[0] ?? null;
+}
+
 /** "November 2026 Tony Robbins" from event dates + client label. */
 export function buildSheetTabName(
   event: HourEvent,
@@ -466,12 +577,7 @@ export function buildSheetTabName(
     ).slice(0, 10);
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!m) return label.slice(0, 80);
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
-  const monthYear = d.toLocaleDateString("en-US", {
-    month: "long",
-    year: "numeric",
-  });
-  return `${monthYear} ${label}`.slice(0, 90);
+  return monthKeyToTabName(`${m[1]}-${m[2]}`, label, event.name);
 }
 
 export function buildSheetsInvoicePayload(doc: InvoiceDoc): SheetsInvoicePayload {
@@ -483,6 +589,8 @@ export function buildSheetsInvoicePayload(doc: InvoiceDoc): SheetsInvoicePayload
   const logo = invoiceLogoAssets(doc.logoStyle);
   return {
     tabName: doc.sheetTabName,
+    eventId: doc.eventId,
+    eventName: doc.eventName,
     fromName: doc.fromName,
     fromAddress: splitLines(doc.fromAddress),
     phone: doc.phone,
@@ -504,6 +612,41 @@ export function buildSheetsInvoicePayload(doc: InvoiceDoc): SheetsInvoicePayload
       kind: l.kind,
     })),
   };
+}
+
+/**
+ * One Sheets payload per billed month. February days never go on the January tab.
+ * The on-screen invoice stays a single event document.
+ */
+export function buildSheetsMonthPayloads(
+  event: HourEvent,
+  rates: InvoiceRates,
+  meta: InvoiceMeta,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+    expenses?: InvoiceExpense[];
+    payer?: DayPayer;
+  } = {},
+): SheetsInvoicePayload[] {
+  const monthKeys = eventInvoiceMonthKeys(event, rates, opts);
+  const expenses = opts.expenses || event.invoiceExpenses || [];
+  if (monthKeys.length === 0) {
+    const doc = buildInvoiceDoc(event, rates, meta, opts);
+    return doc.lines.length > 0 ? [buildSheetsInvoicePayload(doc)] : [];
+  }
+  const expenseMonth = invoiceExpenseMonthKey(event, monthKeys);
+  const payloads: SheetsInvoicePayload[] = [];
+  for (const monthKey of monthKeys) {
+    const doc = buildInvoiceDoc(event, rates, meta, {
+      ...opts,
+      monthKey,
+      expenses: monthKey === expenseMonth ? expenses : [],
+    });
+    if (doc.lines.length === 0) continue;
+    payloads.push(buildSheetsInvoicePayload(doc));
+  }
+  return payloads;
 }
 
 function combineDateLabels(labels: string[]): string {

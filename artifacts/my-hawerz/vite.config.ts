@@ -6,6 +6,7 @@ import path from "path";
 import {
   isAllowedSheetsWebhook,
   postSheetsWebhook,
+  sanitizePayload,
 } from "./api/sheets-invoice";
 import { scrubSecrets } from "./server/seedState";
 import { getIdentity } from "./cursor/identity";
@@ -317,16 +318,14 @@ function hawerzApiPlugin(): Plugin {
       });
       return;
     }
-    if (!body.invoice || typeof body.invoice !== "object") {
+    const invoice = sanitizePayload(body.invoice);
+    if (!invoice) {
       sendJson(res, 400, { ok: false, error: "invoice_invalid" });
       return;
     }
 
     try {
-      const upstream = await postSheetsWebhook(
-        webhook,
-        body.invoice as Record<string, unknown>,
-      );
+      const upstream = await postSheetsWebhook(webhook, invoice);
       const text = await upstream.text();
       let detail: Record<string, unknown> = {};
       try {
@@ -363,15 +362,23 @@ function hawerzApiPlugin(): Plugin {
       }
       sendJson(res, 200, {
         ok: true,
-        tabName:
-          typeof (body.invoice as { tabName?: string }).tabName === "string"
-            ? (body.invoice as { tabName: string }).tabName
-            : null,
+        tabName: typeof invoice.tabName === "string" ? invoice.tabName : null,
         spreadsheetUrl:
           typeof detail.spreadsheetUrl === "string"
             ? detail.spreadsheetUrl
             : null,
         sheetUrl: typeof detail.sheetUrl === "string" ? detail.sheetUrl : null,
+        logoSent: typeof invoice.logoPngBase64 === "string",
+        logoInserted:
+          typeof detail.logoInserted === "boolean" ? detail.logoInserted : null,
+        scriptVersion:
+          typeof detail.scriptVersion === "number" ? detail.scriptVersion : null,
+        mode: typeof detail.mode === "string" ? detail.mode : null,
+        supportsAppend: detail.supportsAppend === true,
+        eventId: typeof detail.eventId === "string" ? detail.eventId : null,
+        eventName: typeof detail.eventName === "string" ? detail.eventName : null,
+        tabGrandTotal:
+          typeof detail.tabGrandTotal === "number" ? detail.tabGrandTotal : null,
         detail,
       });
     } catch (err) {
