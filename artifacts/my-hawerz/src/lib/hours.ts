@@ -313,9 +313,9 @@ export function dayPrimaryChoice(
 }
 
 /**
- * One billed slice: the day's active type on the main clock.
- * Leftover extra clocks are ignored so the same hours are never billed twice
- * and a stale extra clock cannot inflate virtual A.
+ * One slice per selected type. The primary clock stays on startedAt/endedAt.
+ * Another selected type uses its own saved extra clock, so the same hours
+ * are never billed twice. An extra clock with no saved start adds $0.
  */
 export function dayBillingSlices(
   day: Pick<
@@ -328,15 +328,26 @@ export function dayBillingSlices(
     | "endedAt"
   >,
 ): DayBillingSlice[] {
+  const choices = dayBillingChoices(day);
   const primary = dayPrimaryChoice(day);
-  return [
-    {
-      choice: primary,
-      startedAt: day.startedAt ?? null,
-      endedAt: day.endedAt ?? null,
-      primary: true,
-    },
-  ];
+  const extras = normalizeExtraClocks(day.extraClocks);
+  return choices.map((choice) => {
+    if (choice === primary) {
+      return {
+        choice,
+        startedAt: day.startedAt ?? null,
+        endedAt: day.endedAt ?? null,
+        primary: true,
+      };
+    }
+    const extra = extras.find((row) => row.choice === choice);
+    return {
+      choice,
+      startedAt: extra?.startedAt ?? null,
+      endedAt: extra?.endedAt ?? null,
+      primary: false,
+    };
+  });
 }
 
 /** Day view for one slice so rate cards keep their existing math. */
@@ -363,8 +374,9 @@ export function dayHasBillingChoice(
 }
 
 /**
- * Patch that sets the day's billed type. The main clock stays put so
- * tapping virtual A / onsite A / onsite T recounts those hours on that card.
+ * Patch that records every type selected on the day. The main clock stays
+ * on the primary type. Saved extra-clock hours are kept, including when a
+ * type is turned back off, so a later select can still price those hours.
  */
 export function dayChoicesPatch(
   day: EventDay,
@@ -373,16 +385,18 @@ export function dayChoicesPatch(
   const next = normalizeBillingChoices(choices);
   const selected = next.length > 0 ? next : [dayBillingChoice(day)];
   const historical = dayBillingChoice(day);
-  const primary =
-    selected.length === 1
-      ? selected[0]!
-      : selected.includes(historical)
-        ? historical
-        : selected[0]!;
+  const primary = selected.includes(historical) ? historical : selected[0]!;
+  const extras = normalizeExtraClocks(day.extraClocks);
+  for (const choice of selected) {
+    if (choice === primary) continue;
+    if (!extras.some((row) => row.choice === choice)) {
+      extras.push({ choice, startedAt: null, endedAt: null });
+    }
+  }
   return {
     ...dayBillingPatch(primary),
-    billingChoices: null,
-    extraClocks: day.extraClocks ?? null,
+    billingChoices: selected.length === 1 ? null : selected,
+    extraClocks: extras.length > 0 ? extras : null,
   };
 }
 
@@ -1042,10 +1056,20 @@ export function dayCombinedSplit(
   now = new Date(),
   timeZone?: string | null,
 ): HourSplit {
-  return dayBillingSlices(day).reduce(
-    (acc, slice) => addSplits(acc, daySplit(dayForSlice(day, slice), now, timeZone)),
-    emptySplit(),
-  );
+  return dayBillingSlices(day).reduce((acc, slice) => {
+    // Fly, prep, and load-out days do not count virtual hours. A leftover
+    // virtual extra clock on those days must not inflate the hour total.
+    if (
+      slice.choice === "virtual" &&
+      (day.flyIn || day.flyOut || day.prep || day.loadOut)
+    ) {
+      return acc;
+    }
+    return addSplits(
+      acc,
+      daySplit(dayForSlice(day, slice), now, timeZone),
+    );
+  }, emptySplit());
 }
 
 export function eventSplit(

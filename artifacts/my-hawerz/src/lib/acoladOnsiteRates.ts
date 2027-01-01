@@ -10,7 +10,8 @@
  *   Weekday up to 8h $250 · over 8 to 12h $375 · over 12h $500
  *   Weekend / holiday up to 8h $500
  *
- * Work + travel same day uses the onsite work card on combined hours.
+ * Show + fly-in / fly-out bills the work card and one travel charge.
+ * Prep or load-out plus flying stays on the work card only.
  */
 import {
   dayHasBillingChoice,
@@ -52,13 +53,21 @@ export function isAcoladOnsiteDay(day: EventDay): boolean {
 /**
  * Fly-in / fly-out with no onsite work tags. Clocked hours on these days
  * are treated as travel duration (the app has no separate travel-hours field).
- * Show / prep / load-out count as onsite work, so those fly days use work rates.
+ * Show / prep / load-out count as onsite work, so those fly days are not
+ * travel-only. Show plus flying also adds one travel charge on top of work.
  */
 export function isAcoladTravelOnlyDay(day: EventDay): boolean {
   if (!isAcoladOnsiteDay(day)) return false;
   if (!(day.flyIn || day.flyOut)) return false;
   if (day.show || day.prep || day.loadOut) return false;
   return true;
+}
+
+/** Show plus fly-in or fly-out: bill work and one travel charge for the day. */
+export function isAcoladShowAndFlyDay(day: EventDay): boolean {
+  if (!isAcoladOnsiteDay(day)) return false;
+  if (!day.show) return false;
+  return Boolean(day.flyIn || day.flyOut);
 }
 
 function hasOnsiteWorkSignal(day: EventDay, split: HourSplit): boolean {
@@ -117,33 +126,24 @@ export function acoladTravelOnlyRate(
   return ACOLAD_ONSITE_RATES.weekdayTravelUpTo8;
 }
 
-/** Acolad onsite $ for one day, including travel-only fly days. */
-export function estimateAcoladOnsiteDayEarnings(
+export type AcoladOnsiteDayPayParts = {
+  work: number;
+  travel: number;
+  total: number;
+};
+
+function acoladTravelPayForDay(split: HourSplit, premium: boolean): number {
+  return acoladTravelOnlyRate(split.totalMs / HOUR_MS, premium);
+}
+
+function acoladWorkPayForDay(
   day: EventDay,
-  opts: { now?: Date; timeZone?: string | null } = {},
+  split: HourSplit,
+  premium: boolean,
 ): number {
-  if (!isAcoladOnsiteDay(day)) return 0;
-  if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
-    if (isAcoladTravelOnlyDay(day) || day.startedAt || day.show || day.prep || day.loadOut) {
-      return day.invoiceRate;
-    }
-    return 0;
-  }
-
-  const now = opts.now ?? new Date();
-  const tz = opts.timeZone;
-  const premium = isVirtualPremiumDay(day, tz);
-  const split = daySplit(day, now, tz);
-
-  if (isAcoladTravelOnlyDay(day)) {
-    const hours = split.totalMs / HOUR_MS;
-    return acoladTravelOnlyRate(hours, premium);
-  }
-
   if (!hasOnsiteWorkSignal(day, split) && split.totalMs <= 0) return 0;
-
-  // Work + travel same day, or a regular onsite day: bill the work card
-  // on combined hours. Full-day applies once onsite even under 8h.
+  // Regular onsite, show, prep, or load-out: bill the work card.
+  // Full-day applies once onsite even under 8h.
   const workMs = split.totalMs;
   if (workMs <= 0) {
     // Show / prep / load-out with no clock still counts as onsite work.
@@ -153,4 +153,55 @@ export function estimateAcoladOnsiteDayEarnings(
   }
   if (premium) return roundMoney(weekendAcoladOnsiteWorkPay(workMs));
   return roundMoney(weekdayAcoladOnsiteWorkPay(split));
+}
+
+/**
+ * Work and travel amounts for one Acolad onsite day.
+ * A per-day invoiceRate override replaces the calculated total as one amount.
+ */
+export function acoladOnsiteDayPayParts(
+  day: EventDay,
+  opts: { now?: Date; timeZone?: string | null } = {},
+): AcoladOnsiteDayPayParts {
+  if (!isAcoladOnsiteDay(day)) return { work: 0, travel: 0, total: 0 };
+  if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
+    if (
+      isAcoladTravelOnlyDay(day) ||
+      day.startedAt ||
+      day.show ||
+      day.prep ||
+      day.loadOut
+    ) {
+      const amount = day.invoiceRate;
+      if (isAcoladTravelOnlyDay(day)) {
+        return { work: 0, travel: amount, total: amount };
+      }
+      return { work: amount, travel: 0, total: amount };
+    }
+    return { work: 0, travel: 0, total: 0 };
+  }
+
+  const now = opts.now ?? new Date();
+  const tz = opts.timeZone;
+  const premium = isVirtualPremiumDay(day, tz);
+  const split = daySplit(day, now, tz);
+
+  if (isAcoladTravelOnlyDay(day)) {
+    const travel = acoladTravelPayForDay(split, premium);
+    return { work: 0, travel, total: travel };
+  }
+
+  const work = acoladWorkPayForDay(day, split, premium);
+  const travel = isAcoladShowAndFlyDay(day)
+    ? acoladTravelPayForDay(split, premium)
+    : 0;
+  return { work, travel, total: roundMoney(work + travel) };
+}
+
+/** Acolad onsite $ for one day, including travel-only fly days. */
+export function estimateAcoladOnsiteDayEarnings(
+  day: EventDay,
+  opts: { now?: Date; timeZone?: string | null } = {},
+): number {
+  return acoladOnsiteDayPayParts(day, opts).total;
 }
