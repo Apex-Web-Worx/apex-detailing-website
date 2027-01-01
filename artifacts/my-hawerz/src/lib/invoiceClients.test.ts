@@ -228,6 +228,55 @@ describe("invoiceClients", () => {
     );
   });
 
+  it("saving one client keeps the other client's webhook and spreadsheet", () => {
+    const acoladHook = "https://script.google.com/macros/s/acolad/exec";
+    const tonyHook = "https://script.google.com/macros/s/tony/exec";
+    const acoladSheet =
+      "https://docs.google.com/spreadsheets/d/acoladSheetId123/edit";
+    const tonySheet =
+      "https://docs.google.com/spreadsheets/d/tonySheetId456/edit";
+    const seeded = withClientSheetsUrl(
+      withClientSheetsUrl(
+        withClientSheetsWebhook(
+          withClientSheetsWebhook(
+            [ACOLAD_INVOICE_CLIENT, ROBBINS_INVOICE_CLIENT],
+            ACOLAD_CLIENT_ID,
+            acoladHook,
+          ),
+          ROBBINS_CLIENT_ID,
+          tonyHook,
+        ),
+        ACOLAD_CLIENT_ID,
+        acoladSheet,
+      ),
+      ROBBINS_CLIENT_ID,
+      tonySheet,
+    );
+    const { clients } = upsertInvoiceClient(seeded, {
+      id: ACOLAD_CLIENT_ID,
+      label: "Acolad",
+      billTo: "Acolad updated",
+      sheetsWebhook: acoladHook,
+      sheetsUrl: acoladSheet,
+    });
+    assert.equal(
+      clients.find((c) => c.id === ACOLAD_CLIENT_ID)?.sheetsWebhook,
+      acoladHook,
+    );
+    assert.equal(
+      spreadsheetUrlForClient(clients.find((c) => c.id === ACOLAD_CLIENT_ID)),
+      acoladSheet,
+    );
+    assert.equal(
+      clients.find((c) => c.id === ROBBINS_CLIENT_ID)?.sheetsWebhook,
+      tonyHook,
+    );
+    assert.equal(
+      spreadsheetUrlForClient(clients.find((c) => c.id === ROBBINS_CLIENT_ID)),
+      tonySheet,
+    );
+  });
+
   it("keeps a saved spreadsheet URL when saving the client name", () => {
     const example =
       "https://docs.google.com/spreadsheets/d/1MuhmLSUMfhmfRYLvO26XtZE1MhDDU7geHW-jw0Cr0YU/edit#gid=1353351758";
