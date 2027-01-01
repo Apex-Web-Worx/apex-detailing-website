@@ -500,32 +500,6 @@ export function EventClockPage({
             );
           })}
         </div>
-        {typeCards.length > 0 ? (
-          <div className="mt-3 space-y-2">
-            {typeCards.map((card) => (
-              <div
-                key={card.choice}
-                className="flex items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 px-3 py-2.5"
-              >
-                <div>
-                  <p className="text-sm font-semibold">{card.label}</p>
-                  <p className="text-[11px] text-[var(--muted)]">
-                    {formatDuration(card.hoursMs)}
-                  </p>
-                </div>
-                <p
-                  className={`font-mono-num text-base font-semibold ${
-                    card.choice === "virtual"
-                      ? "text-[var(--night)]"
-                      : "text-[var(--day)]"
-                  }`}
-                >
-                  ~{formatMoneyShort(card.amount, card.currency)}
-                </p>
-              </div>
-            ))}
-          </div>
-        ) : null}
       </section>
 
       <div className="mb-2 flex items-end justify-between px-0.5">
