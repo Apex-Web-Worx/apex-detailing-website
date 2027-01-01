@@ -18,15 +18,23 @@ import {
 import {
   anyDayRunning,
   autoStopDeadlineMs,
+  dayBillingChoice,
+  dayChoicesPatch,
   dayPhase,
   dueHourAlerts,
+  eventBillingChoices,
+  eventTypeHasClockedHours,
   eventPhase,
   liveClockTarget,
   makeDays,
   makeDaysFromDates,
   makeDaysFromRange,
   newEventId,
+  normalizeBillingChoices,
+  normalizeExtraClocks,
   sumSplits,
+  toggleBillingChoice,
+  type DayBillingChoice,
   type EventDay,
   type EventPlaceInput,
   type HourEvent,
@@ -784,6 +792,131 @@ export function useTonyHours() {
       void flushCloudNow();
     },
     [flushCloudNow],
+  );
+
+  const setDayBillingChoices = useCallback(
+    (eventId: string, dayId: string, choices: DayBillingChoice[]) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day) return;
+      const nextChoices = normalizeBillingChoices(choices);
+      if (nextChoices.length === 0) return;
+      const next = {
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? patchDay(e, dayId, {
+                ...dayChoicesPatch(day, nextChoices),
+                labelsAt: new Date().toISOString(),
+              })
+            : e,
+        ),
+      };
+      stateRef.current = next;
+      setState(next);
+      void flushCloudNow();
+    },
+    [flushCloudNow],
+  );
+
+  const setDayExtraClock = useCallback(
+    (
+      eventId: string,
+      dayId: string,
+      choice: DayBillingChoice,
+      startedAt: string | null,
+      endedAt: string | null,
+    ) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      const day = event?.days.find((d) => d.id === dayId);
+      if (!event || !day) return;
+      const clocks = normalizeExtraClocks(day.extraClocks).filter(
+        (row) => row.choice !== choice,
+      );
+      clocks.push({ choice, startedAt, endedAt });
+      const next = {
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? patchDay(e, dayId, {
+                extraClocks: clocks,
+                labelsAt: new Date().toISOString(),
+              })
+            : e,
+        ),
+      };
+      stateRef.current = next;
+      setState(next);
+      void flushCloudNow();
+    },
+    [flushCloudNow],
+  );
+
+  const setEventTypes = useCallback(
+    (eventId: string, types: DayBillingChoice[]) => {
+      const prev = stateRef.current;
+      const event = prev.events.find((e) => e.id === eventId);
+      if (!event) return;
+      const requested = normalizeBillingChoices(types);
+      const locked = eventBillingChoices(event).filter((choice) =>
+        eventTypeHasClockedHours(event, choice),
+      );
+      const nextTypes = normalizeBillingChoices([...requested, ...locked]);
+      if (nextTypes.length === 0) return;
+      const stamp = new Date().toISOString();
+      const days = event.days.map((day) => {
+        const clocked = Boolean(
+          day.startedAt ||
+            normalizeExtraClocks(day.extraClocks).some((row) => row.startedAt),
+        );
+        if (nextTypes.length === 1 && !clocked) {
+          return {
+            ...day,
+            ...dayChoicesPatch(day, nextTypes),
+            labelsAt: stamp,
+          };
+        }
+        if (nextTypes.length > 1 && !clocked) {
+          const current = dayBillingChoice(day);
+          if (!nextTypes.includes(current)) {
+            return {
+              ...day,
+              ...dayChoicesPatch(day, [nextTypes[0]!]),
+              labelsAt: stamp,
+            };
+          }
+        }
+        return day;
+      });
+      const next = {
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? {
+                ...e,
+                days,
+                eventTypes: nextTypes,
+                eventTypesAt: stamp,
+              }
+            : e,
+        ),
+      };
+      stateRef.current = next;
+      setState(next);
+      void flushCloudNow();
+    },
+    [flushCloudNow],
+  );
+
+  const toggleEventType = useCallback(
+    (eventId: string, choice: DayBillingChoice) => {
+      const event = stateRef.current.events.find((e) => e.id === eventId);
+      if (!event) return;
+      setEventTypes(eventId, toggleBillingChoice(eventBillingChoices(event), choice));
+    },
+    [setEventTypes],
   );
 
   const setDayInvoiceRate = useCallback(
@@ -2404,6 +2537,10 @@ export function useTonyHours() {
     deleteDay,
     setDayTravel,
     setDayBilling,
+    setDayBillingChoices,
+    setDayExtraClock,
+    setEventTypes,
+    toggleEventType,
     setDayInvoiceRate,
     setEventInvoiceExpenses,
     selectDay,

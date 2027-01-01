@@ -14,6 +14,7 @@
  */
 import {
   dayBillsToPayer,
+  dayHasBillingChoice,
   daySplit,
   dayWorkType,
   OVERTIME_AFTER_MS,
@@ -42,6 +43,7 @@ function roundMoney(amount: number): number {
 
 /** True when this onsite day is billed to Acolad (not virtual, not Tony). */
 export function isAcoladOnsiteDay(day: EventDay): boolean {
+  if (dayHasBillingChoice(day, "onsite-x")) return true;
   return dayWorkType(day) !== "virtual" && dayBillsToPayer(day, "acolad");
 }
 

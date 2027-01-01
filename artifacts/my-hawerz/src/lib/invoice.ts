@@ -4,13 +4,17 @@ import {
   isAcoladTravelOnlyDay,
 } from "./acoladOnsiteRates";
 import {
+  dayBillingSlices,
   dayBillsToPayer,
+  dayForSlice,
   dayInvoicePayer,
   daySplit,
   dayWorkType,
+  payerForChoice,
   ONSITE_T_DAY_LABEL,
   ONSITE_X_DAY_LABEL,
   VIRTUAL_DAY_LABEL,
+  type DayBillingChoice,
   type DayPayer,
   type EventDay,
   type HourEvent,
@@ -283,11 +287,13 @@ export function estimateAcoladOnsiteEventEarnings(
   const tz = opts.timeZone ?? event.workplaceTimeZone;
   let total = 0;
   for (const day of event.days || []) {
-    if (countingSystemForDay(day) !== "acolad-onsite") continue;
-    total += estimateAcoladOnsiteDayEarnings(day, {
-      now: opts.now,
-      timeZone: tz,
-    });
+    for (const slice of dayBillingSlices(day)) {
+      if (slice.choice !== "onsite-x") continue;
+      total += estimateAcoladOnsiteDayEarnings(dayForSlice(day, slice), {
+        now: opts.now,
+        timeZone: tz,
+      });
+    }
   }
   return { total: Math.round(total * 100) / 100, currency: "USD" };
 }
@@ -310,29 +316,48 @@ export function countingSystemForDay(day: EventDay): CountingSystem {
   return "tony-onsite";
 }
 
+export function countingSystemForChoice(
+  choice: DayBillingChoice,
+): CountingSystem {
+  if (choice === "virtual") return "acolad-virtual";
+  if (choice === "onsite-x") return "acolad-onsite";
+  return "tony-onsite";
+}
+
+function sliceHasInvoiceWork(
+  view: EventDay,
+  choice: DayBillingChoice,
+  rates: InvoiceRates,
+  opts: { now?: Date; timeZone?: string | null },
+): boolean {
+  const now = opts.now ?? new Date();
+  const card = countingSystemForChoice(choice);
+  if (card === "acolad-virtual") {
+    if (typeof view.invoiceRate === "number" && view.invoiceRate >= 0) {
+      return Boolean(view.startedAt);
+    }
+    return estimateVirtualDayEarnings(view, { now, timeZone: opts.timeZone }) > 0;
+  }
+  if (card === "acolad-onsite") {
+    return (
+      estimateAcoladOnsiteDayEarnings(view, { now, timeZone: opts.timeZone }) > 0
+    );
+  }
+  if (view.flyIn || view.flyOut) {
+    return Math.max(0, Number(rates.travelRate) || 0) > 0;
+  }
+  return dayWorkMs(view, now, opts.timeZone) > 0;
+}
+
 /** True when this day would add a travel or work line for its payer. */
 export function dayHasInvoiceWork(
   day: EventDay,
   rates: InvoiceRates,
   opts: { now?: Date; timeZone?: string | null } = {},
 ): boolean {
-  const now = opts.now ?? new Date();
-  const card = countingSystemForDay(day);
-  if (card === "acolad-virtual") {
-    if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
-      return Boolean(day.startedAt);
-    }
-    return estimateVirtualDayEarnings(day, { now, timeZone: opts.timeZone }) > 0;
-  }
-  if (card === "acolad-onsite") {
-    return (
-      estimateAcoladOnsiteDayEarnings(day, { now, timeZone: opts.timeZone }) > 0
-    );
-  }
-  if (day.flyIn || day.flyOut) {
-    return Math.max(0, Number(rates.travelRate) || 0) > 0;
-  }
-  return dayWorkMs(day, now, opts.timeZone) > 0;
+  return dayBillingSlices(day).some((slice) =>
+    sliceHasInvoiceWork(dayForSlice(day, slice), slice.choice, rates, opts),
+  );
 }
 
 /** Payers that have at least one billable selected day. */
@@ -343,15 +368,47 @@ export function billableInvoicePayers(
 ): DayPayer[] {
   const found = new Set<DayPayer>();
   for (const day of event.days || []) {
-    if (!dayHasInvoiceWork(day, rates, opts)) continue;
-    found.add(dayBillsToPayer(day, "acolad") ? "acolad" : "tony");
+    for (const slice of dayBillingSlices(day)) {
+      const view = dayForSlice(day, slice);
+      if (!sliceHasInvoiceWork(view, slice.choice, rates, opts)) continue;
+      found.add(payerForChoice(slice.choice));
+    }
   }
   return (["acolad", "tony"] as const).filter((p) => found.has(p));
 }
 
+function estimateSliceEarnings(
+  view: EventDay,
+  choice: DayBillingChoice,
+  rates: InvoiceRates,
+  opts: { now?: Date; timeZone?: string | null },
+): number {
+  const now = opts.now ?? new Date();
+  const card = countingSystemForChoice(choice);
+  if (card === "acolad-virtual") {
+    if (typeof view.invoiceRate === "number" && view.invoiceRate >= 0) {
+      return view.startedAt ? view.invoiceRate : 0;
+    }
+    return estimateVirtualDayEarnings(view, { now, timeZone: opts.timeZone });
+  }
+  if (card === "acolad-onsite") {
+    return estimateAcoladOnsiteDayEarnings(view, {
+      now,
+      timeZone: opts.timeZone,
+    });
+  }
+  const travelRate = Math.max(0, Number(rates.travelRate) || 0);
+  if (view.flyIn || view.flyOut) return travelRate;
+  const ms = dayWorkMs(view, now, opts.timeZone);
+  if (ms <= 0) return 0;
+  if (typeof view.invoiceRate === "number" && view.invoiceRate >= 0) {
+    return view.invoiceRate;
+  }
+  return workDayRateForHours(ms, rates);
+}
+
 /**
- * Approx $ for one day. Routes to exactly one card:
- * Acolad virtual, Acolad onsite, or Tony Robbins onsite tiers.
+ * Approx $ for one day. Each selected type is counted on its own clock.
  */
 export function estimateDayEarnings(
   day: EventDay,
@@ -361,28 +418,33 @@ export function estimateDayEarnings(
     timeZone?: string | null;
   } = {},
 ): number {
+  let total = 0;
+  for (const slice of dayBillingSlices(day)) {
+    total += estimateSliceEarnings(
+      dayForSlice(day, slice),
+      slice.choice,
+      rates,
+      opts,
+    );
+  }
+  return total;
+}
+
+/** Approx $ and hours for one billing type on a day. */
+export function estimateDayChoiceEarnings(
+  day: EventDay,
+  choice: DayBillingChoice,
+  rates: InvoiceRates,
+  opts: { now?: Date; timeZone?: string | null } = {},
+): { total: number; hoursMs: number } {
+  const slice = dayBillingSlices(day).find((row) => row.choice === choice);
+  if (!slice) return { total: 0, hoursMs: 0 };
+  const view = dayForSlice(day, slice);
   const now = opts.now ?? new Date();
-  const card = countingSystemForDay(day);
-  if (card === "acolad-virtual") {
-    if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
-      return day.startedAt ? day.invoiceRate : 0;
-    }
-    return estimateVirtualDayEarnings(day, { now, timeZone: opts.timeZone });
-  }
-  if (card === "acolad-onsite") {
-    return estimateAcoladOnsiteDayEarnings(day, {
-      now,
-      timeZone: opts.timeZone,
-    });
-  }
-  const travelRate = Math.max(0, Number(rates.travelRate) || 0);
-  if (day.flyIn || day.flyOut) return travelRate;
-  const ms = dayWorkMs(day, now, opts.timeZone);
-  if (ms <= 0) return 0;
-  if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
-    return day.invoiceRate;
-  }
-  return workDayRateForHours(ms, rates);
+  return {
+    total: estimateSliceEarnings(view, choice, rates, opts),
+    hoursMs: dayWorkMs(view, now, opts.timeZone),
+  };
 }
 
 function monthDayLabel(isoDate: string | null | undefined, fallbackIso?: string | null): string {
@@ -429,28 +491,39 @@ export function buildInvoiceDoc(
   const travelRate = Math.max(0, Number(rates.travelRate) || 0);
   const lines: InvoiceLine[] = [];
 
-  const days = [...(event.days || [])]
-    .filter((d) => (opts.payer ? dayBillsToPayer(d, opts.payer) : true))
+  const billed = [...(event.days || [])]
     .filter((d) =>
       opts.monthKey ? invoiceDayMonthKey(d, event) === opts.monthKey : true,
     )
+    .flatMap((day) =>
+      dayBillingSlices(day)
+        .filter((slice) =>
+          opts.payer ? payerForChoice(slice.choice) === opts.payer : true,
+        )
+        .map((slice) => ({
+          day,
+          slice,
+          view: dayForSlice(day, slice),
+        })),
+    )
     .sort((a, b) => {
-      const ak = a.calendarDate || a.startedAt || "";
-      const bk = b.calendarDate || b.startedAt || "";
+      const ak = a.day.calendarDate || a.view.startedAt || "";
+      const bk = b.day.calendarDate || b.view.startedAt || "";
       return ak.localeCompare(bk);
     });
 
   // Tony travel stays one combined flat-rate row. Acolad travel uses per-day bands.
-  const travelDays = days.filter(
-    (d) =>
-      countingSystemForDay(d) === "tony-onsite" && (d.flyIn || d.flyOut),
+  const travelDays = billed.filter(
+    (row) =>
+      countingSystemForChoice(row.slice.choice) === "tony-onsite" &&
+      (row.view.flyIn || row.view.flyOut),
   );
   if (travelDays.length > 0 && travelRate > 0) {
-    const labels = travelDays.map((d) =>
-      monthDayLabel(d.calendarDate, d.startedAt),
+    const labels = travelDays.map((row) =>
+      monthDayLabel(row.day.calendarDate, row.view.startedAt),
     );
     lines.push({
-      id: `travel_${travelDays.map((d) => d.id).join("_")}`,
+      id: `travel_${travelDays.map((row) => row.day.id).join("_")}`,
       dateLabel: combineDateLabels(labels),
       description: "Travel days",
       hoursLabel: "",
@@ -460,9 +533,13 @@ export function buildInvoiceDoc(
     });
   }
 
-  for (const day of days) {
+  for (const row of billed) {
+    const day = row.view;
     const ms = dayWorkMs(day, now, tz);
-    const card = countingSystemForDay(day);
+    const card = countingSystemForChoice(row.slice.choice);
+    const lineId = row.slice.primary
+      ? row.day.id
+      : `${row.day.id}_${row.slice.choice}`;
     if (card === "acolad-virtual") {
       const virtualPay =
         typeof day.invoiceRate === "number" && day.invoiceRate >= 0
@@ -472,8 +549,8 @@ export function buildInvoiceDoc(
           : estimateVirtualDayEarnings(day, { now, timeZone: tz });
       if (virtualPay <= 0) continue;
       lines.push({
-        id: `work_${day.id}`,
-        dateLabel: monthDayLabel(day.calendarDate, day.startedAt),
+        id: `work_${lineId}`,
+        dateLabel: monthDayLabel(row.day.calendarDate, day.startedAt),
         description:
           ms > 0
             ? `Virtual · ${formatInvoiceDuration(ms)}`
@@ -490,8 +567,8 @@ export function buildInvoiceDoc(
       if (pay <= 0) continue;
       const travelOnly = isAcoladTravelOnlyDay(day);
       lines.push({
-        id: travelOnly ? `travel_${day.id}` : `work_${day.id}`,
-        dateLabel: monthDayLabel(day.calendarDate, day.startedAt),
+        id: travelOnly ? `travel_${lineId}` : `work_${lineId}`,
+        dateLabel: monthDayLabel(row.day.calendarDate, day.startedAt),
         description: travelOnly
           ? ms > 0
             ? `Travel · ${formatInvoiceDuration(ms)}`
@@ -514,8 +591,8 @@ export function buildInvoiceDoc(
         ? day.invoiceRate
         : workDayRateForHours(ms, rates);
     lines.push({
-      id: `work_${day.id}`,
-      dateLabel: monthDayLabel(day.calendarDate, day.startedAt),
+      id: `work_${lineId}`,
+      dateLabel: monthDayLabel(row.day.calendarDate, day.startedAt),
       description: formatInvoiceDuration(ms),
       hoursLabel: "",
       rate,
@@ -597,10 +674,14 @@ export function inferInvoiceDate(event: HourEvent, now: Date = new Date()): stri
 
 /** YYYY-MM for a billed day; falls back to the event start. */
 export function invoiceDayMonthKey(day: EventDay, event: HourEvent): string {
+  const extraStart = (day.extraClocks || [])
+    .map((row) => row.startedAt || row.endedAt || "")
+    .find(Boolean);
   const iso = (
     day.calendarDate ||
     (day.startedAt || "").slice(0, 10) ||
     (day.endedAt || "").slice(0, 10) ||
+    (extraStart || "").slice(0, 10) ||
     event.rangeStart ||
     ""
   ).slice(0, 10);
@@ -660,7 +741,13 @@ export function eventInvoiceMonthKeys(
   const found = new Set<string>();
   for (const day of event.days || []) {
     if (opts.payer && !dayBillsToPayer(day, opts.payer)) continue;
-    if (!dayHasInvoiceWork(day, rates, opts)) continue;
+    const slices = dayBillingSlices(day).filter((slice) =>
+      opts.payer ? payerForChoice(slice.choice) === opts.payer : true,
+    );
+    const hasWork = slices.some((slice) =>
+      sliceHasInvoiceWork(dayForSlice(day, slice), slice.choice, rates, opts),
+    );
+    if (!hasWork) continue;
     const key = invoiceDayMonthKey(day, event);
     if (key) found.add(key);
   }

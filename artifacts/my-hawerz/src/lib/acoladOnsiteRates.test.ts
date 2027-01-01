@@ -482,7 +482,7 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
     assert.notEqual(acoladOnsiteHeader.total, virtualHeader.total + 500);
     assert.equal(acoladOnsiteHeader.total === virtualHeader.total, false);
     assert.equal(ONSITE_X_LABEL, "onsite A");
-    assert.equal(ONSITE_T_LABEL, "T");
+    assert.equal(ONSITE_T_LABEL, "onsite T");
     assert.equal(VIRTUAL_LABEL, "virtual A");
   });
 });

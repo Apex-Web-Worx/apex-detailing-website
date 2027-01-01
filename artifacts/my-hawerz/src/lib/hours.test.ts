@@ -4,9 +4,14 @@ import {
   autoStopDeadlineMs,
   DAY_BILLING_CHOICES,
   dayBillingChoice,
+  dayBillingChoices,
   dayBillingPatch,
+  dayBillingSlices,
+  dayChoicesPatch,
   dayInvoicePayer,
   dayWorkType,
+  eventBillingChoices,
+  toggleBillingChoice,
   dueHourAlerts,
   formatDuration,
   isNightHour,
@@ -1786,6 +1791,51 @@ describe("day labels (name + tags) dual-device merge", () => {
     assert.equal(day.startedAt, stale.startedAt);
     assert.equal(day.endedAt, stale.endedAt);
   });
+
+  it("keeps event types and extra clocks across merge", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const stale = {
+      id: "d1",
+      name: "Day 1",
+      calendarDate: "2027-01-04",
+      startedAt: "2027-01-04T14:00:00.000Z",
+      endedAt: "2027-01-04T20:00:00.000Z",
+      source: "manual" as const,
+      workType: "onsite" as const,
+      payer: "tony" as const,
+      labelsAt: "2027-01-04T10:00:00.000Z",
+    };
+    const mixed = {
+      ...stale,
+      billingChoices: ["onsite-t", "virtual"] as const,
+      extraClocks: [
+        {
+          choice: "virtual" as const,
+          startedAt: "2027-01-04T21:00:00.000Z",
+          endedAt: "2027-01-05T01:00:00.000Z",
+        },
+      ],
+      labelsAt: "2027-01-08T18:00:00.000Z",
+    };
+    const local = wrap(stale);
+    const cloud = wrap(mixed);
+    local.events[0]!.eventTypes = ["onsite-t"];
+    local.events[0]!.eventTypesAt = "2027-01-04T10:00:00.000Z";
+    cloud.events[0]!.eventTypes = ["onsite-t", "virtual"];
+    cloud.events[0]!.eventTypesAt = "2027-01-08T18:00:00.000Z";
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.deepEqual(merged.events[0]?.eventTypes, ["onsite-t", "virtual"]);
+    assert.deepEqual(merged.events[0]?.days[0]?.billingChoices, [
+      "onsite-t",
+      "virtual",
+    ]);
+    assert.equal(
+      merged.events[0]?.days[0]?.extraClocks?.[0]?.startedAt,
+      "2027-01-04T21:00:00.000Z",
+    );
+    assert.equal(merged.events[0]?.days[0]?.startedAt, stale.startedAt);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, stale.endedAt);
+  });
 });
 
 describe("settingsAt + event metaAt dual-device merge", () => {
@@ -2084,14 +2134,14 @@ describe("delete day tombstones", () => {
 });
 
 describe("day billing chooser", () => {
-  it("shows virtual A, onsite A, and T", () => {
+  it("shows onsite A, onsite T, and virtual A", () => {
     assert.deepEqual(
       DAY_BILLING_CHOICES.map((c) => c.label),
-      ["virtual A", "onsite A", "T"],
+      ["onsite A", "onsite T", "virtual A"],
     );
     assert.equal(VIRTUAL_DAY_LABEL, "virtual A");
     assert.equal(ONSITE_X_DAY_LABEL, "onsite A");
-    assert.equal(ONSITE_T_DAY_LABEL, "T");
+    assert.equal(ONSITE_T_DAY_LABEL, "onsite T");
   });
 
   it("maps each choice to one work type and payer", () => {
@@ -2143,5 +2193,53 @@ describe("day billing chooser", () => {
     assert.equal(dayBillingChoice(onsiteT), "onsite-t");
     assert.equal(dayWorkType(onsiteT), "onsite");
     assert.equal(dayInvoicePayer(onsiteT), "tony");
+  });
+
+  it("lets an event keep virtual A and onsite T together", () => {
+    assert.deepEqual(toggleBillingChoice(["onsite-t"], "virtual"), [
+      "onsite-t",
+      "virtual",
+    ]);
+    assert.deepEqual(toggleBillingChoice(["onsite-t"], "onsite-t"), [
+      "onsite-t",
+    ]);
+    const event = {
+      days: [
+        {
+          id: "d1",
+          name: "Day 1",
+          startedAt: "2027-01-12T14:00:00.000Z",
+          endedAt: "2027-01-12T20:00:00.000Z",
+          source: "manual" as const,
+        },
+      ],
+    };
+    assert.deepEqual(eventBillingChoices(event), ["onsite-t"]);
+    assert.deepEqual(
+      eventBillingChoices({
+        ...event,
+        eventTypes: ["virtual", "onsite-t"],
+      }),
+      ["onsite-t", "virtual"],
+    );
+  });
+
+  it("keeps historical clocks on their original type when a second type is added", () => {
+    const day = {
+      id: "d1",
+      name: "Day 1",
+      workType: "onsite" as const,
+      payer: "tony" as const,
+      startedAt: "2027-01-12T14:00:00.000Z",
+      endedAt: "2027-01-12T20:00:00.000Z",
+      source: "manual" as const,
+    };
+    const mixed = { ...day, ...dayChoicesPatch(day, ["onsite-t", "virtual"]) };
+    assert.deepEqual(dayBillingChoices(mixed), ["onsite-t", "virtual"]);
+    assert.equal(mixed.startedAt, day.startedAt);
+    assert.equal(mixed.endedAt, day.endedAt);
+    const slices = dayBillingSlices(mixed);
+    assert.equal(slices.find((s) => s.choice === "onsite-t")?.startedAt, day.startedAt);
+    assert.equal(slices.find((s) => s.choice === "virtual")?.startedAt, null);
   });
 });

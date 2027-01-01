@@ -1,5 +1,11 @@
 /** Merge local + cloud tracker state so phone and desktop keep all hours/days. */
-import { dayPhase, type EventDay, type HourEvent } from "./hours";
+import {
+  dayPhase,
+  normalizeBillingChoices,
+  normalizeExtraClocks,
+  type EventDay,
+  type HourEvent,
+} from "./hours";
 import {
   ACOLAD_CLIENT_ID,
   ACOLAD_INVOICE_CLIENT,
@@ -43,6 +49,8 @@ export function pickDayLabels(a: EventDay, b: EventDay): Pick<
   | "labelsAt"
   | "workType"
   | "payer"
+  | "billingChoices"
+  | "extraClocks"
 > {
   const am = labelsMs(a);
   const bm = labelsMs(b);
@@ -57,6 +65,8 @@ export function pickDayLabels(a: EventDay, b: EventDay): Pick<
       labelsAt: a.labelsAt || null,
       workType: pickBillingTag(a.workType, null, ["virtual", "onsite"] as const),
       payer: pickBillingTag(a.payer, null, ["acolad", "tony"] as const),
+      billingChoices: choicesFromWinner(a, b),
+      extraClocks: clocksFromWinner(a, b),
     };
   }
   if (bm > am) {
@@ -70,6 +80,8 @@ export function pickDayLabels(a: EventDay, b: EventDay): Pick<
       labelsAt: b.labelsAt || null,
       workType: pickBillingTag(b.workType, null, ["virtual", "onsite"] as const),
       payer: pickBillingTag(b.payer, null, ["acolad", "tony"] as const),
+      billingChoices: choicesFromWinner(b, a),
+      extraClocks: clocksFromWinner(b, a),
     };
   }
   if (am > 0) {
@@ -84,6 +96,8 @@ export function pickDayLabels(a: EventDay, b: EventDay): Pick<
       labelsAt: a.labelsAt || null,
       workType: pickBillingTag(a.workType, b.workType, ["virtual", "onsite"] as const),
       payer: pickBillingTag(a.payer, b.payer, ["acolad", "tony"] as const),
+      billingChoices: pickChoiceList(a.billingChoices, b.billingChoices),
+      extraClocks: pickExtraClockList(a.extraClocks, b.extraClocks),
     };
   }
   const aName = (a.name || "").trim();
@@ -110,7 +124,62 @@ export function pickDayLabels(a: EventDay, b: EventDay): Pick<
     labelsAt: null,
     workType: pickBillingTag(a.workType, b.workType, ["virtual", "onsite"] as const),
     payer: pickBillingTag(a.payer, b.payer, ["acolad", "tony"] as const),
+    billingChoices: pickChoiceList(a.billingChoices, b.billingChoices),
+    extraClocks: pickExtraClockList(a.extraClocks, b.extraClocks),
   };
+}
+
+function pickChoiceList(
+  preferred: EventDay["billingChoices"],
+  fallback: EventDay["billingChoices"],
+): EventDay["billingChoices"] {
+  const first = normalizeBillingChoices(preferred);
+  if (first.length > 1) return first;
+  const second = normalizeBillingChoices(fallback);
+  if (second.length > 1) return second;
+  return first.length > 0 ? first : second.length > 0 ? second : null;
+}
+
+function pickExtraClockList(
+  preferred: EventDay["extraClocks"],
+  fallback: EventDay["extraClocks"],
+): EventDay["extraClocks"] {
+  const first = normalizeExtraClocks(preferred);
+  const second = normalizeExtraClocks(fallback);
+  if (first.length === 0) return second.length > 0 ? second : null;
+  if (second.length === 0) return first;
+  const byChoice = new Map(second.map((row) => [row.choice, row]));
+  for (const row of first) {
+    const prev = byChoice.get(row.choice);
+    byChoice.set(row.choice, {
+      choice: row.choice,
+      startedAt: row.startedAt || prev?.startedAt || null,
+      endedAt: row.endedAt || prev?.endedAt || null,
+    });
+  }
+  return [...byChoice.values()];
+}
+
+function choicesFromWinner(
+  winner: EventDay,
+  other: EventDay,
+): EventDay["billingChoices"] {
+  if (winner.billingChoices !== undefined) {
+    const next = normalizeBillingChoices(winner.billingChoices);
+    return next.length > 1 ? next : null;
+  }
+  return pickChoiceList(winner.billingChoices, other.billingChoices);
+}
+
+function clocksFromWinner(
+  winner: EventDay,
+  other: EventDay,
+): EventDay["extraClocks"] {
+  if (winner.extraClocks !== undefined) {
+    const next = normalizeExtraClocks(winner.extraClocks);
+    return next.length > 0 ? next : null;
+  }
+  return pickExtraClockList(winner.extraClocks, other.extraClocks);
 }
 
 function withDayLabels(base: EventDay, other: EventDay): EventDay {
@@ -345,6 +414,31 @@ function metaMs(event: { metaAt?: string | null }): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function eventTypesMs(event: { eventTypesAt?: string | null }): number {
+  const ms = Date.parse(event.eventTypesAt || "");
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function pickEventTypes(local: HourEvent, cloud: HourEvent): Pick<
+  HourEvent,
+  "eventTypes" | "eventTypesAt"
+> {
+  const lm = eventTypesMs(local);
+  const cm = eventTypesMs(cloud);
+  const from = (src: HourEvent, other: HourEvent) => {
+    const types = normalizeBillingChoices(src.eventTypes);
+    const fallback = normalizeBillingChoices(other.eventTypes);
+    return {
+      eventTypes: types.length > 0 ? types : fallback.length > 0 ? fallback : null,
+      eventTypesAt: src.eventTypesAt || other.eventTypesAt || null,
+    };
+  };
+  if (cm > lm) return from(cloud, local);
+  if (lm > cm) return from(local, cloud);
+  if (cm > 0) return from(cloud, local);
+  return from(local, cloud);
+}
+
 /** Event name / place / range — newer metaAt wins; legacy prefers non-empty. */
 function pickEventMeta(local: HourEvent, cloud: HourEvent): Pick<
   HourEvent,
@@ -411,10 +505,12 @@ function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
   const runningId =
     days.find((d) => dayPhase(d) === "running")?.id || null;
   const meta = pickEventMeta(local, cloud);
+  const types = pickEventTypes(local, cloud);
   return {
     ...local,
     ...cloud,
     ...meta,
+    ...types,
     days,
     deletedDayIds,
     activeDayId: runningId,
