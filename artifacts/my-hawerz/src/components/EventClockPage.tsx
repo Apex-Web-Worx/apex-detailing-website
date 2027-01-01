@@ -24,10 +24,14 @@ import {
   type HourEvent,
 } from "@/lib/hours";
 import {
+  countingSystemForDay,
+  estimateAcoladOnsiteEventEarnings,
   estimateDayEarnings,
-  estimateEventEarnings,
+  estimateTonyOnsiteEventEarnings,
   formatMoneyShort,
   invoiceRatesFromSettings,
+  ONSITE_T_LABEL,
+  ONSITE_X_LABEL,
   type InvoiceRates,
 } from "@/lib/invoice";
 import {
@@ -132,16 +136,22 @@ export function EventClockPage({
     [earningsKey, nowMs, workTz, event],
   );
   const approxEarnings = useMemo(
-    () => estimateEventEarnings(event, rates, { now, timeZone: workTz }),
+    () => estimateTonyOnsiteEventEarnings(event, rates, { now, timeZone: workTz }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [earningsKey, nowMs, workTz, rates, event],
+  );
+  const acoladOnsiteApprox = useMemo(
+    () => estimateAcoladOnsiteEventEarnings(event, { now, timeZone: workTz }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [earningsKey, nowMs, workTz, event],
   );
   const virtualApprox = useMemo(
     () => estimateVirtualEventEarnings(event, { now, timeZone: workTz }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [earningsKey, nowMs, workTz, event],
   );
-  const showApprox = eventHours.totalMs > 0;
+  const showApprox = approxEarnings.total > 0;
+  const showAcoladOnsite = acoladOnsiteApprox.total > 0;
   const showVirtual = virtualApprox.total > 0;
 
   // Accordion open state is LOCAL only — syncing it via activeDayId made
@@ -296,8 +306,21 @@ export function EventClockPage({
                       approxEarnings.currency,
                     )}
                   </p>
-                  <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
-                    Approx earnings
+                  <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
+                    {ONSITE_T_LABEL}
+                  </p>
+                </div>
+              ) : null}
+              {showAcoladOnsite ? (
+                <div>
+                  <p className="font-mono-num text-lg font-semibold leading-none text-[var(--day)]">
+                    {formatMoneyShort(
+                      acoladOnsiteApprox.total,
+                      acoladOnsiteApprox.currency,
+                    )}
+                  </p>
+                  <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
+                    {ONSITE_X_LABEL}
                   </p>
                 </div>
               ) : null}
@@ -748,8 +771,12 @@ function DayCard({
                 Virtual
               </span>
             ) : dayInvoicePayer(day) === "acolad" ? (
-              <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--day)]">
-                Acolad
+              <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--day)]">
+                {ONSITE_X_LABEL}
+              </span>
+            ) : dayWorkType(day) === "onsite" ? (
+              <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--day)]">
+                {ONSITE_T_LABEL}
               </span>
             ) : null}
           </div>
@@ -764,11 +791,15 @@ function DayCard({
             {hours.overtimeMs > 0
               ? ` · OT ${formatDuration(hours.overtimeMs)}`
               : ""}
-            {hours.totalMs > 0 ? (
+            {hours.totalMs > 0 || dayEarnings > 0 ? (
               <>
                 {" · "}
                 <span className="font-semibold text-[var(--day)]">
-                  ~{formatMoneyShort(dayEarnings)}
+                  {countingSystemForDay(day) === "acolad-onsite"
+                    ? `${ONSITE_X_LABEL} ~${formatMoneyShort(dayEarnings)}`
+                    : countingSystemForDay(day) === "tony-onsite"
+                      ? `${ONSITE_T_LABEL} ~${formatMoneyShort(dayEarnings)}`
+                      : `~${formatMoneyShort(dayEarnings)}`}
                 </span>
               </>
             ) : null}
@@ -865,7 +896,7 @@ function DayCard({
                     : "border border-[var(--line)] text-[var(--muted)]"
                 }`}
               >
-                Acolad
+                {ONSITE_X_LABEL}
               </button>
               <button
                 type="button"
@@ -878,7 +909,7 @@ function DayCard({
                     : "border border-[var(--line)] text-[var(--muted)]"
                 }`}
               >
-                Tony Robbins
+                {ONSITE_T_LABEL}
               </button>
             </div>
           ) : (

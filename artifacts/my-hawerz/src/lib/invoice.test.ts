@@ -329,7 +329,7 @@ describe("split payer invoices", () => {
     assert.equal(virtualLine?.total, virtualPay);
     assert.match(virtualLine?.description || "", /Virtual/);
     const onsiteAcolad = doc.lines.find((l) => l.dateLabel === "Jan 15");
-    assert.equal(onsiteAcolad?.rate, 450);
+    assert.equal(onsiteAcolad?.rate, 500);
     assert.equal(doc.sheetTabName, "January 2027 Acolad");
   });
 

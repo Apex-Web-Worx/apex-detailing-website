@@ -73,8 +73,8 @@ export type EventDay = {
    */
   labelsAt?: string | null;
   /**
-   * Virtual days always bill to Acolad. Missing / onsite keeps the Tony
-   * onsite day-rate invoice path used by older events.
+   * Virtual days always bill to Acolad virtual. Missing / onsite uses the
+   * payer: Acolad onsite card, or Tony Robbins tiers for untagged days.
    */
   workType?: "virtual" | "onsite" | null;
   /**

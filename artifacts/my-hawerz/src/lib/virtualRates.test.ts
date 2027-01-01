@@ -156,12 +156,14 @@ describe("estimateVirtualEventEarnings", () => {
         day({
           id: "a",
           calendarDate: "2026-12-02",
+          workType: "virtual",
           startedAt: "2026-12-02T14:00:00.000Z",
           endedAt: "2026-12-02T17:00:00.000Z",
         }),
         day({
           id: "b",
           calendarDate: "2026-12-05",
+          workType: "virtual",
           startedAt: "2026-12-05T15:00:00.000Z",
           endedAt: "2026-12-05T18:00:00.000Z",
         }),

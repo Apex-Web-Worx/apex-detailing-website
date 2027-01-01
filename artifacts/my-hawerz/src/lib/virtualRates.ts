@@ -10,6 +10,7 @@
  */
 import {
   daySplit,
+  dayWorkType,
   OVERTIME_AFTER_MS,
   type EventDay,
   type HourEvent,
@@ -189,7 +190,7 @@ export function estimateVirtualDayEarnings(
   return Math.round(weekdayVirtualPay(split) * 100) / 100;
 }
 
-/** Sum of virtual approx across all clocked days in an event. */
+/** Sum of virtual approx across virtual days only. Onsite days are excluded. */
 export function estimateVirtualEventEarnings(
   event: HourEvent,
   opts: { now?: Date; timeZone?: string | null } = {},
@@ -197,6 +198,7 @@ export function estimateVirtualEventEarnings(
   const tz = opts.timeZone ?? event.workplaceTimeZone;
   let total = 0;
   for (const day of event.days || []) {
+    if (dayWorkType(day) !== "virtual") continue;
     total += estimateVirtualDayEarnings(day, { now: opts.now, timeZone: tz });
   }
   return { total: Math.round(total * 100) / 100, currency: "USD" };
