@@ -16,6 +16,7 @@ import {
   formatInvoiceText,
   formatMoney,
   openInvoicePrintWindow,
+  ONSITE_X_LABEL,
   type InvoiceExpense,
 } from "@/lib/invoice";
 import { sheetsExportStatusMessage } from "@/lib/sheetsMonthTab";
@@ -769,7 +770,7 @@ export function EventInvoice({
       {selectedPayer === "acolad" ? (
         <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 p-3">
           <p className="text-[11px] font-semibold tracking-[0.14em] text-[var(--muted)]">
-            onsite - x
+            {ONSITE_X_LABEL}
           </p>
           <p className="text-[11px] leading-snug text-[var(--muted)]">
             Onsite days use the Acolad onsite card. Virtual days stay on the

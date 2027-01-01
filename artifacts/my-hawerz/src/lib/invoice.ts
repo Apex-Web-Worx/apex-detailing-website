@@ -297,7 +297,7 @@ export function estimateAcoladOnsiteEventEarnings(
 export type CountingSystem = "acolad-virtual" | "acolad-onsite" | "tony-onsite";
 
 /** Visible onsite names in the app. Invoice clients and Sheet tabs stay Acolad / Tony Robbins. */
-export const ONSITE_X_LABEL = "onsite - x";
+export const ONSITE_X_LABEL = "onsite - X";
 export const ONSITE_T_LABEL = "onsite - T";
 
 export function countingSystemForDay(day: EventDay): CountingSystem {

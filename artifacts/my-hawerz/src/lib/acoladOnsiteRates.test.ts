@@ -298,7 +298,7 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
    * Surfaces that calculate or display day / event money:
    * - estimateAcoladOnsiteDayEarnings (Acolad onsite card)
    * - estimateDayEarnings (day row approx on the clock page)
-   * - estimateAcoladOnsiteEventEarnings (event header + list "onsite - x")
+   * - estimateAcoladOnsiteEventEarnings (event header + list "onsite - X")
    * - estimateTonyOnsiteEventEarnings (header + list "onsite - T", Tony only)
    * - estimateVirtualEventEarnings (Virtual approx)
    * - estimateEventEarnings (combined invoice-equivalent total)
@@ -480,7 +480,7 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
     assert.notEqual(tonyHeader.total, 450 + 500);
     assert.notEqual(acoladOnsiteHeader.total, virtualHeader.total + 500);
     assert.equal(acoladOnsiteHeader.total === virtualHeader.total, false);
-    assert.equal(ONSITE_X_LABEL, "onsite - x");
+    assert.equal(ONSITE_X_LABEL, "onsite - X");
     assert.equal(ONSITE_T_LABEL, "onsite - T");
   });
 });
