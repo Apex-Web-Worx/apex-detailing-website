@@ -42,13 +42,15 @@ function todayInvoiceDate(): string {
   return `${y}/${m}/${day}`;
 }
 
-function sheetTabName(clientLabel: string, invoiceDate: string): string {
+/** Unique tab per invoice so November and December (and repeats) never overwrite. */
+function sheetTabName(clientLabel: string, invoiceDate: string, invoiceNo: number): string {
   const m = /^(\d{4})\/(\d{2})\/(\d{2})$/.exec(invoiceDate);
   const label = clientLabel.trim() || "Invoice";
-  if (!m) return label.slice(0, 80);
+  const suffix = ` #${invoiceNo}`;
+  if (!m) return `${label}${suffix}`.slice(0, 90);
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
   const monthYear = d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-  return `${monthYear} ${label}`.slice(0, 90);
+  return `${monthYear} ${label}${suffix}`.slice(0, 90);
 }
 
 async function loadSettings() {
@@ -282,7 +284,7 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
   const settings = await loadSettings();
   const invoiceNo = Math.max(1, settings.nextNumber || 1);
   const invoiceDate = todayInvoiceDate();
-  const tab = sheetTabName(client.label, invoiceDate);
+  const tab = sheetTabName(client.label, invoiceDate, invoiceNo);
   const snapshot: InvoiceSnapshot = {
     fromName: settings.fromName,
     fromAddress: settings.fromAddress,
