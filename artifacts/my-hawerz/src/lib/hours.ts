@@ -258,6 +258,128 @@ export function eventPhase(
   return "ready";
 }
 
+const YMD = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isYmd(value: string | null | undefined): value is string {
+  return Boolean(value && YMD.test(value));
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** Calendar day YYYY-MM-DD for `now` in the event (or phone) timezone. */
+export function ymdInTimeZone(
+  now: Date,
+  timeZone?: string | null,
+): string {
+  const p = zonedParts(now, effectiveTimeZone(timeZone));
+  return `${p.y}-${pad2(p.m + 1)}-${pad2(p.day)}`;
+}
+
+/**
+ * Inclusive calendar span for list grouping.
+ * Prefers rangeStart/rangeEnd; falls back to day calendarDate values.
+ */
+export function eventDateSpan(event: HourEvent): {
+  start: string | null;
+  end: string | null;
+} {
+  const dayDates = (event.days ?? [])
+    .map((d) => d.calendarDate)
+    .filter(isYmd)
+    .sort();
+  const start = isYmd(event.rangeStart) ? event.rangeStart : (dayDates[0] ?? null);
+  const end = isYmd(event.rangeEnd)
+    ? event.rangeEnd
+    : (dayDates[dayDates.length - 1] ?? null);
+  return { start, end };
+}
+
+/** Create-time proxy: metaAt, then the timestamp encoded in `ev_<base36>_…`. */
+export function eventCreatedMs(event: HourEvent): number {
+  const meta = Date.parse(event.metaAt || "");
+  if (!Number.isNaN(meta)) return meta;
+  const m = /^ev_([0-9a-z]+)_/i.exec(event.id || "");
+  if (m?.[1]) {
+    const n = Number.parseInt(m[1], 36);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+/**
+ * Ended for the home list:
+ * - live clock stays upcoming
+ * - every day clocked out, or
+ * - last calendar date is before today in the event zone
+ */
+export function isEventEnded(event: HourEvent, now: Date): boolean {
+  if (eventPhase(event) === "running") return false;
+  if (eventPhase(event) === "finished") return true;
+  const { end } = eventDateSpan(event);
+  if (!end) return false;
+  return end < ymdInTimeZone(now, event.workplaceTimeZone);
+}
+
+function eventEndedMs(event: HourEvent): number {
+  let max = 0;
+  for (const day of event.days ?? []) {
+    const t = Date.parse(day.endedAt || "");
+    if (!Number.isNaN(t) && t > max) max = t;
+  }
+  if (max) return max;
+  const end = eventDateSpan(event).end;
+  if (end) {
+    const t = Date.parse(`${end}T23:59:59.000Z`);
+    if (!Number.isNaN(t)) return t;
+  }
+  return eventCreatedMs(event);
+}
+
+function compareUpcoming(a: HourEvent, b: HourEvent): number {
+  const aSpan = eventDateSpan(a);
+  const bSpan = eventDateSpan(b);
+  const aUndated = !aSpan.start;
+  const bUndated = !bSpan.start;
+  if (aUndated !== bUndated) return aUndated ? -1 : 1;
+  if (aUndated && bUndated) return eventCreatedMs(b) - eventCreatedMs(a);
+  if (aSpan.start !== bSpan.start) {
+    return aSpan.start! < bSpan.start! ? -1 : 1;
+  }
+  const aRun = eventPhase(a) === "running";
+  const bRun = eventPhase(b) === "running";
+  if (aRun !== bRun) return aRun ? -1 : 1;
+  return eventCreatedMs(b) - eventCreatedMs(a);
+}
+
+function compareEnded(a: HourEvent, b: HourEvent): number {
+  const aEnd = eventDateSpan(a).end;
+  const bEnd = eventDateSpan(b).end;
+  if (aEnd && bEnd && aEnd !== bEnd) return aEnd < bEnd ? 1 : -1;
+  if (Boolean(aEnd) !== Boolean(bEnd)) return aEnd ? -1 : 1;
+  return eventEndedMs(b) - eventEndedMs(a);
+}
+
+/**
+ * Home list: newly created (no dates yet) first, then soonest upcoming.
+ * Ended events are split out of that list.
+ */
+export function partitionEventsForList(
+  events: HourEvent[],
+  now: Date,
+): { upcoming: HourEvent[]; ended: HourEvent[] } {
+  const upcoming: HourEvent[] = [];
+  const ended: HourEvent[] = [];
+  for (const event of events) {
+    if (isEventEnded(event, now)) ended.push(event);
+    else upcoming.push(event);
+  }
+  upcoming.sort(compareUpcoming);
+  ended.sort(compareEnded);
+  return { upcoming, ended };
+}
+
 export function newDayId(): string {
   return `day_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }

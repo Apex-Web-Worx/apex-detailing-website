@@ -366,7 +366,7 @@ export default function App() {
   const nightPct = (weekSplit.nightMs / weekTotal) * 100;
 
   return (
-    <div className="safe-pad relative mx-auto min-h-[100dvh] max-w-lg px-3 pb-8 pt-3 md:max-w-2xl">
+    <div className="safe-pad relative mx-auto min-h-[100dvh] max-w-lg px-3 pb-8 pt-3 md:max-w-4xl">
       {stopConfirm}
       {hourPrompt}
       {calendarOffer}
