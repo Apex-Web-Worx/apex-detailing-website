@@ -50,6 +50,9 @@ export function SettingsPanel({
   }, [settings, onChange]);
 
   const from = withDefaultInvoiceFrom(settings);
+  const activeClient = (settings.invoiceClients || []).find(
+    (c) => c.id === (settings.invoiceActiveClientId || ""),
+  );
 
   return (
     <div className="glass space-y-4 rounded-2xl p-4">
@@ -121,9 +124,9 @@ export function SettingsPanel({
           Invoice defaults
         </p>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
-          Your header fields, saved clients (choose one → BILL TO fills in),
-          and a Google Sheets webhook per client so each invoice lands as a
-          new tab in that client’s workbook.
+          Your header fields, and one saved client at a time: BILL TO plus
+          that client’s Google Sheets webhook so the invoice lands in their
+          workbook.
         </p>
         <div className="grid grid-cols-2 gap-2">
           <label className="block space-y-1 text-xs">
@@ -257,8 +260,8 @@ export function SettingsPanel({
             Invoice clients
           </p>
           <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Save each client once. On the invoice screen, choose them and BILL
-            TO fills in automatically.
+            Choose one client to see their name, BILL TO, webhook, and
+            spreadsheet. Save updates that client only.
           </p>
           <label className="block space-y-1 text-xs">
             <span className="text-[var(--muted)]">Active client</span>
@@ -315,6 +318,59 @@ export function SettingsPanel({
               className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-2 text-sm"
             />
           </label>
+          {activeClient ? (
+            <>
+              <label className="block space-y-1 text-xs">
+                <span className="text-[var(--muted)]">
+                  Google Sheets webhook
+                </span>
+                <input
+                  key={activeClient.id}
+                  type="url"
+                  value={sheetsWebhookForClient(
+                    activeClient,
+                    settings.invoiceSheetsWebhook,
+                  )}
+                  onChange={(e) => {
+                    const url = e.target.value.trim();
+                    onChange({
+                      invoiceClients: withClientSheetsWebhook(
+                        settings.invoiceClients || [],
+                        activeClient.id,
+                        url,
+                      ),
+                      ...(isRobbinsInvoiceClient(activeClient)
+                        ? { invoiceSheetsWebhook: url }
+                        : {}),
+                    });
+                  }}
+                  placeholder="https://script.google.com/macros/s/…/exec"
+                  aria-label={`${activeClient.label} Google Sheets webhook`}
+                  className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+                />
+              </label>
+              <SpreadsheetLinkField
+                clientId={activeClient.id}
+                clientLabel={activeClient.label}
+                savedUrl={spreadsheetUrlForClient(activeClient)}
+                onSave={(url) =>
+                  onChange({
+                    invoiceClients: withClientSheetsUrl(
+                      settings.invoiceClients || [],
+                      activeClient.id,
+                      url,
+                    ),
+                  })
+                }
+              />
+              <span className="block text-[10px] leading-snug text-[var(--muted)]">
+                In this invoice spreadsheet: Extensions → Apps Script → paste
+                scripts/hawerz-invoice-sheets.gs → deploy as web app → paste
+                that workbook’s URL here. Redeploy after script updates so the
+                logo appears and later events append to the month tab.
+              </span>
+            </>
+          ) : null}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -332,6 +388,15 @@ export function SettingsPanel({
                         over10: settings.invoiceDayRate,
                         over14: settings.invoiceOver14Rate,
                       },
+                      ...(activeClient
+                        ? {
+                            sheetsWebhook: sheetsWebhookForClient(
+                              activeClient,
+                              settings.invoiceSheetsWebhook,
+                            ),
+                            sheetsUrl: spreadsheetUrlForClient(activeClient),
+                          }
+                        : {}),
                     },
                   );
                   onChange({
@@ -339,6 +404,14 @@ export function SettingsPanel({
                     invoiceActiveClientId: client.id,
                     invoiceClientLabel: client.label,
                     invoiceBillTo: client.billTo,
+                    ...(isRobbinsInvoiceClient(client)
+                      ? {
+                          invoiceSheetsWebhook: sheetsWebhookForClient(
+                            client,
+                            settings.invoiceSheetsWebhook,
+                          ),
+                        }
+                      : {}),
                     ...(client.rates
                       ? {
                           invoiceTravelRate: client.rates.travel,
@@ -385,70 +458,6 @@ export function SettingsPanel({
               Remove
             </button>
           </div>
-        </div>
-        <div className="space-y-3">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-            Google Sheets webhooks
-          </p>
-          <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Paste a separate Apps Script /exec URL for each client. Acolad
-            needs its own workbook webhook. Tony Robbins keeps the previous
-            webhook until you paste a new URL. Save each workbook’s Google
-            Sheets link so you can open it from here.
-          </p>
-          {(settings.invoiceClients || []).map((client) => (
-            <div key={client.id} className="space-y-2">
-              <label className="block space-y-1 text-xs">
-                <span className="text-[var(--muted)]">
-                  {client.label} webhook
-                </span>
-                <input
-                  type="url"
-                  value={sheetsWebhookForClient(
-                    client,
-                    settings.invoiceSheetsWebhook,
-                  )}
-                  onChange={(e) => {
-                    const url = e.target.value.trim();
-                    onChange({
-                      invoiceClients: withClientSheetsWebhook(
-                        settings.invoiceClients || [],
-                        client.id,
-                        url,
-                      ),
-                      ...(isRobbinsInvoiceClient(client)
-                        ? { invoiceSheetsWebhook: url }
-                        : {}),
-                    });
-                  }}
-                  placeholder="https://script.google.com/macros/s/…/exec"
-                  aria-label={`${client.label} Google Sheets webhook`}
-                  className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
-                />
-              </label>
-              <SpreadsheetLinkField
-                clientId={client.id}
-                clientLabel={client.label}
-                savedUrl={spreadsheetUrlForClient(client)}
-                onSave={(url) =>
-                  onChange({
-                    invoiceClients: withClientSheetsUrl(
-                      settings.invoiceClients || [],
-                      client.id,
-                      url,
-                    ),
-                  })
-                }
-              />
-            </div>
-          ))}
-          <span className="block text-[10px] leading-snug text-[var(--muted)]">
-            In each invoice spreadsheet: Extensions → Apps Script → paste
-            scripts/hawerz-invoice-sheets.gs → deploy as web app → paste that
-            workbook’s URL on the matching client. Redeploy after script
-            updates so the logo appears and later events append to the month
-            tab.
-          </span>
         </div>
       </div>
 
