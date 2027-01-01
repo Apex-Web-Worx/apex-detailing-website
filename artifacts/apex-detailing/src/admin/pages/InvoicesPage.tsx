@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "wouter";
 import { Download, Plus, Trash2 } from "lucide-react";
 import { useAdmin } from "../context";
 import { AdminCard, EmptyState, fieldClass, GhostButton, PrimaryButton } from "../components/ui";
+import {
+  buildInvoicePdf,
+  downloadBlob,
+  prefersPhoneInvoiceActions,
+  scopeInvoiceCss,
+  shareInvoiceFile,
+} from "../invoice-print";
 
 type Client = {
   id: number;
@@ -355,6 +363,9 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   const [previewTitle, setPreviewTitle] = useState("Invoice preview");
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceRow | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
+  const [printBusy, setPrintBusy] = useState(false);
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [nextNumber, setNextNumber] = useState("20");
 
   const load = useCallback(async () => {
@@ -537,8 +548,15 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
     setPreviewHtml(html);
   };
 
+  const closePdfPreview = () => {
+    setPdfPreviewUrl(null);
+    setPdfFile(null);
+  };
+
   const closePreview = () => {
     document.body.classList.remove("printing-invoice");
+    closePdfPreview();
+    setPrintBusy(false);
     setPrintOpen(false);
     setPreviewHtml(null);
     setPreviewInvoice(null);
@@ -552,7 +570,28 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
     setPrintOpen(true);
   };
 
-  const printNow = () => {
+  const invoicePdfFile = async () => {
+    if (!previewHtml || !previewInvoice) {
+      throw new Error("Could not prepare this invoice");
+    }
+    const built = await buildInvoicePdf(previewHtml);
+    const filename = previewInvoice.filename.replace(/\.xlsx$/i, ".pdf");
+    const file = new File([built.blob], filename, { type: "application/pdf" });
+    return { file, previewUrl: built.previewUrl };
+  };
+
+  const sharePdfFile = async (file: File) => {
+    if (!previewInvoice || !client) return "unsupported" as const;
+    const text = `Invoice #${previewInvoice.invoiceNo} for ${client.label} · ${money(previewInvoice.grandTotalCents)}`;
+    return shareInvoiceFile(file, `Invoice #${previewInvoice.invoiceNo}`, text);
+  };
+
+  const showPdfPreview = (file: File, previewUrl: string) => {
+    setPdfFile(file);
+    setPdfPreviewUrl(previewUrl);
+  };
+
+  const printDesktop = () => {
     document.body.classList.add("printing-invoice");
     const cleanup = () => {
       document.body.classList.remove("printing-invoice");
@@ -563,43 +602,47 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
       window.print();
     } catch {
       cleanup();
-      setError("Print did not open. Tap Share, then print from your phone.");
+      setError("Print did not open. Use Share to send the invoice PDF.");
+    }
+  };
+
+  const printNow = async () => {
+    if (!previewHtml) {
+      setError("Could not print this invoice");
+      return;
+    }
+    if (!prefersPhoneInvoiceActions()) {
+      printDesktop();
+      return;
+    }
+    setPrintBusy(true);
+    setError(null);
+    try {
+      const built = await invoicePdfFile();
+      const shared = await sharePdfFile(built.file);
+      if (shared === "shared" || shared === "aborted") return;
+      showPdfPreview(built.file, built.previewUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not print this invoice");
+    } finally {
+      setPrintBusy(false);
     }
   };
 
   const sharePreview = async () => {
     if (!previewHtml || !previewInvoice || !client) return;
-    const filename = previewInvoice.filename.replace(/\.xlsx$/i, ".html");
-    const file = new File([previewHtml], filename, { type: "text/html" });
-    const text = `Invoice #${previewInvoice.invoiceNo} for ${client.label} · ${money(previewInvoice.grandTotalCents)}`;
+    setPrintBusy(true);
+    setError(null);
     try {
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({
-          title: `Invoice #${previewInvoice.invoiceNo}`,
-          text,
-          files: [file],
-        });
-        return;
-      }
-      if (navigator.share) {
-        await navigator.share({
-          title: `Invoice #${previewInvoice.invoiceNo}`,
-          text,
-        });
-        return;
-      }
-      const url = URL.createObjectURL(file);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      setNote("Invoice file saved. You can send it to the client.");
+      const built = await invoicePdfFile();
+      const shared = await sharePdfFile(built.file);
+      if (shared === "shared" || shared === "aborted") return;
+      downloadBlob(built.file, built.file.name);
+      setNote("Invoice PDF saved. You can send it to the client.");
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
       setError(err instanceof Error ? err.message : "Could not share invoice");
+    } finally {
+      setPrintBusy(false);
     }
   };
 
@@ -926,15 +969,27 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
         </div>
       ) : null}
 
-      {previewHtml && printOpen ? (
-        <InvoicePrintScreen
-          html={previewHtml}
-          title={previewTitle}
-          onClose={() => setPrintOpen(false)}
-          onPrint={printNow}
-          onShare={() => void sharePreview()}
-        />
-      ) : null}
+      {previewHtml && printOpen
+        ? createPortal(
+            <InvoicePrintScreen
+              html={previewHtml}
+              title={previewTitle}
+              busy={printBusy}
+              pdfPreviewUrl={pdfPreviewUrl}
+              onClose={() => {
+                closePdfPreview();
+                setPrintOpen(false);
+              }}
+              onPrint={() => void printNow()}
+              onShare={() => void sharePreview()}
+              onSavePdf={() => {
+                if (pdfFile) downloadBlob(pdfFile, pdfFile.name);
+              }}
+              onClosePdf={closePdfPreview}
+            />,
+            document.body,
+          )
+        : null}
 
       {previewHtml && !printOpen ? (
         <div className="fixed inset-0 z-50 bg-black flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
@@ -959,10 +1014,11 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
               </button>
               <button
                 type="button"
-                className="min-h-12 rounded-xl border border-white/10 text-sm font-semibold text-white touch-manipulation"
+                className="min-h-12 rounded-xl border border-white/10 text-sm font-semibold text-white touch-manipulation disabled:opacity-40"
+                disabled={printBusy}
                 onClick={() => void sharePreview()}
               >
-                Share
+                {printBusy ? "Preparing…" : "Share"}
               </button>
               {client.email ? (
                 <button
@@ -989,19 +1045,28 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
 function InvoicePrintScreen({
   html,
   title,
+  busy,
+  pdfPreviewUrl,
   onClose,
   onPrint,
   onShare,
+  onSavePdf,
+  onClosePdf,
 }: {
   html: string;
   title: string;
+  busy: boolean;
+  pdfPreviewUrl: string | null;
   onClose: () => void;
   onPrint: () => void;
   onShare: () => void;
+  onSavePdf: () => void;
+  onClosePdf: () => void;
 }) {
   const parsed = useMemo(() => new DOMParser().parseFromString(html, "text/html"), [html]);
-  const css = parsed.querySelector("style")?.textContent || "";
+  const css = scopeInvoiceCss(parsed.querySelector("style")?.textContent || "");
   const body = parsed.body.innerHTML;
+  const phone = prefersPhoneInvoiceActions();
   return (
     <div
       id="invoice-print-root"
@@ -1022,26 +1087,55 @@ function InvoicePrintScreen({
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            className="min-h-12 rounded-xl bg-[#FF2AD4] text-sm font-semibold text-white touch-manipulation"
+            className="min-h-12 rounded-xl bg-[#FF2AD4] text-sm font-semibold text-white touch-manipulation disabled:opacity-40"
+            disabled={busy}
             onClick={onPrint}
           >
-            Print now
+            {busy ? "Preparing…" : "Print now"}
           </button>
           <button
             type="button"
-            className="min-h-12 rounded-xl border border-black/10 text-sm font-semibold touch-manipulation"
+            className="min-h-12 rounded-xl border border-black/10 text-sm font-semibold touch-manipulation disabled:opacity-40"
+            disabled={busy}
             onClick={onShare}
           >
             Share
           </button>
         </div>
       </div>
-      <div
-        className="invoice-print-sheet flex-1 overflow-auto"
-        dangerouslySetInnerHTML={{ __html: body }}
-      />
+      {pdfPreviewUrl ? (
+        <div className="invoice-print-sheet flex-1 min-h-0 overflow-auto bg-white px-3 py-3">
+          <div className="invoice-print-toolbar mb-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-[#444]">Invoice PDF ready. Save it, then print or send from your phone.</p>
+              <button
+                type="button"
+                className="min-h-11 px-3 rounded-xl border border-black/10 text-sm font-semibold touch-manipulation"
+                onClick={onClosePdf}
+              >
+                Back
+              </button>
+            </div>
+            <button
+              type="button"
+              className="w-full min-h-12 rounded-xl bg-[#111] text-sm font-semibold text-white touch-manipulation"
+              onClick={onSavePdf}
+            >
+              Save PDF
+            </button>
+          </div>
+          <img src={pdfPreviewUrl} alt={title} className="w-full h-auto bg-white shadow-sm" />
+        </div>
+      ) : (
+        <div
+          className="invoice-print-sheet flex-1 min-h-0 overflow-auto"
+          dangerouslySetInnerHTML={{ __html: body }}
+        />
+      )}
       <p className="invoice-print-toolbar px-3 py-2 text-xs text-[#666] border-t border-black/10">
-        If the print sheet does not open, tap Share and print from your phone.
+        {phone
+          ? "On a phone, Print now opens the share sheet. Tap Print there, or send the PDF."
+          : "Print now opens the print dialog. Share sends a PDF of this invoice."}
       </p>
     </div>
   );

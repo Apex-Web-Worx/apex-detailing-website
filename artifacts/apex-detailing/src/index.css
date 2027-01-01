@@ -1684,6 +1684,10 @@
 }
 
 @media print {
+  html:has(body.printing-invoice),
+  body.printing-invoice {
+    background: #fff !important;
+  }
   body.printing-invoice > *:not(#invoice-print-root) {
     display: none !important;
   }
@@ -1691,6 +1695,8 @@
     display: block !important;
     position: static !important;
     inset: auto !important;
+    width: auto !important;
+    height: auto !important;
     background: #fff;
     color: #1a1a1a;
   }
@@ -1699,5 +1705,6 @@
   }
   body.printing-invoice .invoice-print-sheet {
     overflow: visible !important;
+    height: auto !important;
   }
 }
