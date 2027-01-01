@@ -833,6 +833,38 @@ describe("server mergeSettingsByAt telegram chat id", () => {
       "https://script.google.com/macros/s/abc123/exec",
     );
   });
+
+  it("does not wipe a per-client Sheets webhook when newer settings blank it", async () => {
+    const { mergeSettingsByAt } = await import("../../api/settingsMerge");
+    const cur = {
+      invoiceClients: [
+        {
+          id: "cli_acolad",
+          label: "Acolad",
+          billTo: "Acolad",
+          sheetsWebhook: "https://script.google.com/macros/s/acolad/exec",
+        },
+      ],
+      settingsAt: "2026-12-08T10:00:00.000Z",
+    };
+    const incoming = {
+      invoiceDayRate: 900,
+      invoiceClients: [
+        { id: "cli_acolad", label: "Acolad", billTo: "Acolad" },
+      ],
+      settingsAt: "2026-12-08T18:00:00.000Z",
+    };
+    const merged = mergeSettingsByAt(cur, incoming);
+    assert.equal(merged.invoiceDayRate, 900);
+    const clients = merged.invoiceClients as Array<{
+      id: string;
+      sheetsWebhook?: string;
+    }>;
+    assert.equal(
+      clients.find((c) => c.id === "cli_acolad")?.sheetsWebhook,
+      "https://script.google.com/macros/s/acolad/exec",
+    );
+  });
 });
 
 

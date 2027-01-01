@@ -859,7 +859,7 @@ function DayCard({
                 onClick={() =>
                   tracker.setDayBilling(event.id, day.id, { payer: "acolad" })
                 }
-                className={`tap min-h-11 rounded-xl text-sm font-bold ${
+                className={`tap min-h-11 rounded-xl px-1.5 text-center text-[13px] font-bold leading-tight sm:text-sm ${
                   dayInvoicePayer(day) === "acolad"
                     ? "bg-[var(--day)] text-[#041018]"
                     : "border border-[var(--line)] text-[var(--muted)]"
@@ -872,13 +872,13 @@ function DayCard({
                 onClick={() =>
                   tracker.setDayBilling(event.id, day.id, { payer: "tony" })
                 }
-                className={`tap min-h-11 rounded-xl text-sm font-bold ${
+                className={`tap min-h-11 rounded-xl px-1.5 text-center text-[13px] font-bold leading-tight sm:text-sm ${
                   dayInvoicePayer(day) === "tony"
                     ? "bg-[var(--day)] text-[#041018]"
                     : "border border-[var(--line)] text-[var(--muted)]"
                 }`}
               >
-                Tony
+                Tony Robbins
               </button>
             </div>
           ) : (
