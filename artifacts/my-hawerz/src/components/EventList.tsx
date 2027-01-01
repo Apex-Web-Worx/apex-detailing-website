@@ -4,7 +4,6 @@ import {
   dayPhase,
   eventPhase,
   eventSplit,
-  flyTags,
   formatDuration,
   partitionEventsForList,
   type HourEvent,
@@ -41,7 +40,6 @@ function EventRow({
 }) {
   const phase = eventPhase(event);
   const split = eventSplit(event, now, event.workplaceTimeZone);
-  const travelBits = event.days.flatMap((d) => flyTags(d));
   const done = event.days.filter((d) => dayPhase(d) === "finished").length;
   const city =
     event.workplaceAddress?.split(",")[0]?.trim() ||
@@ -85,65 +83,49 @@ function EventRow({
                 </span>
               ) : null}
             </div>
-            <p className="mt-0.5 text-xs text-[var(--muted)]">
-              {city ? `${city} · ` : ""}
-              {event.rangeStart && event.rangeEnd
-                ? `${event.rangeStart.slice(5)} → ${event.rangeEnd.slice(5)} · `
-                : ""}
-              {event.days.length}d
-              {done ? ` · ${done} done` : ""}
-              {travelBits.includes("SHOW") ? " · SHOW" : ""}
-              {travelBits.includes("PREP") ? " · PREP" : ""}
-              {travelBits.includes("FLY IN") ? " · IN" : ""}
-              {travelBits.includes("FLY OUT") ? " · OUT" : ""}
-              {travelBits.includes("LOAD OUT") ? " · LOAD" : ""}
+            <p className="mt-0.5 flex flex-wrap gap-x-1 text-xs text-[var(--muted)]">
+              {city ? (
+                <span className="whitespace-nowrap">{city}</span>
+              ) : null}
+              {event.rangeStart && event.rangeEnd ? (
+                <span className="whitespace-nowrap">
+                  {city ? "· " : ""}
+                  {event.rangeStart.slice(5)} → {event.rangeEnd.slice(5)}
+                </span>
+              ) : null}
+              <span className="whitespace-nowrap">
+                {city || (event.rangeStart && event.rangeEnd) ? "· " : ""}
+                {event.days.length}d
+              </span>
+              {done ? (
+                <span className="whitespace-nowrap">· {done} done</span>
+              ) : null}
             </p>
             <p className="font-mono-num mt-1 text-sm">
               {formatDuration(split.totalMs)}
-              <span className="text-[var(--muted)]"> · </span>
-              <span className="text-[var(--day)]">
-                {formatDuration(split.dayMs)}
-              </span>
-              <span className="text-[var(--muted)]"> / </span>
-              <span className="text-[var(--night)]">
-                {formatDuration(split.nightMs)}
-              </span>
-              {split.overtimeMs > 0 ? (
-                <>
-                  <span className="text-[var(--muted)]"> · </span>
-                  <span className="text-[var(--ot)]">
-                    OT {formatDuration(split.overtimeMs)}
-                  </span>
-                </>
-              ) : null}
-              {showApprox ? (
-                <>
-                  <span className="text-[var(--muted)]"> · </span>
-                  <span className="font-semibold text-[var(--day)]">
+            </p>
+            {showApprox || showAcoladOnsite || showVirtual ? (
+              <p className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-sm">
+                {showApprox ? (
+                  <span className="whitespace-nowrap font-semibold text-[var(--day)]">
                     {ONSITE_T_LABEL} ~
                     {formatMoneyShort(earnings.total, earnings.currency)}
                   </span>
-                </>
-              ) : null}
-              {showAcoladOnsite ? (
-                <>
-                  <span className="text-[var(--muted)]"> · </span>
-                  <span className="font-semibold text-[var(--day)]">
+                ) : null}
+                {showAcoladOnsite ? (
+                  <span className="whitespace-nowrap font-semibold text-[var(--day)]">
                     {ONSITE_X_LABEL} ~
                     {formatMoneyShort(acoladOnsite.total, acoladOnsite.currency)}
                   </span>
-                </>
-              ) : null}
-              {showVirtual ? (
-                <>
-                  <span className="text-[var(--muted)]"> · </span>
-                  <span className="font-semibold text-[var(--night)]">
+                ) : null}
+                {showVirtual ? (
+                  <span className="whitespace-nowrap font-semibold text-[var(--night)]">
                     {VIRTUAL_LABEL} ~
                     {formatMoneyShort(virtual.total, virtual.currency)}
                   </span>
-                </>
-              ) : null}
-            </p>
+                ) : null}
+              </p>
+            ) : null}
           </div>
           <ChevronRight className="h-5 w-5 shrink-0 text-[var(--muted)]" />
         </button>
