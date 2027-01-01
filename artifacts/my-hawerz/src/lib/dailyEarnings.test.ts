@@ -218,7 +218,7 @@ describe("daily virtual and onsite earnings", () => {
     assert.equal(estimateVirtualEventEarnings(event, opts).total, 600);
   });
 
-  it("a leftover extra virtual clock does not inflate virtual A", () => {
+  it("a mixed day bills the main clock and the other type's saved hours separately", () => {
     const mixed = day({
       id: "mixed",
       calendarDate: "2027-01-13",
@@ -239,16 +239,18 @@ describe("daily virtual and onsite earnings", () => {
     const virtual = estimateDayChoiceEarnings(mixed, "virtual", RATES, opts);
     assert.equal(tony.total, 450);
     assert.equal(tony.hoursMs, 6 * 3_600_000);
-    assert.equal(virtual.total, 0);
-    assert.equal(virtual.hoursMs, 0);
+    // 4:00 PM–8:00 PM ET is its own 4h virtual clock, not the onsite 6h.
+    assert.equal(virtual.total, 200);
+    assert.equal(virtual.hoursMs, 4 * 3_600_000);
     assert.equal(
       estimateTonyOnsiteEventEarnings(mixedEvent, RATES, opts).total,
       450,
     );
-    assert.equal(estimateVirtualEventEarnings(mixedEvent, opts).total, 0);
+    assert.equal(estimateVirtualEventEarnings(mixedEvent, opts).total, 200);
+    assert.equal(tony.total + virtual.total, 650);
   });
 
-  it("onsite T fly-out ignores leftover virtual hours and keeps cards separate", () => {
+  it("onsite T fly-out ignores leftover virtual hours and keeps cards separate", async () => {
     const shot = day({
       id: "shot",
       calendarDate: "2027-02-06",
@@ -270,12 +272,13 @@ describe("daily virtual and onsite earnings", () => {
     assert.equal(tony.total, 225);
     assert.equal(tony.hoursMs, 0);
     assert.equal(virtual.total, 0);
-    assert.equal(virtual.hoursMs, 0);
     assert.equal(
       estimateTonyOnsiteEventEarnings(shotEvent, RATES, opts).total,
       225,
     );
     assert.equal(estimateVirtualEventEarnings(shotEvent, opts).total, 0);
+    const { eventSplit } = await import("./hours.ts");
+    assert.equal(eventSplit(shotEvent, opts.now, opts.timeZone).totalMs, 0);
   });
 
   it("tapping a type recounts the same clock on that type's card only", async () => {
@@ -334,6 +337,54 @@ describe("daily virtual and onsite earnings", () => {
     assert.equal(estimateVirtualDayEarnings(mixed, opts), 0);
   });
 
+  it("a saved mixed day keeps both types and does not copy the main clock onto virtual", async () => {
+    const { normalizeStatePayload } = await import("./storage.ts");
+    const loaded = normalizeStatePayload({
+      events: [
+        {
+          id: "ev_saved_mix",
+          name: "Saved mixed day",
+          workplaceTimeZone: TZ,
+          eventTypes: ["onsite-t", "virtual"],
+          days: [
+            {
+              id: "saved",
+              name: "Day 1",
+              calendarDate: "2027-01-13",
+              workType: "onsite",
+              payer: "tony",
+              billingChoices: ["onsite-t", "virtual"],
+              startedAt: "2027-01-13T14:00:00.000Z",
+              endedAt: "2027-01-13T20:00:00.000Z",
+              source: "manual",
+              extraClocks: [
+                { choice: "virtual", startedAt: null, endedAt: null },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const event = loaded!.events[0]!;
+    const day = event.days[0]!;
+    assert.deepEqual(day.billingChoices, ["onsite-t", "virtual"]);
+    assert.equal(day.startedAt, "2027-01-13T14:00:00.000Z");
+    assert.equal(day.endedAt, "2027-01-13T20:00:00.000Z");
+    assert.equal(
+      estimateDayChoiceEarnings(day, "onsite-t", RATES, opts).total,
+      450,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(day, "virtual", RATES, opts).total,
+      0,
+    );
+    assert.equal(
+      estimateTonyOnsiteEventEarnings(event, RATES, opts).total +
+        estimateVirtualEventEarnings(event, opts).total,
+      450,
+    );
+  });
+
   it("virtual fly out, load out, and prep stay $0 while show still counts", () => {
     const base = {
       calendarDate: "2027-01-04",
@@ -377,6 +428,100 @@ describe("daily virtual and onsite earnings", () => {
         opts,
       ).total,
       400,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(
+        day({ id: "v-show-fly", ...base, show: true, flyOut: true }),
+        "virtual",
+        RATES,
+        opts,
+      ).total,
+      0,
+    );
+  });
+
+  it("Show plus Fly out combines work and flying on each onsite card", () => {
+    const clocked = {
+      calendarDate: "2027-01-13",
+      startedAt: "2027-01-13T14:00:00.000Z",
+      endedAt: "2027-01-13T20:00:00.000Z",
+      show: true,
+      flyOut: true,
+    };
+    const onsiteA = day({
+      id: "a-show-fly",
+      ...clocked,
+      payer: "acolad",
+    });
+    const onsiteT = day({
+      id: "t-show-fly",
+      ...clocked,
+      payer: "tony",
+    });
+    assert.equal(
+      estimateDayChoiceEarnings(onsiteA, "onsite-x", RATES, opts).total,
+      750,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(onsiteT, "onsite-t", RATES, opts).total,
+      675,
+    );
+    assert.equal(
+      estimateAcoladOnsiteEventEarnings(eventWith([onsiteA]), opts).total,
+      750,
+    );
+    assert.equal(
+      estimateTonyOnsiteEventEarnings(eventWith([onsiteT]), RATES, opts).total,
+      675,
+    );
+  });
+
+  it("a saved Show and Fly out day picks up the combined price on load", async () => {
+    const { normalizeStatePayload } = await import("./storage.ts");
+    const loaded = normalizeStatePayload({
+      events: [
+        {
+          id: "ev_saved_show_fly",
+          name: "Saved show fly",
+          workplaceTimeZone: TZ,
+          eventTypes: ["onsite-x", "onsite-t"],
+          days: [
+            {
+              id: "saved-a",
+              name: "Onsite A",
+              calendarDate: "2027-01-13",
+              workType: "onsite",
+              payer: "acolad",
+              show: true,
+              flyOut: true,
+              source: "manual",
+            },
+            {
+              id: "saved-t",
+              name: "Onsite T",
+              calendarDate: "2027-01-13",
+              workType: "onsite",
+              payer: "tony",
+              show: true,
+              flyOut: true,
+              startedAt: "2027-01-13T14:00:00.000Z",
+              endedAt: "2027-01-13T20:00:00.000Z",
+              source: "manual",
+            },
+          ],
+        },
+      ],
+    });
+    const event = loaded!.events[0]!;
+    assert.equal(event.days[0]!.show, true);
+    assert.equal(event.days[0]!.flyOut, true);
+    assert.equal(
+      estimateDayChoiceEarnings(event.days[0]!, "onsite-x", RATES, opts).total,
+      750,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(event.days[1]!, "onsite-t", RATES, opts).total,
+      675,
     );
   });
 });

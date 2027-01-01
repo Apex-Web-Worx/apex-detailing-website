@@ -11,10 +11,11 @@ import { distanceMeters } from "@/lib/geo";
 import {
   autoStopDeadlineMs,
   DAY_BILLING_CHOICES,
+  dayBillingChoices,
   dayNeedsDeleteConfirm,
   dayPhase,
-  dayPrimaryChoice,
   daySplit,
+  toggleBillingChoice,
   eventBillingChoices,
   eventSplit,
   formatDuration,
@@ -333,6 +334,18 @@ export function EventClockPage({
                   </p>
                 </div>
               ))}
+              {typeCards.length > 1 ? (
+                <div className="min-w-[4.5rem] text-right">
+                  <p className="font-mono-num text-lg font-semibold leading-none">
+                    {formatMoneyShort(
+                      typeCards.reduce((sum, card) => sum + card.amount, 0),
+                    )}
+                  </p>
+                  <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
+                    combined
+                  </p>
+                </div>
+              ) : null}
             </div>
           </div>
         </div>
@@ -701,7 +714,7 @@ function DayCard({
 }) {
   const phase = dayPhase(day);
   const nowMs = now.getTime();
-  const dayChoices = [dayPrimaryChoice(day)];
+  const dayChoices = dayBillingChoices(day);
   const dayMoneyKey = `${day.startedAt ?? ""}:${day.endedAt ?? ""}:${Number(day.flyIn)}:${Number(day.flyOut)}:${Number(day.show)}:${Number(day.prep)}:${Number(day.loadOut)}:${day.invoiceRate ?? ""}:${day.labelsAt ?? ""}:${day.workType ?? ""}:${day.payer ?? ""}:${(day.billingChoices ?? []).join(",")}:${JSON.stringify(day.extraClocks ?? [])}:${rates.dayRate}:${rates.travelRate}:${rates.under10Rate ?? ""}:${rates.over14Rate ?? ""}`;
   const primaryHours = useMemo(
     () => daySplit(day, now, timeZone),
@@ -855,6 +868,14 @@ function DayCard({
                   {choiceLabel(row.choice)} {formatMoneyShort(row.total)}
                 </span>
               ))}
+              {dayChoiceMoney.length > 1 ? (
+                <span className="font-semibold">
+                  combined{" "}
+                  {formatMoneyShort(
+                    dayChoiceMoney.reduce((sum, row) => sum + row.total, 0),
+                  )}
+                </span>
+              ) : null}
             </p>
           ) : null}
         </div>
@@ -921,9 +942,11 @@ function DayCard({
                       type="button"
                       aria-pressed={selected}
                       onClick={() =>
-                        tracker.setDayBillingChoices(event.id, day.id, [
-                          choice.id,
-                        ])
+                        tracker.setDayBillingChoices(
+                          event.id,
+                          day.id,
+                          toggleBillingChoice(dayChoices, choice.id),
+                        )
                       }
                       className={`tap flex min-h-11 items-center justify-between rounded-xl px-3 text-sm font-bold ${
                         selected
@@ -947,7 +970,8 @@ function DayCard({
                 })}
               </div>
               <p className="text-[11px] leading-snug text-[var(--muted)]">
-                Tap a type to count this day’s hours on that rate card.
+                Tap every type this day used. The main clock stays on the first
+                type. Another type uses its own saved hours.
               </p>
             </div>
           ) : (
