@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   isAllowedSheetsWebhook,
   rateLimitSheetsExport,
+  sheetsRedirectMethod,
 } from "./sheets-invoice.ts";
 
 describe("isAllowedSheetsWebhook", () => {
@@ -55,5 +56,18 @@ describe("rateLimitSheetsExport", () => {
       assert.equal(rateLimitSheetsExport(id, 3, 60_000), true);
     }
     assert.equal(rateLimitSheetsExport(id, 3, 60_000), false);
+  });
+});
+
+describe("sheetsRedirectMethod", () => {
+  it("switches POST→GET on 302/303 (Apps Script ContentService)", () => {
+    assert.equal(sheetsRedirectMethod(302, "POST"), "GET");
+    assert.equal(sheetsRedirectMethod(303, "POST"), "GET");
+    assert.equal(sheetsRedirectMethod(301, "POST"), "GET");
+  });
+
+  it("keeps method on 307/308", () => {
+    assert.equal(sheetsRedirectMethod(307, "POST"), "POST");
+    assert.equal(sheetsRedirectMethod(308, "GET"), "GET");
   });
 });
