@@ -50,6 +50,44 @@ describe("makeDaysFromRange", () => {
   });
 });
 
+describe("makeDaysFromDates", () => {
+  it("keeps only picked dates and does not fill gaps", async () => {
+    const { makeDaysFromDates } = await import("./hours.ts");
+    const days = makeDaysFromDates(
+      ["2027-01-15", "2027-01-04", "2027-01-12", "2027-01-04"],
+      [],
+    );
+    assert.deepEqual(
+      days.map((d) => d.calendarDate),
+      ["2027-01-04", "2027-01-12", "2027-01-15"],
+    );
+    assert.equal(days.length, 3);
+    assert.equal(
+      days.some((d) => d.calendarDate === "2027-01-05"),
+      false,
+    );
+  });
+
+  it("keeps logged hours on a picked date that already existed", async () => {
+    const { makeDaysFromDates } = await import("./hours.ts");
+    const existing = [
+      {
+        id: "day_jan4",
+        name: "Day 1",
+        calendarDate: "2027-01-04",
+        startedAt: "2027-01-04T14:00:00.000Z",
+        endedAt: "2027-01-04T20:00:00.000Z",
+        source: "manual" as const,
+      },
+    ];
+    const days = makeDaysFromDates(["2027-01-04", "2027-01-12"], existing);
+    assert.equal(days.length, 2);
+    assert.equal(days[0]?.id, "day_jan4");
+    assert.equal(days[0]?.startedAt, "2027-01-04T14:00:00.000Z");
+    assert.equal(days[1]?.calendarDate, "2027-01-12");
+  });
+});
+
 describe("isNightHour", () => {
   it("marks 10pm–5:59am as night", () => {
     assert.equal(isNightHour(new Date(2026, 2, 4, 22, 0, 0)), true);
@@ -1581,6 +1619,38 @@ describe("day labels (name + tags) dual-device merge", () => {
     const picked = pickDayLabels(a, b);
     assert.equal(picked.name, "Prep day");
     assert.equal(picked.prep, true);
+  });
+
+  it("newer labelsAt wins for workType and payer tags", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const stale = {
+      id: "d1",
+      name: "Day 1",
+      calendarDate: "2027-01-04",
+      flyIn: false,
+      flyOut: false,
+      show: false,
+      prep: false,
+      loadOut: false,
+      startedAt: "2027-01-04T14:00:00.000Z",
+      endedAt: "2027-01-04T22:00:00.000Z",
+      source: "manual",
+      workType: "onsite",
+      payer: "tony",
+      labelsAt: "2027-01-04T10:00:00.000Z",
+    };
+    const tagged = {
+      ...stale,
+      workType: "virtual",
+      payer: "acolad",
+      labelsAt: "2027-01-08T18:00:00.000Z",
+    };
+    const merged = mergeAppStates(wrap(stale) as any, wrap(tagged) as any);
+    const day = merged.events[0]!.days[0]!;
+    assert.equal(day.workType, "virtual");
+    assert.equal(day.payer, "acolad");
+    assert.equal(day.startedAt, stale.startedAt);
+    assert.equal(day.endedAt, stale.endedAt);
   });
 });
 

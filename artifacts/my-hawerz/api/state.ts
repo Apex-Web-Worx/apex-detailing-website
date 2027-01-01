@@ -516,6 +516,11 @@ function pickDayLabelsRaw(
     prep: Boolean(src.prep),
     loadOut: Boolean(src.loadOut),
     labelsAt: typeof src.labelsAt === "string" ? src.labelsAt : null,
+    workType:
+      src.workType === "virtual" || src.workType === "onsite"
+        ? src.workType
+        : null,
+    payer: src.payer === "acolad" || src.payer === "tony" ? src.payer : null,
   });
   if (am > bm) return from(a, b.name);
   if (bm > am) return from(b, a.name);
@@ -542,6 +547,18 @@ function pickDayLabelsRaw(
     prep: Boolean(a.prep) || Boolean(b.prep),
     loadOut: Boolean(a.loadOut) || Boolean(b.loadOut),
     labelsAt: null,
+    workType:
+      a.workType === "virtual" || a.workType === "onsite"
+        ? a.workType
+        : b.workType === "virtual" || b.workType === "onsite"
+          ? b.workType
+          : null,
+    payer:
+      a.payer === "acolad" || a.payer === "tony"
+        ? a.payer
+        : b.payer === "acolad" || b.payer === "tony"
+          ? b.payer
+          : null,
   };
 }
 

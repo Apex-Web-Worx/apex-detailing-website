@@ -10,9 +10,11 @@ import type { useTonyHours } from "@/hooks/useTonyHours";
 import { distanceMeters } from "@/lib/geo";
 import {
   autoStopDeadlineMs,
+  dayInvoicePayer,
   dayNeedsDeleteConfirm,
   dayPhase,
   daySplit,
+  dayWorkType,
   eventSplit,
   formatDuration,
   formatLocalDate,
@@ -121,7 +123,7 @@ export function EventClockPage({
   const earningsKey = event.days
     .map(
       (d) =>
-        `${d.id}:${d.startedAt ?? ""}:${d.endedAt ?? ""}:${Number(d.flyIn)}:${Number(d.flyOut)}:${Number(d.show)}:${Number(d.prep)}:${Number(d.loadOut)}:${d.invoiceRate ?? ""}:${d.labelsAt ?? ""}`,
+        `${d.id}:${d.startedAt ?? ""}:${d.endedAt ?? ""}:${Number(d.flyIn)}:${Number(d.flyOut)}:${Number(d.show)}:${Number(d.prep)}:${Number(d.loadOut)}:${d.invoiceRate ?? ""}:${d.labelsAt ?? ""}:${d.workType ?? ""}:${d.payer ?? ""}`,
     )
     .join("|");
   const eventHours = useMemo(
@@ -200,17 +202,40 @@ export function EventClockPage({
             86400000,
         ) + 1
       : 0;
+  const savedDates = event.days
+    .map((d) => d.calendarDate)
+    .filter((d): d is string => Boolean(d))
+    .sort();
   const headerHasRange = Boolean(event.rangeStart && event.rangeEnd);
   const headerDayCount = headerHasRange
     ? event.days.length
     : showCal && draftDayCount > 0
       ? draftDayCount
       : event.days.length;
-  const headerRangeLabel = headerHasRange
-    ? `${event.rangeStart} → ${event.rangeEnd}`
-    : showCal && rangeStart && rangeEnd && draftDayCount > 1
-      ? `${rangeStart} → ${rangeEnd}`
-      : "Pick dates";
+  const rangeSpanDays =
+    event.rangeStart && event.rangeEnd
+      ? Math.round(
+          (new Date(`${event.rangeEnd}T12:00:00`).getTime() -
+            new Date(`${event.rangeStart}T12:00:00`).getTime()) /
+            86400000,
+        ) + 1
+      : 0;
+  const scattered =
+    savedDates.length > 0 && rangeSpanDays > 0 && rangeSpanDays !== savedDates.length;
+  const headerRangeLabel = scattered
+    ? savedDates
+        .map((iso) => {
+          const d = parseLocalDate(iso);
+          return d
+            ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+            : iso;
+        })
+        .join(", ")
+    : headerHasRange
+      ? `${event.rangeStart} → ${event.rangeEnd}`
+      : showCal && rangeStart && rangeEnd && draftDayCount > 1
+        ? `${rangeStart} → ${rangeEnd}`
+        : "Pick dates";
 
   return (
     <div className="safe-pad relative mx-auto min-h-[100dvh] max-w-lg px-3 pb-8 pt-2 md:max-w-2xl">
@@ -363,6 +388,9 @@ export function EventClockPage({
             <RangeCalendar
               startIso={rangeStart}
               endIso={rangeEnd}
+              selectedDates={event.days
+                .map((d) => d.calendarDate)
+                .filter((d): d is string => Boolean(d))}
               onChange={(s, e) => {
                 setRangeStart(s);
                 setRangeEnd(e);
@@ -371,6 +399,13 @@ export function EventClockPage({
                 setRangeStart(s);
                 setRangeEnd(e);
                 tracker.setEventDateRange(event.id, s, e);
+                setShowCal(false);
+              }}
+              onApplyDays={(dates) => {
+                const sorted = [...dates].sort();
+                setRangeStart(sorted[0] || rangeStart);
+                setRangeEnd(sorted[sorted.length - 1] || rangeEnd);
+                tracker.setEventPickedDays(event.id, dates);
                 setShowCal(false);
               }}
             />
@@ -589,7 +624,7 @@ function DayCard({
 }) {
   const phase = dayPhase(day);
   const nowMs = now.getTime();
-  const dayMoneyKey = `${day.startedAt ?? ""}:${day.endedAt ?? ""}:${Number(day.flyIn)}:${Number(day.flyOut)}:${Number(day.show)}:${Number(day.prep)}:${Number(day.loadOut)}:${day.invoiceRate ?? ""}:${day.labelsAt ?? ""}:${rates.dayRate}:${rates.travelRate}:${rates.under10Rate ?? ""}:${rates.over14Rate ?? ""}`;
+  const dayMoneyKey = `${day.startedAt ?? ""}:${day.endedAt ?? ""}:${Number(day.flyIn)}:${Number(day.flyOut)}:${Number(day.show)}:${Number(day.prep)}:${Number(day.loadOut)}:${day.invoiceRate ?? ""}:${day.labelsAt ?? ""}:${day.workType ?? ""}:${day.payer ?? ""}:${rates.dayRate}:${rates.travelRate}:${rates.under10Rate ?? ""}:${rates.over14Rate ?? ""}`;
   const hours = useMemo(
     () => daySplit(day, now, timeZone),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -708,6 +743,15 @@ function DayCard({
                 Load out
               </span>
             ) : null}
+            {dayWorkType(day) === "virtual" ? (
+              <span className="rounded-md bg-[var(--night)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--night)]">
+                Virtual
+              </span>
+            ) : dayInvoicePayer(day) === "acolad" ? (
+              <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--day)]">
+                Acolad
+              </span>
+            ) : null}
           </div>
           <p className="mt-0.5 text-xs text-[var(--muted)]">
             {day.calendarDate
@@ -728,7 +772,7 @@ function DayCard({
                 </span>
               </>
             ) : null}
-            {virtualDayEarnings > 0 ? (
+            {dayWorkType(day) === "virtual" && virtualDayEarnings > 0 ? (
               <>
                 {" · "}
                 <span className="font-semibold text-[var(--night)]">
@@ -779,6 +823,69 @@ function DayCard({
               aria-label="Day name"
             />
           </label>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                tracker.setDayBilling(event.id, day.id, { workType: "virtual" })
+              }
+              className={`tap min-h-11 rounded-xl text-sm font-bold ${
+                dayWorkType(day) === "virtual"
+                  ? "bg-[var(--night)] text-[#1a1200]"
+                  : "border border-[var(--line)] text-[var(--muted)]"
+              }`}
+            >
+              Virtual
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                tracker.setDayBilling(event.id, day.id, { workType: "onsite" })
+              }
+              className={`tap min-h-11 rounded-xl text-sm font-bold ${
+                dayWorkType(day) === "onsite"
+                  ? "bg-[var(--day)] text-[#041018]"
+                  : "border border-[var(--line)] text-[var(--muted)]"
+              }`}
+            >
+              Onsite
+            </button>
+          </div>
+          {dayWorkType(day) === "onsite" ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  tracker.setDayBilling(event.id, day.id, { payer: "acolad" })
+                }
+                className={`tap min-h-11 rounded-xl text-sm font-bold ${
+                  dayInvoicePayer(day) === "acolad"
+                    ? "bg-[var(--day)] text-[#041018]"
+                    : "border border-[var(--line)] text-[var(--muted)]"
+                }`}
+              >
+                Acolad
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  tracker.setDayBilling(event.id, day.id, { payer: "tony" })
+                }
+                className={`tap min-h-11 rounded-xl text-sm font-bold ${
+                  dayInvoicePayer(day) === "tony"
+                    ? "bg-[var(--day)] text-[#041018]"
+                    : "border border-[var(--line)] text-[var(--muted)]"
+                }`}
+              >
+                Tony
+              </button>
+            </div>
+          ) : (
+            <p className="text-[11px] text-[var(--muted)]">
+              Virtual days bill to Acolad.
+            </p>
+          )}
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <button

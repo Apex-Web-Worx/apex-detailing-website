@@ -3,6 +3,7 @@ import { makeDays, newDayId, type EventDay, type HourEvent } from "./hours";
 import {
   DEFAULT_INVOICE_FROM,
   normalizeInvoiceClients,
+  ACOLAD_INVOICE_CLIENT,
   ROBBINS_CLIENT_ID,
   ROBBINS_INVOICE_CLIENT,
   ROBBINS_RATE_SCHEDULE,
@@ -359,7 +360,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoiceTaxId: DEFAULT_INVOICE_FROM.taxId,
   invoiceBillTo: ROBBINS_INVOICE_CLIENT.billTo,
   invoiceClientLabel: ROBBINS_INVOICE_CLIENT.label,
-  invoiceClients: [ROBBINS_INVOICE_CLIENT],
+  invoiceClients: [ACOLAD_INVOICE_CLIENT, ROBBINS_INVOICE_CLIENT],
   invoiceActiveClientId: ROBBINS_CLIENT_ID,
   invoiceNextNumber: 1,
   invoiceSheetsWebhook: "",
@@ -485,6 +486,11 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
           resetAt: typeof d.resetAt === "string" ? d.resetAt : null,
           labelsAt: typeof d.labelsAt === "string" ? d.labelsAt : null,
           holdOpen: Boolean(d.holdOpen),
+          workType:
+            d.workType === "virtual" || d.workType === "onsite"
+              ? d.workType
+              : null,
+          payer: d.payer === "acolad" || d.payer === "tony" ? d.payer : null,
         }),
       )
     : [];

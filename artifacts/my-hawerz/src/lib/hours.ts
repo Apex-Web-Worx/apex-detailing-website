@@ -73,6 +73,16 @@ export type EventDay = {
    */
   labelsAt?: string | null;
   /**
+   * Virtual days always bill to Acolad. Missing / onsite keeps the Tony
+   * onsite day-rate invoice path used by older events.
+   */
+  workType?: "virtual" | "onsite" | null;
+  /**
+   * Onsite payer. Ignored when workType is virtual. Missing → Tony so
+   * historical days keep the existing Robbins invoice.
+   */
+  payer?: "acolad" | "tony" | null;
+  /**
    * After Resume past an auto/scheduled finish: keep the day live until an
    * explicit Clock out — ignore scheduled end / max-hours / midnight nets.
    */
@@ -124,7 +134,35 @@ export function dayNeedsDeleteConfirm(day: EventDay): boolean {
   if (typeof day.invoiceRate === "number" && Number.isFinite(day.invoiceRate)) {
     return true;
   }
+  if (day.workType === "virtual" || day.payer === "acolad") {
+    return true;
+  }
   return false;
+}
+
+export type DayWorkType = "virtual" | "onsite";
+export type DayPayer = "acolad" | "tony";
+
+/** Untagged / historical days stay onsite. */
+export function dayWorkType(
+  day: Pick<EventDay, "workType">,
+): DayWorkType {
+  return day.workType === "virtual" ? "virtual" : "onsite";
+}
+
+/** Virtual always bills to Acolad; untagged onsite days bill to Tony. */
+export function dayInvoicePayer(
+  day: Pick<EventDay, "workType" | "payer">,
+): DayPayer {
+  if (dayWorkType(day) === "virtual") return "acolad";
+  return day.payer === "acolad" ? "acolad" : "tony";
+}
+
+export function dayBillsToPayer(
+  day: Pick<EventDay, "workType" | "payer">,
+  payer: DayPayer,
+): boolean {
+  return dayInvoicePayer(day) === payer;
 }
 
 export function dayPhase(day: EventDay): "ready" | "running" | "finished" {
@@ -440,6 +478,14 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
     resetAt: partial.resetAt ?? null,
     labelsAt: partial.labelsAt ?? null,
     holdOpen: partial.holdOpen ?? false,
+    workType:
+      partial.workType === "virtual" || partial.workType === "onsite"
+        ? partial.workType
+        : null,
+    payer:
+      partial.payer === "acolad" || partial.payer === "tony"
+        ? partial.payer
+        : null,
   };
 }
 
@@ -478,6 +524,56 @@ export function formatDayLabel(d: Date, index: number): string {
   return `Day ${index + 1} · ${short}`;
 }
 
+function uniqueSortedDates(dates: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of dates) {
+    const iso = (raw || "").trim();
+    if (!parseLocalDate(iso) || seen.has(iso)) continue;
+    seen.add(iso);
+    out.push(iso);
+  }
+  out.sort();
+  return out.slice(0, 90);
+}
+
+/**
+ * Build one EventDay per listed calendar date (sorted, unique).
+ * Gap dates are not filled. Keeps existing day data when the same
+ * calendarDate already exists; otherwise reuses undated days in order.
+ */
+export function makeDaysFromDates(
+  dates: string[],
+  existing: EventDay[] = [],
+): EventDay[] {
+  const keys = uniqueSortedDates(dates);
+  if (keys.length === 0) return existing.length ? existing : makeDays(1);
+
+  const byDate = new Map(
+    existing
+      .filter((d) => d.calendarDate)
+      .map((d) => [d.calendarDate!, d] as const),
+  );
+  const undated = existing.filter((d) => !d.calendarDate);
+  let undatedIdx = 0;
+
+  return keys.map((key, i) => {
+    const cursor = parseLocalDate(key)!;
+    const prev = byDate.get(key) || undated[undatedIdx++];
+    if (prev) {
+      return emptyDay({
+        ...prev,
+        calendarDate: key,
+        name: formatDayLabel(cursor, i),
+      });
+    }
+    return emptyDay({
+      name: formatDayLabel(cursor, i),
+      calendarDate: key,
+    });
+  });
+}
+
 /**
  * Build one EventDay per calendar date from start→end inclusive.
  * Keeps existing day data when the same calendarDate already exists;
@@ -492,40 +588,13 @@ export function makeDaysFromRange(
   const end = parseLocalDate(endIso);
   if (!start || !end || end < start) return existing.length ? existing : makeDays(1);
 
-  const byDate = new Map(
-    existing
-      .filter((d) => d.calendarDate)
-      .map((d) => [d.calendarDate!, d] as const),
-  );
-  const undated = existing.filter((d) => !d.calendarDate);
-  let undatedIdx = 0;
-
-  const days: EventDay[] = [];
+  const dates: string[] = [];
   const cursor = new Date(start.getTime());
-  let i = 0;
-  while (cursor.getTime() <= end.getTime() && i < 90) {
-    const key = formatLocalDate(cursor);
-    const prev = byDate.get(key) || undated[undatedIdx++];
-    if (prev) {
-      days.push(
-        emptyDay({
-          ...prev,
-          calendarDate: key,
-          name: formatDayLabel(cursor, i),
-        }),
-      );
-    } else {
-      days.push(
-        emptyDay({
-          name: formatDayLabel(cursor, i),
-          calendarDate: key,
-        }),
-      );
-    }
+  while (cursor.getTime() <= end.getTime() && dates.length < 90) {
+    dates.push(formatLocalDate(cursor));
     cursor.setDate(cursor.getDate() + 1);
-    i += 1;
   }
-  return days;
+  return makeDaysFromDates(dates, existing);
 }
 
 export function flyTags(day: EventDay): string[] {

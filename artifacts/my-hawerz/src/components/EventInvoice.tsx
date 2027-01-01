@@ -7,8 +7,9 @@ import {
   Sheet,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  billableInvoicePayers,
   buildInvoiceDoc,
   buildSheetsInvoicePayload,
   downloadInvoiceHtml,
@@ -18,7 +19,11 @@ import {
   type InvoiceExpense,
 } from "@/lib/invoice";
 import {
+  ACOLAD_CLIENT_ID,
+  ACOLAD_INVOICE_CLIENT,
   invoiceFromNeedsSeed,
+  ROBBINS_CLIENT_ID,
+  ROBBINS_INVOICE_CLIENT,
   ROBBINS_RATE_SCHEDULE,
   removeInvoiceClient,
   upsertInvoiceClient,
@@ -26,6 +31,7 @@ import {
   type InvoiceClient,
   type InvoiceRateSchedule,
 } from "@/lib/invoiceClients";
+import type { DayPayer } from "@/lib/hours";
 import {
   invoiceLogoAssets,
   normalizeInvoiceLogoStyle,
@@ -52,6 +58,27 @@ function fromFieldsFromSettings(settings: AppSettings) {
     invoiceTaxId: settings.invoiceTaxId,
     invoiceAccountInfo: settings.invoiceAccountInfo,
   });
+}
+
+function clientForPayer(
+  clients: InvoiceClient[],
+  payer: DayPayer,
+): InvoiceClient {
+  if (payer === "acolad") {
+    return (
+      clients.find(
+        (c) => c.id === ACOLAD_CLIENT_ID || /^acolad$/i.test(c.label),
+      ) || ACOLAD_INVOICE_CLIENT
+    );
+  }
+  return (
+    clients.find(
+      (c) =>
+        c.id === ROBBINS_CLIENT_ID ||
+        /tony robbins/i.test(c.label) ||
+        /robbins/i.test(c.label),
+    ) || ROBBINS_INVOICE_CLIENT
+  );
 }
 
 export function EventInvoice({
@@ -105,6 +132,7 @@ export function EventInvoice({
   const [expLabel, setExpLabel] = useState("Lyft/Uber expenses");
   const [expAmount, setExpAmount] = useState("");
   const [clientMsg, setClientMsg] = useState<string | null>(null);
+  const [invoicePayer, setInvoicePayer] = useState<DayPayer>("tony");
   const logo = invoiceLogoAssets(logoStyle);
 
   // Persist template FROM into settings when vault still has blanks.
@@ -158,6 +186,31 @@ export function EventInvoice({
   }, [settings.invoiceSheetsWebhook]);
 
   const expenses = event.invoiceExpenses || [];
+  const invoiceRates = {
+    dayRate: Number(dayRate) || 0,
+    travelRate: Number(travelRate) || 0,
+    under10Rate: Number(under10Rate) || 0,
+    over10Rate: Number(dayRate) || 0,
+    over14Rate: Number(over14Rate) || 0,
+  };
+  const payers = billableInvoicePayers(event, invoiceRates, { now, timeZone });
+  const selectedPayer: DayPayer | undefined = payers.includes(invoicePayer)
+    ? invoicePayer
+    : payers[0];
+  const expensePayer: DayPayer | undefined = payers.includes("tony")
+    ? "tony"
+    : payers[0];
+
+  const lastPayerRef = useRef<DayPayer | undefined>(undefined);
+  useEffect(() => {
+    if (!selectedPayer || lastPayerRef.current === selectedPayer) return;
+    lastPayerRef.current = selectedPayer;
+    const client = clientForPayer(clients, selectedPayer);
+    setInvoicePayer(selectedPayer);
+    setActiveClientId(client.id);
+    setClientLabel(client.label);
+    setBillTo(client.billTo);
+  }, [selectedPayer, clients]);
 
   const currentSchedule = (): InvoiceRateSchedule => ({
     travel: Math.max(0, Number(travelRate) || 0),
@@ -196,7 +249,13 @@ export function EventInvoice({
           clientLabel,
           logoStyle,
         },
-        { now, timeZone, expenses },
+        {
+          now,
+          timeZone,
+          expenses:
+            !selectedPayer || selectedPayer === expensePayer ? expenses : [],
+          payer: selectedPayer,
+        },
       ),
     [
       event,
@@ -216,6 +275,8 @@ export function EventInvoice({
       now,
       timeZone,
       expenses,
+      selectedPayer,
+      expensePayer,
     ],
   );
 
@@ -506,6 +567,35 @@ export function EventInvoice({
           </p>
         </div>
       </div>
+
+      {payers.length > 1 ? (
+        <div className="grid grid-cols-2 gap-2">
+          {payers.map((payer) => (
+            <button
+              key={payer}
+              type="button"
+              onClick={() => {
+                const client = clientForPayer(clients, payer);
+                setInvoicePayer(payer);
+                setActiveClientId(client.id);
+                setClientLabel(client.label);
+                setBillTo(client.billTo);
+              }}
+              className={`tap min-h-11 rounded-xl text-sm font-bold ${
+                selectedPayer === payer
+                  ? "bg-[var(--day)] text-[#041018]"
+                  : "border border-[var(--line)] text-[var(--muted)]"
+              }`}
+            >
+              {payer === "acolad" ? "Acolad" : "Tony"}
+            </button>
+          ))}
+        </div>
+      ) : selectedPayer ? (
+        <p className="text-[11px] text-[var(--muted)]">
+          Invoice for {selectedPayer === "acolad" ? "Acolad" : "Tony"}
+        </p>
+      ) : null}
 
       <fieldset className="space-y-2">
         <legend className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">

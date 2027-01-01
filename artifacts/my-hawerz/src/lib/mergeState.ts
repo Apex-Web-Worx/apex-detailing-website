@@ -1,6 +1,8 @@
 /** Merge local + cloud tracker state so phone and desktop keep all hours/days. */
 import { dayPhase, type EventDay, type HourEvent } from "./hours";
 import {
+  ACOLAD_CLIENT_ID,
+  ACOLAD_INVOICE_CLIENT,
   mergeInvoiceClients,
   ROBBINS_CLIENT_ID,
   ROBBINS_INVOICE_CLIENT,
@@ -19,9 +21,27 @@ function labelsMs(day: { labelsAt?: string | null }): number {
  * desktop copy). Legacy rows without labelsAt: keep any tag that is on, and
  * prefer a non-default day name when the other side is still "Day N".
  */
+function pickBillingTag<T extends string>(
+  preferred: T | null | undefined,
+  fallback: T | null | undefined,
+  allowed: readonly T[],
+): T | null {
+  if (preferred && allowed.includes(preferred)) return preferred;
+  if (fallback && allowed.includes(fallback)) return fallback;
+  return null;
+}
+
 export function pickDayLabels(a: EventDay, b: EventDay): Pick<
   EventDay,
-  "name" | "flyIn" | "flyOut" | "show" | "prep" | "loadOut" | "labelsAt"
+  | "name"
+  | "flyIn"
+  | "flyOut"
+  | "show"
+  | "prep"
+  | "loadOut"
+  | "labelsAt"
+  | "workType"
+  | "payer"
 > {
   const am = labelsMs(a);
   const bm = labelsMs(b);
@@ -34,6 +54,8 @@ export function pickDayLabels(a: EventDay, b: EventDay): Pick<
       prep: Boolean(a.prep),
       loadOut: Boolean(a.loadOut),
       labelsAt: a.labelsAt || null,
+      workType: pickBillingTag(a.workType, null, ["virtual", "onsite"] as const),
+      payer: pickBillingTag(a.payer, null, ["acolad", "tony"] as const),
     };
   }
   if (bm > am) {
@@ -45,6 +67,8 @@ export function pickDayLabels(a: EventDay, b: EventDay): Pick<
       prep: Boolean(b.prep),
       loadOut: Boolean(b.loadOut),
       labelsAt: b.labelsAt || null,
+      workType: pickBillingTag(b.workType, null, ["virtual", "onsite"] as const),
+      payer: pickBillingTag(b.payer, null, ["acolad", "tony"] as const),
     };
   }
   if (am > 0) {
@@ -57,6 +81,8 @@ export function pickDayLabels(a: EventDay, b: EventDay): Pick<
       prep: Boolean(a.prep),
       loadOut: Boolean(a.loadOut),
       labelsAt: a.labelsAt || null,
+      workType: pickBillingTag(a.workType, b.workType, ["virtual", "onsite"] as const),
+      payer: pickBillingTag(a.payer, b.payer, ["acolad", "tony"] as const),
     };
   }
   const aName = (a.name || "").trim();
@@ -81,6 +107,8 @@ export function pickDayLabels(a: EventDay, b: EventDay): Pick<
     prep: Boolean(a.prep) || Boolean(b.prep),
     loadOut: Boolean(a.loadOut) || Boolean(b.loadOut),
     labelsAt: null,
+    workType: pickBillingTag(a.workType, b.workType, ["virtual", "onsite"] as const),
+    payer: pickBillingTag(a.payer, b.payer, ["acolad", "tony"] as const),
   };
 }
 
@@ -495,6 +523,13 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
     )
   ) {
     invoiceClients = [ROBBINS_INVOICE_CLIENT, ...invoiceClients];
+  }
+  if (
+    !invoiceClients.some(
+      (c) => c.id === ACOLAD_CLIENT_ID || /^acolad$/i.test(c.label),
+    )
+  ) {
+    invoiceClients = [...invoiceClients, ACOLAD_INVOICE_CLIENT];
   }
   const localSettingsAt = settingsMs(local.settings);
   const cloudSettingsAt = settingsMs(cloud.settings);

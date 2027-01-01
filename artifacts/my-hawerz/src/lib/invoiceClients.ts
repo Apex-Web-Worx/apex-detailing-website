@@ -41,6 +41,15 @@ export const ROBBINS_INVOICE_CLIENT: InvoiceClient = {
   rates: { ...ROBBINS_RATE_SCHEDULE },
 };
 
+/** Stable built-in Acolad payer for virtual + Acolad onsite days. */
+export const ACOLAD_CLIENT_ID = "cli_acolad";
+
+export const ACOLAD_INVOICE_CLIENT: InvoiceClient = {
+  id: ACOLAD_CLIENT_ID,
+  label: "Acolad",
+  billTo: "Acolad",
+};
+
 export function normalizeRateSchedule(
   raw: unknown,
 ): InvoiceRateSchedule | undefined {
@@ -214,6 +223,13 @@ export function seedClientsFromLegacy(opts: {
         },
       ];
     }
+  }
+
+  const hasAcolad = clients.some(
+    (c) => c.id === ACOLAD_CLIENT_ID || /^acolad$/i.test(c.label),
+  );
+  if (!hasAcolad) {
+    clients = [...clients, ACOLAD_INVOICE_CLIENT];
   }
 
   return normalizeInvoiceClients(clients).map(withClientRates);

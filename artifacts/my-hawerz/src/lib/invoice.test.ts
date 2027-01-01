@@ -241,6 +241,126 @@ describe("formatInvoiceText", () => {
   });
 });
 
+function splitPayerEvent(): HourEvent {
+  return {
+    id: "ev_split",
+    name: "January job",
+    workplaceName: "Remote",
+    workplaceTimeZone: "America/New_York",
+    rangeStart: "2027-01-04",
+    rangeEnd: "2027-01-15",
+    days: [
+      {
+        id: "d4",
+        name: "Day 1 · Jan 4",
+        calendarDate: "2027-01-04",
+        workType: "virtual",
+        payer: "acolad",
+        startedAt: "2027-01-04T14:00:00.000Z",
+        endedAt: "2027-01-04T20:00:00.000Z",
+        source: "manual",
+      },
+      {
+        id: "d12",
+        name: "Day 2 · Jan 12",
+        calendarDate: "2027-01-12",
+        workType: "onsite",
+        payer: "tony",
+        startedAt: "2027-01-12T14:00:00.000Z",
+        endedAt: "2027-01-12T23:00:00.000Z",
+        source: "manual",
+      },
+      {
+        id: "d15",
+        name: "Day 3 · Jan 15",
+        calendarDate: "2027-01-15",
+        workType: "onsite",
+        payer: "acolad",
+        startedAt: "2027-01-15T14:00:00.000Z",
+        endedAt: "2027-01-15T22:00:00.000Z",
+        source: "manual",
+      },
+    ],
+  };
+}
+
+describe("split payer invoices", () => {
+  it("defaults untagged historical days to Tony onsite", async () => {
+    const { dayInvoicePayer, dayWorkType } = await import("./hours.ts");
+    const day = sampleEvent().days[1]!;
+    assert.equal(day.workType, undefined);
+    assert.equal(dayWorkType(day), "onsite");
+    assert.equal(dayInvoicePayer(day), "tony");
+    const doc = buildInvoiceDoc(
+      sampleEvent(),
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Tony Robbins" },
+      { now: new Date("2025-11-11T12:00:00.000Z"), payer: "tony" },
+    );
+    assert.equal(doc.grandTotal, 450 + 650 + 850 + 102.62);
+    const aco = buildInvoiceDoc(
+      sampleEvent(),
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Acolad" },
+      { now: new Date("2025-11-11T12:00:00.000Z"), payer: "acolad" },
+    );
+    assert.equal(aco.lines.filter((l) => l.kind !== "expense").length, 0);
+  });
+
+  it("Acolad invoice excludes Tony days and uses the virtual rate card", async () => {
+    const { estimateVirtualDayEarnings } = await import("./virtualRates.ts");
+    const event = splitPayerEvent();
+    const virtualDay = event.days[0]!;
+    const virtualPay = estimateVirtualDayEarnings(virtualDay, {
+      timeZone: "America/New_York",
+    });
+    assert.ok(virtualPay > 0);
+    const doc = buildInvoiceDoc(
+      event,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Acolad" },
+      { now: new Date("2027-01-16T12:00:00.000Z"), payer: "acolad" },
+    );
+    const dates = doc.lines.map((l) => l.dateLabel);
+    assert.ok(dates.includes("Jan 4"));
+    assert.ok(dates.includes("Jan 15"));
+    assert.equal(dates.includes("Jan 12"), false);
+    const virtualLine = doc.lines.find((l) => l.dateLabel === "Jan 4");
+    assert.equal(virtualLine?.total, virtualPay);
+    assert.match(virtualLine?.description || "", /Virtual/);
+    const onsiteAcolad = doc.lines.find((l) => l.dateLabel === "Jan 15");
+    assert.equal(onsiteAcolad?.rate, 450);
+    assert.equal(doc.sheetTabName, "January 2027 Acolad");
+  });
+
+  it("Tony invoice excludes virtual and Acolad onsite days", () => {
+    const doc = buildInvoiceDoc(
+      splitPayerEvent(),
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Tony Robbins" },
+      { now: new Date("2027-01-16T12:00:00.000Z"), payer: "tony" },
+    );
+    const dates = doc.lines.map((l) => l.dateLabel);
+    assert.deepEqual(dates, ["Jan 12"]);
+    assert.equal(doc.lines[0]?.rate, 450);
+    assert.equal(doc.sheetTabName, "January 2027 Tony Robbins");
+  });
+
+  it("sheet tab names differ per payer", async () => {
+    const { buildSheetTabName } = await import("./invoice.ts");
+    const event = splitPayerEvent();
+    assert.notEqual(
+      buildSheetTabName(event, "Acolad"),
+      buildSheetTabName(event, "Tony Robbins"),
+    );
+    assert.equal(buildSheetTabName(event, "Acolad"), "January 2027 Acolad");
+    assert.equal(
+      buildSheetTabName(event, "Tony Robbins"),
+      "January 2027 Tony Robbins",
+    );
+  });
+});
+
 describe("buildSheetTabName", () => {
   it("builds Month Year Client tabs like the workbook", async () => {
     const { buildSheetTabName, buildSheetsInvoicePayload } = await import(

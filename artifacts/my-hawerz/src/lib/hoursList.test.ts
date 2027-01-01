@@ -62,6 +62,25 @@ describe("eventDateSpan", () => {
       { start: "2027-03-02", end: "2027-03-04" },
     );
   });
+
+  it("uses min/max selected dates for scattered pick-days events", () => {
+    assert.deepEqual(
+      eventDateSpan(
+        event({
+          id: "ev_pick",
+          name: "January virtual",
+          rangeStart: "2027-01-04",
+          rangeEnd: "2027-01-15",
+          days: [
+            day({ id: "d4", calendarDate: "2027-01-04" }),
+            day({ id: "d12", calendarDate: "2027-01-12" }),
+            day({ id: "d15", calendarDate: "2027-01-15" }),
+          ],
+        }),
+      ),
+      { start: "2027-01-04", end: "2027-01-15" },
+    );
+  });
 });
 
 describe("isEventEnded", () => {
