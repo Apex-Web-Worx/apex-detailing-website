@@ -7,6 +7,7 @@ import {
   dayBillingChoices,
   dayBillingPatch,
   dayBillingSlices,
+  applyEventTypes,
   dayChoicesPatch,
   dayInvoicePayer,
   dayWorkType,
@@ -1286,6 +1287,39 @@ describe("merge prefers live clock over geo false-stop", () => {
     assert.equal(merged.events[0]?.days[0]?.endedAt, "2026-12-05T06:30:00.000Z");
   });
 
+  it("keeps an intentional edit even before calendarSyncedAt is rewritten", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const first = {
+      ...run,
+      endedAt: "2026-12-05T06:30:00.000Z",
+      source: "manual" as const,
+      calendarSyncedAt: null as string | null,
+    };
+    const edited = {
+      ...run,
+      endedAt: "2026-12-05T08:00:00.000Z",
+      source: "picked" as const,
+      calendarSyncedAt: "2026-12-05T09:00:00.000Z",
+    };
+    const local = {
+      settings: baseSettings,
+      events: [mkEvent(edited)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [mkEvent(first)],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.events[0]?.days[0]?.endedAt, "2026-12-05T08:00:00.000Z");
+    assert.equal(merged.events[0]?.days[0]?.source, "picked");
+  });
+
   it("keeps an intentional edit when calendarSyncedAt is newer", async () => {
     const { mergeAppStates } = await import("./mergeState");
     const first = {
@@ -2327,5 +2361,151 @@ describe("day billing chooser", () => {
     const slices = dayBillingSlices(mixed);
     assert.equal(slices.find((s) => s.choice === "onsite-t")?.startedAt, day.startedAt);
     assert.equal(slices.find((s) => s.choice === "virtual")?.startedAt, null);
+  });
+
+  it("lets a finished event with clocked hours turn one event type off", async () => {
+    const day: EventDay = {
+      id: "d1",
+      name: "Day 1",
+      workType: "virtual",
+      payer: "acolad",
+      startedAt: "2027-01-12T14:00:00.000Z",
+      endedAt: "2027-01-12T22:00:00.000Z",
+      source: "manual",
+      billingChoices: ["onsite-t", "virtual"],
+      extraClocks: [
+        {
+          choice: "onsite-t",
+          startedAt: "2027-01-12T14:00:00.000Z",
+          endedAt: "2027-01-12T18:00:00.000Z",
+        },
+      ],
+    };
+    const virtualOnly: EventDay = {
+      id: "d2",
+      name: "Day 2",
+      workType: "virtual",
+      payer: "acolad",
+      startedAt: "2027-01-13T14:00:00.000Z",
+      endedAt: "2027-01-13T20:00:00.000Z",
+      source: "manual",
+    };
+    const event: HourEvent = {
+      id: "ev_ended",
+      name: "Date with Destiny",
+      workplaceName: "Workplace",
+      days: [day, virtualOnly],
+      eventTypes: ["onsite-t", "virtual"],
+      eventTypesAt: "2027-01-12T10:00:00.000Z",
+    };
+    const stamp = "2027-01-14T12:00:00.000Z";
+    const applied = applyEventTypes(
+      event,
+      toggleBillingChoice(eventBillingChoices(event), "virtual"),
+      stamp,
+    );
+    assert.ok(applied);
+    assert.deepEqual(applied!.eventTypes, ["onsite-t"]);
+    const nextEvent = { ...event, ...applied, eventTypesAt: stamp };
+    assert.equal(
+      nextEvent.days.some((d) => dayBillingChoices(d).includes("virtual")),
+      false,
+    );
+    assert.equal(
+      nextEvent.days.flatMap((d) => dayBillingSlices(d)).some((s) => s.choice === "virtual"),
+      false,
+    );
+    const { estimateVirtualEventEarnings } = await import("./virtualRates.ts");
+    assert.equal(estimateVirtualEventEarnings(nextEvent).total, 0);
+    assert.equal(nextEvent.days[0]?.startedAt, "2027-01-12T14:00:00.000Z");
+    assert.equal(nextEvent.days[0]?.endedAt, "2027-01-12T18:00:00.000Z");
+    assert.equal(
+      nextEvent.days[0]?.extraClocks?.some(
+        (row) => row.choice === "virtual" && row.startedAt === day.startedAt,
+      ),
+      true,
+    );
+    assert.equal(nextEvent.days[1]?.startedAt, virtualOnly.startedAt);
+    assert.equal(nextEvent.days[1]?.endedAt, virtualOnly.endedAt);
+    assert.deepEqual(dayBillingChoices(nextEvent.days[1]!), ["onsite-t"]);
+    assert.equal(nextEvent.days[0]?.labelsAt, stamp);
+    assert.equal(nextEvent.days[1]?.labelsAt, stamp);
+  });
+
+  it("keeps a turned-off event type off after a later sync", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const staleDay = {
+      id: "d1",
+      name: "Day 1",
+      calendarDate: "2027-01-12",
+      startedAt: "2027-01-12T14:00:00.000Z",
+      endedAt: "2027-01-12T22:00:00.000Z",
+      source: "manual" as const,
+      workType: "virtual" as const,
+      payer: "acolad" as const,
+      billingChoices: ["onsite-t", "virtual"] as const,
+      extraClocks: [
+        {
+          choice: "onsite-t" as const,
+          startedAt: "2027-01-12T14:00:00.000Z",
+          endedAt: "2027-01-12T18:00:00.000Z",
+        },
+      ],
+      labelsAt: "2027-01-12T10:00:00.000Z",
+    };
+    const edited = applyEventTypes(
+      {
+        days: [staleDay as EventDay],
+      },
+      ["onsite-t"],
+      "2027-01-14T12:00:00.000Z",
+    );
+    assert.ok(edited);
+    const local = {
+      settings: {},
+      events: [
+        {
+          id: "ev_ended",
+          name: "Date with Destiny",
+          workplaceName: "Workplace",
+          days: edited!.days,
+          eventTypes: edited!.eventTypes,
+          eventTypesAt: "2027-01-14T12:00:00.000Z",
+        },
+      ],
+      activeEventId: "ev_ended",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: {},
+      events: [
+        {
+          id: "ev_ended",
+          name: "Date with Destiny",
+          workplaceName: "Workplace",
+          days: [staleDay],
+          eventTypes: ["onsite-t", "virtual"],
+          eventTypesAt: "2027-01-12T10:00:00.000Z",
+        },
+      ],
+      activeEventId: "ev_ended",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.deepEqual(merged.events[0]?.eventTypes, ["onsite-t"]);
+    assert.equal(
+      dayBillingChoices(merged.events[0]!.days[0]!).includes("virtual"),
+      false,
+    );
+    assert.equal(merged.events[0]?.days[0]?.startedAt, "2027-01-12T14:00:00.000Z");
+    assert.equal(merged.events[0]?.days[0]?.endedAt, "2027-01-12T18:00:00.000Z");
+    assert.equal(
+      merged.events[0]?.days[0]?.extraClocks?.some(
+        (row) => row.choice === "virtual" && row.startedAt === staleDay.startedAt,
+      ),
+      true,
+    );
   });
 });

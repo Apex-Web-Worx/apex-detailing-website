@@ -761,8 +761,9 @@ function applySameStartStopRaw(
 
 /**
  * Same clock-in finished twice (vault vs phone reopen). Explicit Edit
- * (`picked`) with a calendar write wins; otherwise keep the *earlier*
- * clock-out so a revived 18h stop cannot overwrite a 16h30 calendar day.
+ * (`picked`) wins so Save sticks even before a calendar rewrite; otherwise
+ * keep the *earlier* clock-out so a revived 18h stop cannot overwrite a
+ * 16h30 calendar day.
  */
 function preferFinishedSameStartRaw(
   a: Record<string, unknown>,
@@ -772,8 +773,8 @@ function preferFinishedSameStartRaw(
   const bSync = Date.parse(String(b.calendarSyncedAt || "")) || 0;
   const aPicked = a.source === "picked";
   const bPicked = b.source === "picked";
-  if (aPicked && !bPicked && aSync > 0) return a;
-  if (bPicked && !aPicked && bSync > 0) return b;
+  if (aPicked && !bPicked) return a;
+  if (bPicked && !aPicked) return b;
   if (aPicked && bPicked && aSync !== bSync) return aSync > bSync ? a : b;
 
   const aEnd = Date.parse(String(a.endedAt || "")) || 0;
@@ -819,6 +820,51 @@ function mergeDayRecords(
       return applySameStartStopRaw(b, a);
     }
     return withDayLabelsRaw({ ...b, endedAt: null }, a);
+  }
+
+  if (aPhase === "finished" && bPhase === "finished") {
+    const aPicked = a.source === "picked";
+    const bPicked = b.source === "picked";
+    if (!sameStart && aPicked !== bPicked) {
+      const chosen = aPicked ? a : b;
+      const other = chosen === a ? b : a;
+      return withDayLabelsRaw(
+        {
+          ...other,
+          ...chosen,
+          startedAt: chosen.startedAt,
+          endedAt: chosen.endedAt,
+          calendarSyncedAt: pickDayField(
+            chosen.calendarSyncedAt,
+            other.calendarSyncedAt,
+          ),
+          source: chosen.source || other.source || "manual",
+        },
+        other,
+      );
+    }
+    if (!sameStart && aPicked && bPicked) {
+      const aSync = Date.parse(String(a.calendarSyncedAt || "")) || 0;
+      const bSync = Date.parse(String(b.calendarSyncedAt || "")) || 0;
+      if (aSync !== bSync) {
+        const chosen = aSync > bSync ? a : b;
+        const other = chosen === a ? b : a;
+        return withDayLabelsRaw(
+          {
+            ...other,
+            ...chosen,
+            startedAt: chosen.startedAt,
+            endedAt: chosen.endedAt,
+            calendarSyncedAt: pickDayField(
+              chosen.calendarSyncedAt,
+              other.calendarSyncedAt,
+            ),
+            source: chosen.source || other.source || "manual",
+          },
+          other,
+        );
+      }
+    }
   }
 
   if (aPhase === "finished" && bPhase === "finished" && sameStart) {
