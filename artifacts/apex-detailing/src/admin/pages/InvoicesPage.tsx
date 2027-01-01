@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import { Download, Plus, Trash2 } from "lucide-react";
 import { useAdmin } from "../context";
@@ -353,6 +353,8 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   const [note, setNote] = useState<string | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState("Invoice preview");
+  const [previewInvoice, setPreviewInvoice] = useState<InvoiceRow | null>(null);
+  const previewFrameRef = useRef<HTMLIFrameElement | null>(null);
   const [nextNumber, setNextNumber] = useState("20");
 
   const load = useCallback(async () => {
@@ -531,7 +533,69 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
     }
     const html = await res.text();
     setPreviewTitle(`Invoice #${inv.invoiceNo}`);
+    setPreviewInvoice(inv);
     setPreviewHtml(html);
+  };
+
+  const closePreview = () => {
+    setPreviewHtml(null);
+    setPreviewInvoice(null);
+  };
+
+  const printPreview = () => {
+    const frame = previewFrameRef.current;
+    const win = frame?.contentWindow;
+    if (!win) {
+      setError("Could not print this invoice");
+      return;
+    }
+    win.focus();
+    win.print();
+  };
+
+  const sharePreview = async () => {
+    if (!previewHtml || !previewInvoice || !client) return;
+    const filename = previewInvoice.filename.replace(/\.xlsx$/i, ".html");
+    const file = new File([previewHtml], filename, { type: "text/html" });
+    const text = `Invoice #${previewInvoice.invoiceNo} for ${client.label} · ${money(previewInvoice.grandTotalCents)}`;
+    try {
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          title: `Invoice #${previewInvoice.invoiceNo}`,
+          text,
+          files: [file],
+        });
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({
+          title: `Invoice #${previewInvoice.invoiceNo}`,
+          text,
+        });
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setNote("Invoice file saved. You can send it to the client.");
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      setError(err instanceof Error ? err.message : "Could not share invoice");
+    }
+  };
+
+  const emailPreview = () => {
+    if (!previewInvoice || !client?.email) return;
+    const subject = encodeURIComponent(`Invoice #${previewInvoice.invoiceNo} from Apex Detailing`);
+    const body = encodeURIComponent(
+      `Hi ${client.label},\n\nInvoice #${previewInvoice.invoiceNo} is ready. Total ${money(previewInvoice.grandTotalCents)}.\n\nThank you,\nApex Detailing`,
+    );
+    window.location.href = `mailto:${client.email}?subject=${subject}&body=${body}`;
   };
 
   const download = async (inv: InvoiceRow) => {
@@ -850,17 +914,49 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
 
       {previewHtml ? (
         <div className="fixed inset-0 z-50 bg-black flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-          <div className="flex items-center justify-between gap-3 px-3 py-2 border-b border-white/10 bg-[#0B0B0B]">
-            <p className="text-sm font-semibold text-white truncate">{previewTitle}</p>
-            <button
-              type="button"
-              className="min-h-11 px-4 rounded-xl border border-white/10 text-sm text-white touch-manipulation"
-              onClick={() => setPreviewHtml(null)}
-            >
-              Close
-            </button>
+          <div className="border-b border-white/10 bg-[#0B0B0B] px-3 py-2 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm font-semibold text-white truncate">{previewTitle}</p>
+              <button
+                type="button"
+                className="min-h-11 px-4 rounded-xl border border-white/10 text-sm text-white touch-manipulation"
+                onClick={closePreview}
+              >
+                Close
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className="min-h-12 rounded-xl bg-[#FF2AD4] text-sm font-semibold text-white touch-manipulation"
+                onClick={printPreview}
+              >
+                Print
+              </button>
+              <button
+                type="button"
+                className="min-h-12 rounded-xl border border-white/10 text-sm font-semibold text-white touch-manipulation"
+                onClick={() => void sharePreview()}
+              >
+                Share
+              </button>
+              {client.email ? (
+                <button
+                  type="button"
+                  className="col-span-2 min-h-12 rounded-xl border border-white/10 text-sm font-semibold text-white touch-manipulation"
+                  onClick={emailPreview}
+                >
+                  Email client
+                </button>
+              ) : null}
+            </div>
           </div>
-          <iframe title={previewTitle} srcDoc={previewHtml} className="flex-1 w-full bg-white" />
+          <iframe
+            ref={previewFrameRef}
+            title={previewTitle}
+            srcDoc={previewHtml}
+            className="flex-1 w-full bg-white"
+          />
         </div>
       ) : null}
     </div>

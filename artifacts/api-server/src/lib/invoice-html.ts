@@ -108,6 +108,10 @@ export function formatInvoiceHtml(
     .thanks { margin-top: 48px; text-align: center; font-size: 26px; font-weight: 800; letter-spacing: 0.08em; }
     .lines-mobile { display: none; }
     .account { overflow-wrap: anywhere; word-break: break-word; }
+    @media print {
+      body { margin: 12mm; }
+      .thanks { margin-top: 28px; }
+    }
     @media (max-width: 640px) {
       body { margin: 14px; padding-bottom: 24px; }
       .brand img.apex { width: 64px; height: 74px; }
