@@ -16,6 +16,7 @@ import {
   formatInvoiceText,
   formatMoney,
   openInvoicePrintWindow,
+  ONSITE_T_LABEL,
   ONSITE_X_LABEL,
   type InvoiceExpense,
 } from "@/lib/invoice";
@@ -773,9 +774,9 @@ export function EventInvoice({
             {ONSITE_X_LABEL}
           </p>
           <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Onsite days use the Acolad onsite card. Virtual days stay on the
-            existing virtual card. Tony Robbins fields below stay the onsite
-            tiers for Tony days.
+            {ONSITE_X_LABEL} days use the Acolad onsite card. Virtual days stay
+            on the existing virtual card. {ONSITE_T_LABEL} days use the Tony
+            Robbins fields below.
           </p>
           <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
             <dt className="text-[var(--muted)]">Weekday full day (8h)</dt>

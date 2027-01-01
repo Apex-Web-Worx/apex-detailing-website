@@ -8,6 +8,9 @@ import {
   dayInvoicePayer,
   daySplit,
   dayWorkType,
+  ONSITE_T_DAY_LABEL,
+  ONSITE_X_DAY_LABEL,
+  VIRTUAL_DAY_LABEL,
   type DayPayer,
   type EventDay,
   type HourEvent,
@@ -296,9 +299,10 @@ export function estimateAcoladOnsiteEventEarnings(
  */
 export type CountingSystem = "acolad-virtual" | "acolad-onsite" | "tony-onsite";
 
-/** Visible onsite names in the app. Invoice clients and Sheet tabs stay Acolad / Tony Robbins. */
-export const ONSITE_X_LABEL = "onsite - X";
-export const ONSITE_T_LABEL = "onsite - T";
+/** Visible day and approx names. Invoice clients and Sheet tabs stay Acolad / Tony Robbins. */
+export const VIRTUAL_LABEL = VIRTUAL_DAY_LABEL;
+export const ONSITE_X_LABEL = ONSITE_X_DAY_LABEL;
+export const ONSITE_T_LABEL = ONSITE_T_DAY_LABEL;
 
 export function countingSystemForDay(day: EventDay): CountingSystem {
   if (dayWorkType(day) === "virtual") return "acolad-virtual";
@@ -494,7 +498,7 @@ export function buildInvoiceDoc(
             : "Travel"
           : ms > 0
             ? formatInvoiceDuration(ms)
-            : "Onsite",
+            : ONSITE_X_LABEL,
         hoursLabel: "",
         rate: pay,
         total: pay,

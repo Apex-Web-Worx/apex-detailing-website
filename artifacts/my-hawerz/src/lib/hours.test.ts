@@ -2,13 +2,21 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   autoStopDeadlineMs,
+  DAY_BILLING_CHOICES,
+  dayBillingChoice,
+  dayBillingPatch,
+  dayInvoicePayer,
+  dayWorkType,
   dueHourAlerts,
   formatDuration,
   isNightHour,
   isWeekend,
   liveClockTarget,
   nextSplitBoundary,
+  ONSITE_T_DAY_LABEL,
+  ONSITE_X_DAY_LABEL,
   splitHours,
+  VIRTUAL_DAY_LABEL,
   type EventDay,
   type HourEvent,
 } from "./hours.ts";
@@ -2072,5 +2080,68 @@ describe("delete day tombstones", () => {
     } finally {
       g.localStorage = prev;
     }
+  });
+});
+
+describe("day billing chooser", () => {
+  it("shows virtual A, onsite A, and T", () => {
+    assert.deepEqual(
+      DAY_BILLING_CHOICES.map((c) => c.label),
+      ["virtual A", "onsite A", "T"],
+    );
+    assert.equal(VIRTUAL_DAY_LABEL, "virtual A");
+    assert.equal(ONSITE_X_DAY_LABEL, "onsite A");
+    assert.equal(ONSITE_T_DAY_LABEL, "T");
+  });
+
+  it("maps each choice to one work type and payer", () => {
+    assert.deepEqual(dayBillingPatch("virtual"), {
+      workType: "virtual",
+      payer: "acolad",
+    });
+    assert.deepEqual(dayBillingPatch("onsite-x"), {
+      workType: "onsite",
+      payer: "acolad",
+    });
+    assert.deepEqual(dayBillingPatch("onsite-t"), {
+      workType: "onsite",
+      payer: "tony",
+    });
+  });
+
+  it("reads untagged onsite days as T", () => {
+    assert.equal(dayBillingChoice({}), "onsite-t");
+    assert.equal(dayBillingChoice({ workType: "onsite" }), "onsite-t");
+    assert.equal(
+      dayBillingChoice({ workType: "onsite", payer: "tony" }),
+      "onsite-t",
+    );
+    assert.equal(
+      dayBillingChoice({ workType: "onsite", payer: "acolad" }),
+      "onsite-x",
+    );
+    assert.equal(
+      dayBillingChoice({ workType: "virtual", payer: "acolad" }),
+      "virtual",
+    );
+    assert.equal(dayWorkType({ workType: "virtual" }), "virtual");
+    assert.equal(dayInvoicePayer({ workType: "virtual" }), "acolad");
+  });
+
+  it("keeps one billing choice per day after a switch", () => {
+    const virtual = { ...dayBillingPatch("virtual") };
+    assert.equal(dayBillingChoice(virtual), "virtual");
+    assert.equal(dayWorkType(virtual), "virtual");
+    assert.equal(dayInvoicePayer(virtual), "acolad");
+
+    const onsiteX = { ...virtual, ...dayBillingPatch("onsite-x") };
+    assert.equal(dayBillingChoice(onsiteX), "onsite-x");
+    assert.equal(dayWorkType(onsiteX), "onsite");
+    assert.equal(dayInvoicePayer(onsiteX), "acolad");
+
+    const onsiteT = { ...onsiteX, ...dayBillingPatch("onsite-t") };
+    assert.equal(dayBillingChoice(onsiteT), "onsite-t");
+    assert.equal(dayWorkType(onsiteT), "onsite");
+    assert.equal(dayInvoicePayer(onsiteT), "tony");
   });
 });

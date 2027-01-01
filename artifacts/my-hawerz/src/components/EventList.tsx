@@ -15,6 +15,7 @@ import {
   formatMoneyShort,
   ONSITE_T_LABEL,
   ONSITE_X_LABEL,
+  VIRTUAL_LABEL,
   type InvoiceRates,
 } from "@/lib/invoice";
 import { estimateVirtualEventEarnings } from "@/lib/virtualRates";
@@ -137,7 +138,7 @@ function EventRow({
                 <>
                   <span className="text-[var(--muted)]"> · </span>
                   <span className="font-semibold text-[var(--night)]">
-                    virt ~
+                    {VIRTUAL_LABEL} ~
                     {formatMoneyShort(virtual.total, virtual.currency)}
                   </span>
                 </>

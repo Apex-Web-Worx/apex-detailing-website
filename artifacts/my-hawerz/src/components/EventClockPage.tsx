@@ -10,15 +10,17 @@ import type { useTonyHours } from "@/hooks/useTonyHours";
 import { distanceMeters } from "@/lib/geo";
 import {
   autoStopDeadlineMs,
-  dayInvoicePayer,
+  DAY_BILLING_CHOICES,
+  dayBillingChoice,
+  dayBillingPatch,
   dayNeedsDeleteConfirm,
   dayPhase,
   daySplit,
-  dayWorkType,
   eventSplit,
   formatDuration,
   formatLocalDate,
   parseLocalDate,
+  VIRTUAL_DAY_LABEL,
   workplaceForEvent,
   type EventDay,
   type HourEvent,
@@ -42,10 +44,7 @@ import {
   toZonedInputValue,
   zonedWallTimeToUtc,
 } from "@/lib/tz";
-import {
-  estimateVirtualDayEarnings,
-  estimateVirtualEventEarnings,
-} from "@/lib/virtualRates";
+import { estimateVirtualEventEarnings } from "@/lib/virtualRates";
 
 function defaultRangeStart(): string {
   return formatLocalDate(new Date());
@@ -332,8 +331,8 @@ export function EventClockPage({
                       virtualApprox.currency,
                     )}
                   </p>
-                  <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
-                    Virtual approx
+                  <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
+                    {VIRTUAL_DAY_LABEL}
                   </p>
                 </div>
               ) : null}
@@ -658,11 +657,6 @@ function DayCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dayMoneyKey, nowMs, timeZone, day, rates],
   );
-  const virtualDayEarnings = useMemo(
-    () => estimateVirtualDayEarnings(day, { now, timeZone }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dayMoneyKey, nowMs, timeZone, day],
-  );
   const past = isPastCalendarDay(day, now);
   const defaults = useMemo(
     () => defaultsForDay(day, timeZone),
@@ -766,19 +760,19 @@ function DayCard({
                 Load out
               </span>
             ) : null}
-            {dayWorkType(day) === "virtual" ? (
-              <span className="rounded-md bg-[var(--night)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--night)]">
-                Virtual
+            {dayBillingChoice(day) === "virtual" ? (
+              <span className="rounded-md bg-[var(--night)]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--night)]">
+                {VIRTUAL_DAY_LABEL}
               </span>
-            ) : dayInvoicePayer(day) === "acolad" ? (
+            ) : dayBillingChoice(day) === "onsite-x" ? (
               <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--day)]">
                 {ONSITE_X_LABEL}
               </span>
-            ) : dayWorkType(day) === "onsite" ? (
+            ) : (
               <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--day)]">
                 {ONSITE_T_LABEL}
               </span>
-            ) : null}
+            )}
           </div>
           <p className="mt-0.5 text-xs text-[var(--muted)]">
             {day.calendarDate
@@ -794,20 +788,18 @@ function DayCard({
             {hours.totalMs > 0 || dayEarnings > 0 ? (
               <>
                 {" · "}
-                <span className="font-semibold text-[var(--day)]">
+                <span
+                  className={`font-semibold ${
+                    countingSystemForDay(day) === "acolad-virtual"
+                      ? "text-[var(--night)]"
+                      : "text-[var(--day)]"
+                  }`}
+                >
                   {countingSystemForDay(day) === "acolad-onsite"
                     ? `${ONSITE_X_LABEL} ~${formatMoneyShort(dayEarnings)}`
                     : countingSystemForDay(day) === "tony-onsite"
                       ? `${ONSITE_T_LABEL} ~${formatMoneyShort(dayEarnings)}`
-                      : `~${formatMoneyShort(dayEarnings)}`}
-                </span>
-              </>
-            ) : null}
-            {dayWorkType(day) === "virtual" && virtualDayEarnings > 0 ? (
-              <>
-                {" · "}
-                <span className="font-semibold text-[var(--night)]">
-                  virt ~{formatMoneyShort(virtualDayEarnings)}
+                      : `${VIRTUAL_DAY_LABEL} ~${formatMoneyShort(dayEarnings)}`}
                 </span>
               </>
             ) : null}
@@ -855,68 +847,44 @@ function DayCard({
             />
           </label>
 
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                tracker.setDayBilling(event.id, day.id, { workType: "virtual" })
-              }
-              className={`tap min-h-11 rounded-xl text-sm font-bold ${
-                dayWorkType(day) === "virtual"
-                  ? "bg-[var(--night)] text-[#1a1200]"
-                  : "border border-[var(--line)] text-[var(--muted)]"
-              }`}
-            >
-              Virtual
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                tracker.setDayBilling(event.id, day.id, { workType: "onsite" })
-              }
-              className={`tap min-h-11 rounded-xl text-sm font-bold ${
-                dayWorkType(day) === "onsite"
-                  ? "bg-[var(--day)] text-[#041018]"
-                  : "border border-[var(--line)] text-[var(--muted)]"
-              }`}
-            >
-              Onsite
-            </button>
+          <div
+            className="grid grid-cols-3 gap-2"
+            role="radiogroup"
+            aria-label="Day billing"
+          >
+            {DAY_BILLING_CHOICES.map((choice) => {
+              const selected = dayBillingChoice(day) === choice.id;
+              const virtual = choice.id === "virtual";
+              return (
+                <button
+                  key={choice.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() =>
+                    tracker.setDayBilling(
+                      event.id,
+                      day.id,
+                      dayBillingPatch(choice.id),
+                    )
+                  }
+                  className={`tap min-h-11 rounded-xl px-1 text-center text-[12px] font-bold leading-tight sm:text-sm ${
+                    selected
+                      ? virtual
+                        ? "bg-[var(--night)] text-[#1a1200]"
+                        : "bg-[var(--day)] text-[#041018]"
+                      : "border border-[var(--line)] text-[var(--muted)]"
+                  }`}
+                >
+                  {choice.label}
+                </button>
+              );
+            })}
           </div>
-          {dayWorkType(day) === "onsite" ? (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  tracker.setDayBilling(event.id, day.id, { payer: "acolad" })
-                }
-                className={`tap min-h-11 rounded-xl px-1.5 text-center text-[13px] font-bold leading-tight sm:text-sm ${
-                  dayInvoicePayer(day) === "acolad"
-                    ? "bg-[var(--day)] text-[#041018]"
-                    : "border border-[var(--line)] text-[var(--muted)]"
-                }`}
-              >
-                {ONSITE_X_LABEL}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  tracker.setDayBilling(event.id, day.id, { payer: "tony" })
-                }
-                className={`tap min-h-11 rounded-xl px-1.5 text-center text-[13px] font-bold leading-tight sm:text-sm ${
-                  dayInvoicePayer(day) === "tony"
-                    ? "bg-[var(--day)] text-[#041018]"
-                    : "border border-[var(--line)] text-[var(--muted)]"
-                }`}
-              >
-                {ONSITE_T_LABEL}
-              </button>
-            </div>
-          ) : (
-            <p className="text-[11px] text-[var(--muted)]">
-              Virtual days bill to Acolad.
-            </p>
-          )}
+          <p className="text-[11px] leading-snug text-[var(--muted)]">
+            virtual A is the virtual rate. onsite A and T are the two onsite
+            rates.
+          </p>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <button
