@@ -400,21 +400,42 @@ export function dayChoicesPatch(
   };
 }
 
-/**
- * Event types shown in the chooser. Saved selection wins; otherwise
- * infer from days so old events keep their cards.
- */
-export function eventBillingChoices(
-  event: Pick<HourEvent, "eventTypes" | "days">,
+/** Billing types used on at least one day in this event. */
+export function eventTypesUsedOnDays(
+  event: Pick<HourEvent, "days">,
 ): DayBillingChoice[] {
-  const saved = normalizeBillingChoices(event.eventTypes);
-  if (saved.length > 0) return saved;
   const inferred = new Set<DayBillingChoice>();
   for (const day of event.days ?? []) {
     for (const choice of dayBillingChoices(day)) inferred.add(choice);
   }
-  const ordered = BILLING_CHOICE_ORDER.filter((id) => inferred.has(id));
+  return BILLING_CHOICE_ORDER.filter((id) => inferred.has(id));
+}
+
+/**
+ * Event types shown in the chooser. Saved selection wins; union with types
+ * already on days so pre-publish events keep multi-type day toggles.
+ */
+export function eventBillingChoices(
+  event: Pick<HourEvent, "eventTypes" | "days">,
+): DayBillingChoice[] {
+  const fromDays = eventTypesUsedOnDays(event);
+  const saved = normalizeBillingChoices(event.eventTypes);
+  const merged = new Set<DayBillingChoice>([...saved, ...fromDays]);
+  const ordered = BILLING_CHOICE_ORDER.filter((id) => merged.has(id));
   return ordered.length > 0 ? ordered : ["onsite-t"];
+}
+
+/** Union eventTypes with types used on days (for cloud/local heals). */
+export function healEventTypes(
+  eventTypes: DayBillingChoice[] | null | undefined,
+  days: EventDay[],
+): DayBillingChoice[] | null {
+  const merged = new Set<DayBillingChoice>([
+    ...normalizeBillingChoices(eventTypes),
+    ...eventTypesUsedOnDays({ days }),
+  ]);
+  const ordered = BILLING_CHOICE_ORDER.filter((id) => merged.has(id));
+  return ordered.length > 0 ? ordered : null;
 }
 
 /** Toggle one event type. The last remaining type stays on. */

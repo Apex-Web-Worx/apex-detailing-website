@@ -383,6 +383,8 @@ describe("daily virtual and onsite earnings", () => {
         estimateVirtualEventEarnings(event, opts).total,
       450,
     );
+    const { eventBillingChoices } = await import("./hours.ts");
+    assert.deepEqual(eventBillingChoices(event), ["onsite-t", "virtual"]);
   });
 
   it("virtual fly out, load out, and prep stay $0 while show still counts", () => {
