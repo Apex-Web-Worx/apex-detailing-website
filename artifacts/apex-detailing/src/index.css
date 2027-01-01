@@ -1682,3 +1682,19 @@
   background-color: #ff2ad4;
   color: #ffffff;
 }
+
+#invoice-print-root {
+  display: none;
+}
+
+@media print {
+  body.printing-invoice > *:not(#invoice-print-root) {
+    display: none !important;
+  }
+  body.printing-invoice #invoice-print-root {
+    display: block !important;
+    position: static !important;
+    background: #fff;
+    color: #1a1a1a;
+  }
+}

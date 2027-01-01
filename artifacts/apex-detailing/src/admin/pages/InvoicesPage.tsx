@@ -537,6 +537,8 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   };
 
   const closePreview = () => {
+    document.body.classList.remove("printing-invoice");
+    document.getElementById("invoice-print-root")?.remove();
     setPreviewHtml(null);
     setPreviewInvoice(null);
   };
@@ -546,41 +548,33 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
       setError("Could not print this invoice");
       return;
     }
-    const runPrint = (win: Window) => {
-      try {
-        win.focus();
-        win.print();
-      } catch {
-        setError("Print did not open. Use the browser print menu on the invoice page.");
-      }
+    document.getElementById("invoice-print-root")?.remove();
+    const parsed = new DOMParser().parseFromString(previewHtml, "text/html");
+    const root = document.createElement("div");
+    root.id = "invoice-print-root";
+    const style = document.createElement("style");
+    style.textContent = parsed.querySelector("style")?.textContent || "";
+    root.appendChild(style);
+    const sheet = document.createElement("div");
+    sheet.className = "invoice-print-sheet";
+    sheet.innerHTML = parsed.body.innerHTML;
+    root.appendChild(sheet);
+    document.body.appendChild(root);
+    document.body.classList.add("printing-invoice");
+
+    const cleanup = () => {
+      document.body.classList.remove("printing-invoice");
+      root.remove();
+      window.removeEventListener("afterprint", cleanup);
     };
-    const printWin = window.open("", "_blank");
-    if (printWin) {
-      printWin.document.open();
-      printWin.document.write(previewHtml);
-      printWin.document.close();
-      const start = () => runPrint(printWin);
-      if (printWin.document.readyState === "complete") start();
-      else printWin.addEventListener("load", start);
-      window.setTimeout(start, 250);
-      return;
+    window.addEventListener("afterprint", cleanup);
+
+    try {
+      window.print();
+    } catch {
+      cleanup();
+      setError("Could not print this invoice");
     }
-    const frame = document.createElement("iframe");
-    frame.setAttribute("title", "Print invoice");
-    frame.style.cssText =
-      "position:fixed;inset:0;width:100%;height:100%;border:0;z-index:80;background:#fff;";
-    frame.srcdoc = previewHtml;
-    frame.onload = () => {
-      const win = frame.contentWindow;
-      if (!win) {
-        setError("Could not print this invoice");
-        frame.remove();
-        return;
-      }
-      runPrint(win);
-      window.setTimeout(() => frame.remove(), 1500);
-    };
-    document.body.appendChild(frame);
   };
 
   const sharePreview = async () => {
