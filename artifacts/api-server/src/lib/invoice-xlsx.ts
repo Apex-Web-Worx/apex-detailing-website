@@ -122,11 +122,17 @@ export type InvoiceXlsxInput = {
   grandTotal: number;
 };
 
-/** Hawerz-style invoice workbook: FROM, BILL TO, PROJECT DETAILS, TOTAL. */
-export function buildInvoiceXlsx(doc: InvoiceXlsxInput): Buffer {
+/** Hawerz-style invoice workbook: logo, FROM, BILL TO, PROJECT DETAILS, TOTAL. */
+export function buildInvoiceXlsx(doc: InvoiceXlsxInput, logoPng?: Buffer): Buffer {
   const rows: string[][] = [];
   const push = (...cells: string[]) => rows.push(cells);
 
+  if (logoPng?.length) {
+    // Leave room for the letterhead mark in A1.
+    push("");
+    push("");
+    push("");
+  }
   push(doc.fromName);
   for (const line of doc.fromAddress.split(/\r?\n/).filter(Boolean)) push(line);
   if (doc.phone) push(doc.phone);
@@ -170,8 +176,11 @@ export function buildInvoiceXlsx(doc: InvoiceXlsxInput): Buffer {
     })
     .join("");
 
+  const drawingTag = logoPng?.length
+    ? `<drawing xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/>`
+    : "";
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData>${sheetRows}</sheetData>${drawingTag}</worksheet>`;
 
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Invoice" sheetId="1" r:id="rId1"/></sheets></workbook>`;
@@ -182,14 +191,35 @@ export function buildInvoiceXlsx(doc: InvoiceXlsxInput): Buffer {
   const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`;
 
-  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  const contentTypes = logoPng?.length
+    ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>`
+    : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`;
 
-  return zipStore([
+  const files: Array<{ name: string; data: Buffer }> = [
     { name: "[Content_Types].xml", data: Buffer.from(contentTypes, "utf8") },
     { name: "_rels/.rels", data: Buffer.from(rels, "utf8") },
     { name: "xl/workbook.xml", data: Buffer.from(workbook, "utf8") },
     { name: "xl/_rels/workbook.xml.rels", data: Buffer.from(wbRels, "utf8") },
     { name: "xl/worksheets/sheet1.xml", data: Buffer.from(sheet, "utf8") },
-  ]);
+  ];
+
+  if (logoPng?.length) {
+    const sheetRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>`;
+    const drawingRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo.png"/></Relationships>`;
+    // ~1.35in square letterhead mark
+    const drawing = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="1238250" cy="1238250"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="1" name="Apex Detailing"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1238250" cy="1238250"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`;
+    files.push(
+      { name: "xl/worksheets/_rels/sheet1.xml.rels", data: Buffer.from(sheetRels, "utf8") },
+      { name: "xl/drawings/drawing1.xml", data: Buffer.from(drawing, "utf8") },
+      { name: "xl/drawings/_rels/drawing1.xml.rels", data: Buffer.from(drawingRels, "utf8") },
+      { name: "xl/media/logo.png", data: logoPng },
+    );
+  }
+
+  return zipStore(files);
 }

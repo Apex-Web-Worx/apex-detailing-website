@@ -1,0 +1,104 @@
+import type { InvoiceSnapshot } from "@workspace/db";
+import { invoiceLogoDataUrl } from "./invoice-logo";
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function money(cents: number): string {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
+    cents / 100,
+  );
+}
+
+/** Printable invoice preview with Apex letterhead logo. */
+export function formatInvoiceHtml(doc: InvoiceSnapshot): string {
+  const rows = doc.lines
+    .map(
+      (l) => `<tr>
+        <td>${escapeHtml(l.dateLabel)}</td>
+        <td>${escapeHtml(l.description)}</td>
+        <td class="num">${escapeHtml(l.hoursLabel)}</td>
+        <td class="num">${money(l.rateCents)}</td>
+        <td class="num total">${money(l.totalCents)}</td>
+      </tr>`,
+    )
+    .join("");
+  const from = [
+    doc.fromName,
+    ...doc.fromAddress.split(/\r?\n/).filter(Boolean),
+    doc.phone,
+    doc.taxId ? `Federal Tax ID - ${doc.taxId}` : "",
+  ]
+    .filter(Boolean)
+    .map(escapeHtml)
+    .join("<br/>");
+  const billTo = doc.billTo
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map(escapeHtml)
+    .join("<br/>");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Invoice #${doc.invoiceNo}</title>
+  <style>
+    body { font-family: Helvetica, Arial, sans-serif; margin: 36px; color: #1a1a1a; background: #fff; }
+    .brand { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
+    .brand img { width: 84px; height: 98px; object-fit: contain; }
+    .brand .name { font-size: 18px; font-weight: 700; }
+    .brand .tag { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: #666; }
+    .top { display: flex; justify-content: space-between; gap: 24px; }
+    .meta { text-align: center; min-width: 180px; }
+    .meta .date { padding: 8px 0; border-top: 1px solid #bbb; border-bottom: 1px solid #bbb; }
+    .meta .no { padding: 8px 0; border-bottom: 1px solid #bbb; font-weight: 700; }
+    h2 { font-size: 13px; letter-spacing: 0.08em; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #c9c9c9; padding: 8px 10px; font-size: 13px; }
+    th { background: #f7f7f7; }
+    td.num, th.num { text-align: right; }
+    td.total { background: #d5dfb8; font-weight: 600; }
+    .footer { margin-top: 16px; display: flex; justify-content: space-between; }
+    .grand { display: flex; }
+    .grand .label { background: #e6e2d8; border: 1px solid #c9c9c9; padding: 10px 22px; font-weight: 700; }
+    .grand .value { background: #8fad4f; border: 1px solid #c9c9c9; border-left: none; padding: 10px 16px; font-weight: 700; }
+    .thanks { margin-top: 48px; text-align: center; font-size: 26px; font-weight: 800; letter-spacing: 0.08em; }
+  </style>
+</head>
+<body>
+  <div class="brand">
+    <img src="${invoiceLogoDataUrl()}" alt="Apex Detailing" />
+    <div>
+      <div class="name">Apex Detailing</div>
+      <div class="tag">Invoice</div>
+    </div>
+  </div>
+  <div class="top">
+    <div>${from}</div>
+    <div class="meta">
+      <div class="date">${escapeHtml(doc.invoiceDate)}</div>
+      <div class="no">INVOICE NO. ${doc.invoiceNo}</div>
+    </div>
+  </div>
+  <p><strong>BILL TO</strong><br/>${billTo}</p>
+  <h2>PROJECT DETAILS</h2>
+  <table>
+    <thead>
+      <tr><th></th><th>DESCRIPTION OF WORK</th><th class="num">Hours</th><th class="num">RATE</th><th class="num">TOTAL</th></tr>
+    </thead>
+    <tbody>${rows}</tbody>
+  </table>
+  <div class="footer">
+    <div>${doc.accountInfo ? `Account information: ${escapeHtml(doc.accountInfo)}` : ""}</div>
+    <div class="grand"><div class="label">TOTAL</div><div class="value">${money(doc.grandTotalCents)}</div></div>
+  </div>
+  <div class="thanks">THANK YOU</div>
+</body>
+</html>`;
+}

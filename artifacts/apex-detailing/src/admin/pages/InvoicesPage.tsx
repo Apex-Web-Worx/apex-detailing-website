@@ -155,12 +155,19 @@ function InvoiceClientList({ token }: { token: string }) {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-2xl font-bold">Invoices</h2>
-        <p className="text-sm text-[#9CA3AF] mt-1">
-          Create a client, add charge lines, then Create invoice. Each invoice is stored as an
-          Excel file for that client — same layout as hawerz.
-        </p>
+      <div className="flex items-start gap-3">
+        <img
+          src={`${import.meta.env.BASE_URL}images/logo-nav.png`}
+          alt="Apex Detailing"
+          className="h-16 w-14 object-contain shrink-0"
+        />
+        <div>
+          <h2 className="text-2xl font-bold">Invoices</h2>
+          <p className="text-sm text-[#9CA3AF] mt-1">
+            Create a client, add charge lines, then Create invoice. Each invoice is stored as an
+            Excel file with the Apex logo — same layout as hawerz.
+          </p>
+        </div>
       </div>
 
       <AdminCard hover={false} className="p-4 space-y-3">
@@ -203,9 +210,35 @@ function InvoiceClientList({ token }: { token: string }) {
         <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">
           Google Sheets webhook (optional)
         </p>
-        <p className="text-xs text-[#9CA3AF]">
-          Same hawerz Apps Script: each Create invoice can add a tab to your workbook.
-        </p>
+        <ol className="text-xs text-[#9CA3AF] list-decimal pl-4 space-y-1">
+          <li>Create one Google Sheet for all Apex invoices.</li>
+          <li>Open Extensions → Apps Script.</li>
+          <li>Delete the sample code, paste the Apex invoice script, Save.</li>
+          <li>Deploy → New deployment → Web app. Execute as Me. Who has access: Anyone.</li>
+          <li>Copy the Web app URL and paste it below, then Save webhook.</li>
+        </ol>
+        <GhostButton
+          type="button"
+          className="w-full min-h-12"
+          onClick={() => {
+            void fetch("/api/admin/invoice-script", { headers: { "x-admin-token": token } })
+              .then(async (res) => {
+                if (!res.ok) throw new Error("Could not download script");
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "apex-invoice-sheets.gs";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+              })
+              .catch((err) => setError(err instanceof Error ? err.message : "Could not download script"));
+          }}
+        >
+          Download script
+        </GhostButton>
         <input
           className={`${fieldClass} min-h-12`}
           placeholder="https://script.google.com/macros/s/…/exec"
@@ -339,6 +372,20 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
     } finally {
       setBusy(false);
     }
+  };
+
+  const preview = async (inv: InvoiceRow) => {
+    const res = await fetch(`/api/admin/invoices/${inv.id}/preview`, {
+      headers: { "x-admin-token": token },
+    });
+    if (!res.ok) {
+      setError("Could not open invoice preview");
+      return;
+    }
+    const html = await res.text();
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   const download = async (inv: InvoiceRow) => {
@@ -499,9 +546,14 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
                   </a>
                 ) : null}
               </div>
-              <GhostButton type="button" className="min-h-11" onClick={() => void download(inv)}>
-                <Download className="w-4 h-4" /> Excel
-              </GhostButton>
+              <div className="flex gap-2">
+                <GhostButton type="button" className="min-h-11" onClick={() => void preview(inv)}>
+                  Preview
+                </GhostButton>
+                <GhostButton type="button" className="min-h-11" onClick={() => void download(inv)}>
+                  <Download className="w-4 h-4" /> Excel
+                </GhostButton>
+              </div>
             </div>
           ))
         )}

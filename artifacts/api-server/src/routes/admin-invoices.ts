@@ -10,6 +10,11 @@ import {
 import { asc, desc, eq } from "drizzle-orm";
 import { buildInvoiceXlsx } from "../lib/invoice-xlsx";
 import { isAllowedSheetsWebhook, postSheetsWebhook } from "../lib/invoice-sheets";
+import { invoiceLogoBase64, loadInvoiceLogoPng } from "../lib/invoice-logo";
+import { formatInvoiceHtml } from "../lib/invoice-html";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const router: IRouter = Router();
 
@@ -323,7 +328,7 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
       total: l.totalCents / 100,
     })),
     grandTotal: snapshot.grandTotalCents / 100,
-  });
+  }, loadInvoiceLogoPng());
 
   const filename = `apex-invoice-${invoiceNo}-${client.label
     .toLowerCase()
@@ -374,6 +379,7 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
         accountInfo: snapshot.accountInfo,
         currency: "USD",
         grandTotal: snapshot.grandTotalCents / 100,
+        logoPngBase64: invoiceLogoBase64(),
         lines: snapshot.lines.map((l) => ({
           dateLabel: l.dateLabel,
           description: l.description,
@@ -408,6 +414,41 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
     grandTotalCents: snapshot.grandTotalCents,
     filename,
   });
+});
+
+router.get("/admin/invoice-script", requireAdmin, async (_req, res) => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(here, "../../../my-hawerz/scripts/hawerz-invoice-sheets.gs"),
+    path.resolve(process.cwd(), "artifacts/my-hawerz/scripts/hawerz-invoice-sheets.gs"),
+    path.resolve(process.cwd(), "../my-hawerz/scripts/hawerz-invoice-sheets.gs"),
+  ];
+  for (const file of candidates) {
+    try {
+      const text = readFileSync(file, "utf8");
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader(
+        "Content-Disposition",
+        'attachment; filename="apex-invoice-sheets.gs"',
+      );
+      res.send(text);
+      return;
+    } catch {
+      // try next
+    }
+  }
+  res.status(404).json({ message: "Invoice script file is missing." });
+});
+
+router.get("/admin/invoices/:id/preview", requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const [row] = await db.select().from(invoicesTable).where(eq(invoicesTable.id, id));
+  if (!row) {
+    res.status(404).json({ message: "Invoice not found." });
+    return;
+  }
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(formatInvoiceHtml(row.snapshot));
 });
 
 router.get("/admin/invoices/:id/xlsx", requireAdmin, async (req, res) => {
