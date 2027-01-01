@@ -27,9 +27,15 @@ export function invoiceClientName(doc: InvoiceSnapshot): string {
   );
 }
 
-function logoImg(src: string, alt: string, className: string): string {
+function logoImg(
+  src: string,
+  alt: string,
+  className: string,
+  width: number,
+  height: number,
+): string {
   if (!src) return "";
-  return `<img class="${className}" src="${src}" alt="${escapeHtml(alt)}" />`;
+  return `<img class="${className}" src="${src}" alt="${escapeHtml(alt)}" width="${width}" height="${height}" />`;
 }
 
 /** Printable invoice preview with Apex, Cerakote, and Pro Team marks. */
@@ -84,9 +90,10 @@ export function formatInvoiceHtml(
   <style>
     body { font-family: Helvetica, Arial, sans-serif; margin: 36px; color: #1a1a1a; background: #fff; }
     .brand { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
+    img { max-width: 100%; height: auto; }
     .brand img.apex { width: 84px; height: 98px; object-fit: contain; }
     .certs { display: flex; gap: 12px; align-items: center; margin-left: auto; }
-    .certs img { height: 64px; width: auto; object-fit: contain; background: transparent; }
+    .certs img { height: 64px; width: auto; max-width: 180px; object-fit: contain; background: transparent; }
     .brand .name { font-size: 18px; font-weight: 700; }
     .brand .tag { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: #666; }
     .top { display: flex; justify-content: space-between; gap: 24px; }
@@ -137,14 +144,14 @@ export function formatInvoiceHtml(
 </head>
 <body>
   <div class="brand">
-    ${logoImg(logoDataUrl(logos.apex), "Apex Detailing", "apex")}
+    ${logoImg(logoDataUrl(logos.apex), "Apex Detailing", "apex", 84, 98)}
     <div>
       <div class="name">Apex Detailing</div>
       <div class="tag">Invoice</div>
     </div>
     <div class="certs">
-      ${logoImg(logoDataUrl(logos.cerakote), "Cerakote", "cerakote")}
-      ${logoImg(logoDataUrl(logos.proTeam), "Cerakote Pro Team", "proteam")}
+      ${logoImg(logoDataUrl(logos.cerakote), "Cerakote", "cerakote", 126, 64)}
+      ${logoImg(logoDataUrl(logos.proTeam), "Cerakote Pro Team", "proteam", 100, 64)}
     </div>
   </div>
   <div class="top">
