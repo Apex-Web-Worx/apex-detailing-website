@@ -584,90 +584,6 @@ export function EventClockPage({
   );
 }
 
-function ExtraClockFields({
-  day,
-  choice,
-  timeZone,
-  onSave,
-}: {
-  day: EventDay;
-  choice: DayBillingChoice;
-  timeZone?: string | null;
-  onSave: (startedAt: string | null, endedAt: string | null) => void;
-}) {
-  const tz = effectiveTimeZone(timeZone);
-  const extra = (day.extraClocks ?? []).find((row) => row.choice === choice);
-  const defaults = defaultsForDay(day, timeZone);
-  const [start, setStart] = useState(
-    extra?.startedAt
-      ? toZonedInputValue(new Date(extra.startedAt), tz)
-      : defaults.start,
-  );
-  const [end, setEnd] = useState(
-    extra?.endedAt ? toZonedInputValue(new Date(extra.endedAt), tz) : defaults.end,
-  );
-  useEffect(() => {
-    setStart(
-      extra?.startedAt
-        ? toZonedInputValue(new Date(extra.startedAt), tz)
-        : defaults.start,
-    );
-    setEnd(
-      extra?.endedAt
-        ? toZonedInputValue(new Date(extra.endedAt), tz)
-        : defaults.end,
-    );
-  }, [extra?.startedAt, extra?.endedAt, defaults.start, defaults.end, tz]);
-  const label =
-    choice === "virtual"
-      ? VIRTUAL_DAY_LABEL
-      : choice === "onsite-x"
-        ? ONSITE_X_LABEL
-        : ONSITE_T_LABEL;
-  return (
-    <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 p-3">
-      <p className="text-sm font-semibold">{label} time</p>
-      <p className="text-[11px] leading-snug text-[var(--muted)]">
-        These hours stay on {label} only. The other type keeps the main clock.
-      </p>
-      <label className="block space-y-1">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-          Clock in
-        </span>
-        <input
-          type="datetime-local"
-          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-          value={start}
-          onChange={(e) => setStart(e.target.value)}
-        />
-      </label>
-      <label className="block space-y-1">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-          Clock out
-        </span>
-        <input
-          type="datetime-local"
-          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-          value={end}
-          onChange={(e) => setEnd(e.target.value)}
-        />
-      </label>
-      <button
-        type="button"
-        onClick={() => {
-          const s = parsePicker(start, timeZone);
-          const e = parsePicker(end, timeZone);
-          if (!s || !e) return;
-          onSave(s.toISOString(), e.toISOString());
-        }}
-        className="tap min-h-11 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
-      >
-        Save {label} hours
-      </button>
-    </div>
-  );
-}
-
 function ClearDayButton({ onClear }: { onClear: () => void }) {
   const [confirm, setConfirm] = useState(false);
   if (!confirm) {
@@ -1159,24 +1075,6 @@ function DayCard({
             live={phase === "running"}
             compact
           />
-
-          {extraChoices.map((choice) => (
-            <ExtraClockFields
-              key={choice}
-              day={day}
-              choice={choice}
-              timeZone={timeZone}
-              onSave={(startedAt, endedAt) =>
-                tracker.setDayExtraClock(
-                  event.id,
-                  day.id,
-                  choice,
-                  startedAt,
-                  endedAt,
-                )
-              }
-            />
-          ))}
 
           {phase === "ready" ? (
             <div className="space-y-2">
