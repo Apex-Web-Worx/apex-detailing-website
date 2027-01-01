@@ -6,11 +6,13 @@ import {
   eventSplit,
   flyTags,
   formatDuration,
+  isLegacyDestinyAccountingEvent,
   partitionEventsForList,
   type HourEvent,
 } from "@/lib/hours";
 import {
   estimateAcoladOnsiteEventEarnings,
+  estimateEventEarnings,
   estimateTonyOnsiteEventEarnings,
   formatMoneyShort,
   ONSITE_T_LABEL,
@@ -18,7 +20,7 @@ import {
   VIRTUAL_LABEL,
   type InvoiceRates,
 } from "@/lib/invoice";
-import { estimateVirtualEventEarnings } from "@/lib/virtualRates";
+import { estimateVirtualApproxForEvent } from "@/lib/virtualRates";
 
 function EventRow({
   event,
@@ -47,20 +49,26 @@ function EventRow({
     event.workplaceAddress?.split(",")[0]?.trim() ||
     (event.workplaceName !== "Workplace" ? event.workplaceName : null);
   const confirming = confirmId === event.id;
-  const earnings = estimateTonyOnsiteEventEarnings(event, rates, {
-    now,
-    timeZone: event.workplaceTimeZone,
-  });
+  const destinyLegacy = isLegacyDestinyAccountingEvent(event);
+  const earnings = destinyLegacy
+    ? estimateEventEarnings(event, rates, {
+        now,
+        timeZone: event.workplaceTimeZone,
+      })
+    : estimateTonyOnsiteEventEarnings(event, rates, {
+        now,
+        timeZone: event.workplaceTimeZone,
+      });
   const acoladOnsite = estimateAcoladOnsiteEventEarnings(event, {
     now,
     timeZone: event.workplaceTimeZone,
   });
-  const virtual = estimateVirtualEventEarnings(event, {
+  const virtual = estimateVirtualApproxForEvent(event, {
     now,
     timeZone: event.workplaceTimeZone,
   });
-  const showApprox = earnings.total > 0;
-  const showAcoladOnsite = acoladOnsite.total > 0;
+  const showApprox = destinyLegacy ? split.totalMs > 0 : earnings.total > 0;
+  const showAcoladOnsite = !destinyLegacy && acoladOnsite.total > 0;
   const showVirtual = virtual.total > 0;
 
   return (
@@ -120,7 +128,7 @@ function EventRow({
                 <>
                   <span className="text-[var(--muted)]"> · </span>
                   <span className="font-semibold text-[var(--day)]">
-                    {ONSITE_T_LABEL} ~
+                    {destinyLegacy ? "~" : `${ONSITE_T_LABEL} ~`}
                     {formatMoneyShort(earnings.total, earnings.currency)}
                   </span>
                 </>
@@ -138,7 +146,7 @@ function EventRow({
                 <>
                   <span className="text-[var(--muted)]"> · </span>
                   <span className="font-semibold text-[var(--night)]">
-                    {VIRTUAL_LABEL} ~
+                    {destinyLegacy ? "virt ~" : `${VIRTUAL_LABEL} ~`}
                     {formatMoneyShort(virtual.total, virtual.currency)}
                   </span>
                 </>

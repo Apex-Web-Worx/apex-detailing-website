@@ -8,6 +8,7 @@ import {
   dayInvoicePayer,
   daySplit,
   dayWorkType,
+  isLegacyDestinyAccountingEvent,
   ONSITE_T_DAY_LABEL,
   ONSITE_X_DAY_LABEL,
   VIRTUAL_DAY_LABEL,
@@ -221,6 +222,7 @@ export function invoiceRatesFromSettings(settings: {
  * Approx event earnings from each day's counting card
  * (same math as the invoice TOTAL, including expenses).
  * Hybrid events sum Acolad virtual, Acolad onsite, and Tony onsite.
+ * Date with Destiny keeps the older combined invoice total.
  */
 export function estimateEventEarnings(
   event: HourEvent,
@@ -314,9 +316,27 @@ export function countingSystemForDay(day: EventDay): CountingSystem {
 export function dayHasInvoiceWork(
   day: EventDay,
   rates: InvoiceRates,
-  opts: { now?: Date; timeZone?: string | null } = {},
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+    event?: Pick<HourEvent, "id" | "name"> | null;
+  } = {},
 ): boolean {
   const now = opts.now ?? new Date();
+  if (isLegacyDestinyAccountingEvent(opts.event)) {
+    if (dayWorkType(day) === "virtual") {
+      if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
+        return Boolean(day.startedAt);
+      }
+      return (
+        estimateVirtualDayEarnings(day, { now, timeZone: opts.timeZone }) > 0
+      );
+    }
+    if (day.flyIn || day.flyOut) {
+      return Math.max(0, Number(rates.travelRate) || 0) > 0;
+    }
+    return dayWorkMs(day, now, opts.timeZone) > 0;
+  }
   const card = countingSystemForDay(day);
   if (card === "acolad-virtual") {
     if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
@@ -343,7 +363,7 @@ export function billableInvoicePayers(
 ): DayPayer[] {
   const found = new Set<DayPayer>();
   for (const day of event.days || []) {
-    if (!dayHasInvoiceWork(day, rates, opts)) continue;
+    if (!dayHasInvoiceWork(day, rates, { ...opts, event })) continue;
     found.add(dayBillsToPayer(day, "acolad") ? "acolad" : "tony");
   }
   return (["acolad", "tony"] as const).filter((p) => found.has(p));
@@ -359,9 +379,26 @@ export function estimateDayEarnings(
   opts: {
     now?: Date;
     timeZone?: string | null;
+    event?: Pick<HourEvent, "id" | "name"> | null;
   } = {},
 ): number {
   const now = opts.now ?? new Date();
+  if (isLegacyDestinyAccountingEvent(opts.event)) {
+    if (dayWorkType(day) === "virtual") {
+      if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
+        return day.startedAt ? day.invoiceRate : 0;
+      }
+      return estimateVirtualDayEarnings(day, { now, timeZone: opts.timeZone });
+    }
+    const travelRate = Math.max(0, Number(rates.travelRate) || 0);
+    if (day.flyIn || day.flyOut) return travelRate;
+    const ms = dayWorkMs(day, now, opts.timeZone);
+    if (ms <= 0) return 0;
+    if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
+      return day.invoiceRate;
+    }
+    return workDayRateForHours(ms, rates);
+  }
   const card = countingSystemForDay(day);
   if (card === "acolad-virtual") {
     if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
@@ -428,6 +465,7 @@ export function buildInvoiceDoc(
   const currency = rates.currency || "USD";
   const travelRate = Math.max(0, Number(rates.travelRate) || 0);
   const lines: InvoiceLine[] = [];
+  const destinyLegacy = isLegacyDestinyAccountingEvent(event);
 
   const days = [...(event.days || [])]
     .filter((d) => (opts.payer ? dayBillsToPayer(d, opts.payer) : true))
@@ -441,9 +479,11 @@ export function buildInvoiceDoc(
     });
 
   // Tony travel stays one combined flat-rate row. Acolad travel uses per-day bands.
-  const travelDays = days.filter(
-    (d) =>
-      countingSystemForDay(d) === "tony-onsite" && (d.flyIn || d.flyOut),
+  // Destiny keeps the older rule: every non-virtual fly day is a travel row.
+  const travelDays = days.filter((d) =>
+    destinyLegacy
+      ? dayWorkType(d) !== "virtual" && (d.flyIn || d.flyOut)
+      : countingSystemForDay(d) === "tony-onsite" && (d.flyIn || d.flyOut),
   );
   if (travelDays.length > 0 && travelRate > 0) {
     const labels = travelDays.map((d) =>
@@ -462,7 +502,11 @@ export function buildInvoiceDoc(
 
   for (const day of days) {
     const ms = dayWorkMs(day, now, tz);
-    const card = countingSystemForDay(day);
+    const card = destinyLegacy
+      ? dayWorkType(day) === "virtual"
+        ? "acolad-virtual"
+        : "tony-onsite"
+      : countingSystemForDay(day);
     if (card === "acolad-virtual") {
       const virtualPay =
         typeof day.invoiceRate === "number" && day.invoiceRate >= 0
@@ -660,7 +704,7 @@ export function eventInvoiceMonthKeys(
   const found = new Set<string>();
   for (const day of event.days || []) {
     if (opts.payer && !dayBillsToPayer(day, opts.payer)) continue;
-    if (!dayHasInvoiceWork(day, rates, opts)) continue;
+    if (!dayHasInvoiceWork(day, rates, { ...opts, event })) continue;
     const key = invoiceDayMonthKey(day, event);
     if (key) found.add(key);
   }

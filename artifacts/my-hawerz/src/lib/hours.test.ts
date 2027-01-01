@@ -9,6 +9,7 @@ import {
   dayWorkType,
   dueHourAlerts,
   formatDuration,
+  isLegacyDestinyAccountingEvent,
   isNightHour,
   isWeekend,
   liveClockTarget,
@@ -2080,6 +2081,25 @@ describe("delete day tombstones", () => {
     } finally {
       g.localStorage = prev;
     }
+  });
+});
+
+describe("legacy Destiny accounting matcher", () => {
+  it("does not treat the demo seed as the user's Destiny event", () => {
+    assert.equal(
+      isLegacyDestinyAccountingEvent({
+        id: "ev_destiny",
+        name: "date with Destiny",
+      }),
+      false,
+    );
+    assert.equal(
+      isLegacyDestinyAccountingEvent({
+        id: "ev_mx9ctb97_mxqe27",
+        name: "date with Destiny",
+      }),
+      true,
+    );
   });
 });
 
