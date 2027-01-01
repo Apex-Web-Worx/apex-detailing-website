@@ -351,6 +351,11 @@ export function useTonyHours() {
    * Push ASAP. Pull+merge first so a lagging device cannot overwrite a newer
    * vault from the other phone/desktop (settingsAt / metaAt / clocks).
    */
+  const cloudPullSuppressed = useCallback(
+    () => Date.now() < suppressPullUntilRef.current,
+    [],
+  );
+
   const flushCloudNow = useCallback(async () => {
     if (!cloudReadyRef.current) return;
     if (pushTimerRef.current) {
@@ -359,23 +364,26 @@ export function useTonyHours() {
     }
     await enqueueSync(async () => {
       if (applyingCloudRef.current) return;
-      const fetched = await fetchCloudState(stateRef.current.settings);
-      if (fetched.ok) {
-        const reconciled = reconcileCloudPull(
-          stateRef.current,
-          fetched.snap,
-          cloudVersionRef.current,
-          syncedEventIdsRef.current,
-        );
-        const merged = restoreFromBackupIfEmptier(reconciled.state);
-        applyingCloudRef.current = true;
-        stateRef.current = merged;
-        setState(merged);
-        cloudVersionRef.current = reconciled.version;
-        syncedEventIdsRef.current = new Set(merged.events.map((e) => e.id));
-        window.setTimeout(() => {
-          applyingCloudRef.current = false;
-        }, 0);
+      const skipPull = cloudPullSuppressed();
+      if (!skipPull) {
+        const fetched = await fetchCloudState(stateRef.current.settings);
+        if (fetched.ok) {
+          const reconciled = reconcileCloudPull(
+            stateRef.current,
+            fetched.snap,
+            cloudVersionRef.current,
+            syncedEventIdsRef.current,
+          );
+          const merged = restoreFromBackupIfEmptier(reconciled.state);
+          applyingCloudRef.current = true;
+          stateRef.current = merged;
+          setState(merged);
+          cloudVersionRef.current = reconciled.version;
+          syncedEventIdsRef.current = new Set(merged.events.map((e) => e.id));
+          window.setTimeout(() => {
+            applyingCloudRef.current = false;
+          }, 0);
+        }
       }
       const pushed = await pushCloudState(
         stateRef.current,
@@ -388,7 +396,7 @@ export function useTonyHours() {
         );
       }
     });
-  }, [enqueueSync]);
+  }, [cloudPullSuppressed, enqueueSync]);
 
   // Push local edits to the shared store (debounced).
   useEffect(() => {
@@ -406,7 +414,7 @@ export function useTonyHours() {
           syncedEventIdsRef.current = new Set(
             stateRef.current.events.map((e) => e.id),
           );
-        } else {
+        } else if (!cloudPullSuppressed()) {
           // Stale version / network: pull-merge then retry once.
           const fetched = await fetchCloudState(stateRef.current.settings);
           if (!fetched.ok) return;
@@ -437,7 +445,7 @@ export function useTonyHours() {
     return () => {
       if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
     };
-  }, [state, enqueueSync]);
+  }, [state, cloudPullSuppressed, enqueueSync]);
 
   // Flush live timer before the phone backgrounds / tab closes.
   useEffect(() => {
@@ -834,7 +842,7 @@ export function useTonyHours() {
       setState(next);
       saveState(next);
       saveBackupState(next);
-      suppressPullUntilRef.current = Date.now() + 5_000;
+      suppressPullUntilRef.current = Date.now() + 20_000;
       void flushCloudNow();
     },
     [flushCloudNow],
@@ -933,6 +941,9 @@ export function useTonyHours() {
       };
       stateRef.current = next;
       setState(next);
+      saveState(next);
+      saveBackupState(next);
+      suppressPullUntilRef.current = Date.now() + 20_000;
       void flushCloudNow();
     },
     [flushCloudNow],

@@ -1837,6 +1837,53 @@ describe("day labels (name + tags) dual-device merge", () => {
     assert.equal(merged.events[0]?.days[0]?.startedAt, stale.startedAt);
     assert.equal(merged.events[0]?.days[0]?.endedAt, stale.endedAt);
   });
+
+  it("keeps a newer local day-type tap over stale single-type cloud", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const stale = {
+      id: "d1",
+      name: "Day 1",
+      workType: "onsite" as const,
+      payer: "tony" as const,
+      labelsAt: "2026-12-01T10:00:00.000Z",
+      startedAt: null,
+      endedAt: null,
+      source: "manual" as const,
+    };
+    const tapped = {
+      ...stale,
+      billingChoices: ["onsite-t", "virtual"] as const,
+      extraClocks: [
+        { choice: "virtual" as const, startedAt: null, endedAt: null },
+      ],
+      labelsAt: "2027-01-15T18:00:00.000Z",
+    };
+    const wrap = (day: typeof stale, types: string[], typesAt: string) => ({
+      settings: {
+        workplace: { address: "Detroit, MI", timeZone: "America/Detroit" },
+        settingsAt: null,
+      },
+      events: [
+        {
+          id: "ev_legacy",
+          name: "Legacy",
+          workplaceName: "Legacy",
+          days: [day],
+          eventTypes: types,
+          eventTypesAt: typesAt,
+        },
+      ],
+      activeEventId: "ev_legacy",
+    });
+    const local = wrap(tapped, ["onsite-t", "virtual"], tapped.labelsAt);
+    const cloud = wrap(stale, ["onsite-t"], stale.labelsAt);
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.deepEqual(merged.events[0]?.days[0]?.billingChoices, [
+      "onsite-t",
+      "virtual",
+    ]);
+    assert.deepEqual(merged.events[0]?.eventTypes, ["onsite-t", "virtual"]);
+  });
 });
 
 describe("settingsAt + event metaAt dual-device merge", () => {
