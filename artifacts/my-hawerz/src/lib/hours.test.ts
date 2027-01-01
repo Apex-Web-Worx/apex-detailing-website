@@ -2133,6 +2133,92 @@ describe("delete day tombstones", () => {
   });
 });
 
+describe("project management delete sync", () => {
+  it("merge keeps a deleted project management line gone", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const baseSettings = {
+      workplace: {
+        name: "Tony",
+        address: "",
+        lat: 0,
+        lng: 0,
+        radiusMeters: 120,
+        timeZone: "",
+      },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "555",
+      cloudSyncKey: "",
+    };
+    const event = {
+      id: "ev_1",
+      name: "Show",
+      workplaceName: "Place",
+      workplaceAddress: null,
+      workplaceLat: null,
+      workplaceLng: null,
+      workplaceTimeZone: null,
+      workplaceRadiusMeters: null,
+      days: [
+        {
+          id: "d0",
+          name: "Day 1",
+          calendarDate: "2026-12-09",
+          flyIn: false,
+          flyOut: false,
+          startedAt: "2026-12-09T12:00:00.000Z",
+          endedAt: "2026-12-09T18:00:00.000Z",
+          scheduledStartAt: null,
+          scheduledEndAt: null,
+          source: "manual" as const,
+        },
+      ],
+      rangeStart: null,
+      rangeEnd: null,
+      activeDayId: null,
+      placeholderSyncedAt: null,
+      deletedDayIds: {},
+      metaAt: "2026-12-09T20:00:00.000Z",
+    };
+    const local = {
+      settings: baseSettings,
+      events: [
+        {
+          ...event,
+          projectManagementDeletedAt: "2026-12-10T04:00:00.000Z",
+        },
+      ],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: baseSettings,
+      events: [event],
+      activeEventId: "ev_1",
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(
+      merged.events[0]?.projectManagementDeletedAt,
+      "2026-12-10T04:00:00.000Z",
+    );
+    const mergedOtherWay = mergeAppStates(cloud as any, local as any);
+    assert.equal(
+      mergedOtherWay.events[0]?.projectManagementDeletedAt,
+      "2026-12-10T04:00:00.000Z",
+    );
+  });
+});
+
 describe("day billing chooser", () => {
   it("shows onsite A, onsite T, and virtual A", () => {
     assert.deepEqual(

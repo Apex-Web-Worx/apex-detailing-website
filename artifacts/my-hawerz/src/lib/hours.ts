@@ -123,6 +123,12 @@ export type HourEvent = {
   /** Extra invoice lines (Uber, meals, etc.). */
   invoiceExpenses?: Array<{ id: string; label: string; amount: number }> | null;
   /**
+   * Set when the user removes the automatic $400 project management line.
+   * Missing / null keeps the default line. Merge keeps a delete so sync
+   * cannot put the line back.
+   */
+  projectManagementDeletedAt?: string | null;
+  /**
    * Last edit to event name / workplace / date range. Merge prefers newer
    * so a rename on phone is not wiped by a stale desktop copy.
    */

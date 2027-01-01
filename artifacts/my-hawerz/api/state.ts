@@ -456,6 +456,13 @@ function scrub(state: Record<string, unknown>): Record<string, unknown> {
 }
 
 
+function pickProjectManagementDeletedAt(a: unknown, b: unknown): string | null {
+  const as = typeof a === "string" && a ? a : null;
+  const bs = typeof b === "string" && b ? b : null;
+  if (as && bs) return Date.parse(as) >= Date.parse(bs) ? as : bs;
+  return as || bs;
+}
+
 function mergeDeletedEventIds(
   a: unknown,
   b: unknown,
@@ -1005,6 +1012,10 @@ function mergeStateForWrite(
       ...pickEventTypesRaw(prev, ev),
       deletedDayIds,
       days: [...dayById.values()],
+      projectManagementDeletedAt: pickProjectManagementDeletedAt(
+        prev.projectManagementDeletedAt,
+        ev.projectManagementDeletedAt,
+      ),
     });
   }
 

@@ -132,7 +132,8 @@ export function EventClockPage({
       (d) =>
         `${d.id}:${d.startedAt ?? ""}:${d.endedAt ?? ""}:${Number(d.flyIn)}:${Number(d.flyOut)}:${Number(d.show)}:${Number(d.prep)}:${Number(d.loadOut)}:${d.invoiceRate ?? ""}:${d.labelsAt ?? ""}:${d.workType ?? ""}:${d.payer ?? ""}:${(d.billingChoices ?? []).join(",")}:${JSON.stringify(d.extraClocks ?? [])}`,
     )
-    .join("|") + `|${(event.eventTypes ?? []).join(",")}:${event.eventTypesAt ?? ""}`;
+    .join("|") +
+    `|${(event.eventTypes ?? []).join(",")}:${event.eventTypesAt ?? ""}:${event.projectManagementDeletedAt ?? ""}`;
   const selectedTypes = eventBillingChoices(event);
   const eventHours = useMemo(
     () => eventSplit(event, now, workTz),
@@ -568,6 +569,9 @@ export function EventClockPage({
               onChangeSettings={tracker.updateSettings}
               onChangeExpenses={(expenses) =>
                 tracker.setEventInvoiceExpenses(event.id, expenses)
+              }
+              onDeleteProjectManagement={() =>
+                tracker.deleteEventProjectManagement(event.id)
               }
               onChangeDayRate={(dayId, rate) =>
                 tracker.setDayInvoiceRate(event.id, dayId, rate)

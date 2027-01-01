@@ -137,7 +137,7 @@ describe("estimateEventEarnings", () => {
     const est = estimateEventEarnings(sampleEvent(), rates, {
       now: new Date("2025-11-11T12:00:00.000Z"),
     });
-    assert.equal(est.total, 450 + 650 + 850 + 102.62);
+    assert.equal(est.total, 450 + 650 + 850 + 102.62 + 400);
     assert.equal(est.currency, "USD");
   });
 });
@@ -199,11 +199,14 @@ describe("buildInvoiceDoc", () => {
     assert.equal(work[0]?.rate, 650); // over 10h tier
     assert.equal(work[1]?.rate, 850); // per-day override
 
-    const expense = doc.lines.find((l) => l.kind === "expense");
-    assert.equal(expense?.description, "Lyft/Uber expenses");
+    const expense = doc.lines.find((l) => l.description === "Lyft/Uber expenses");
     assert.equal(expense?.total, 102.62);
+    const projectManagement = doc.lines.find(
+      (l) => l.description === "Project management",
+    );
+    assert.equal(projectManagement?.total, 400);
 
-    assert.equal(doc.grandTotal, 450 + 650 + 850 + 102.62);
+    assert.equal(doc.grandTotal, 450 + 650 + 850 + 102.62 + 400);
   });
 });
 
@@ -220,7 +223,8 @@ describe("formatInvoiceHtml", () => {
     assert.match(html, /#d5dfb8/);
     assert.match(html, /Account information: BANK AGCU/);
     assert.match(html, /THANK YOU/);
-    assert.match(html, /\$2,?052\.62/);
+    assert.match(html, /Project management/);
+    assert.match(html, /\$2,?452\.62/);
     assert.match(html, /data:image\/(?:png|jpeg);base64,/);
     assert.match(html, /Michail Gurov/);
   });
@@ -297,7 +301,7 @@ describe("split payer invoices", () => {
       { accountInfo: "", clientLabel: "Tony Robbins" },
       { now: new Date("2025-11-11T12:00:00.000Z"), payer: "tony" },
     );
-    assert.equal(doc.grandTotal, 450 + 650 + 850 + 102.62);
+    assert.equal(doc.grandTotal, 450 + 650 + 850 + 102.62 + 400);
     const aco = buildInvoiceDoc(
       sampleEvent(),
       ROBBINS_RATES,
@@ -341,8 +345,12 @@ describe("split payer invoices", () => {
       { now: new Date("2027-01-16T12:00:00.000Z"), payer: "tony" },
     );
     const dates = doc.lines.map((l) => l.dateLabel);
-    assert.deepEqual(dates, ["Jan 12"]);
+    assert.deepEqual(dates, ["Jan 12", ""]);
     assert.equal(doc.lines[0]?.rate, 450);
+    assert.equal(
+      doc.lines.some((l) => l.description === "Project management"),
+      true,
+    );
     assert.equal(doc.sheetTabName, "January 2027 Tony Robbins");
   });
 
@@ -402,8 +410,12 @@ describe("split payer invoices", () => {
       { accountInfo: "", clientLabel: "Acolad" },
       { now, timeZone: "America/New_York", payer: "acolad" },
     );
-    assert.equal(tony.grandTotal, 450);
+    assert.equal(tony.grandTotal, 450 + 400);
     assert.equal(aco.grandTotal, virtualPay);
+    assert.equal(
+      aco.lines.some((l) => l.description === "Project management"),
+      false,
+    );
     assert.equal(tony.lines.some((l) => /Virtual/.test(l.description)), false);
   });
 
@@ -563,7 +575,7 @@ describe("month tab Sheets payloads", () => {
       { accountInfo: "", clientLabel: "Tony Robbins" },
       { now: new Date("2027-02-04T12:00:00.000Z"), payer: "tony" },
     );
-    assert.equal(onScreen.lines.length, 2);
+    assert.equal(onScreen.lines.length, 3);
     const payloads = buildSheetsMonthPayloads(
       event,
       ROBBINS_RATES,
@@ -576,11 +588,19 @@ describe("month tab Sheets payloads", () => {
     );
     assert.deepEqual(
       payloads[0]?.lines.map((l) => l.dateLabel),
-      ["Jan 28"],
+      ["Jan 28", ""],
+    );
+    assert.equal(
+      payloads[0]?.lines.some((l) => l.description === "Project management"),
+      true,
     );
     assert.deepEqual(
       payloads[1]?.lines.map((l) => l.dateLabel),
       ["Feb 3"],
+    );
+    assert.equal(
+      payloads[1]?.lines.some((l) => l.description === "Project management"),
+      false,
     );
     assert.equal(payloads[0]?.eventId, "ev_span");
     assert.equal(payloads[1]?.eventId, "ev_span");
@@ -609,7 +629,114 @@ describe("month tab Sheets payloads", () => {
     );
     assert.deepEqual(
       tony[0]?.lines.map((l) => l.dateLabel),
-      ["Jan 12"],
+      ["Jan 12", ""],
     );
+    assert.equal(
+      aco[0]?.lines.some((l) => l.description === "Project management"),
+      false,
+    );
+    assert.equal(
+      tony[0]?.lines.some((l) => l.description === "Project management"),
+      true,
+    );
+  });
+});
+
+describe("project management line", () => {
+  it("adds a default $400 Project management line to an existing event invoice", () => {
+    const doc = buildInvoiceDoc(
+      sampleEvent(),
+      ROBBINS_RATES,
+      { accountInfo: "" },
+      { now: new Date("2025-11-11T12:00:00.000Z") },
+    );
+    const line = doc.lines.find((l) => l.description === "Project management");
+    assert.equal(line?.total, 400);
+    assert.equal(doc.grandTotal, 450 + 650 + 850 + 102.62 + 400);
+  });
+
+  it("keeps a deleted project management line gone", async () => {
+    const { normalizeStatePayload } = await import("./storage.ts");
+    const deleted = {
+      ...sampleEvent(),
+      projectManagementDeletedAt: "2026-12-10T04:00:00.000Z",
+    };
+    const doc = buildInvoiceDoc(
+      deleted,
+      ROBBINS_RATES,
+      { accountInfo: "" },
+      { now: new Date("2025-11-11T12:00:00.000Z") },
+    );
+    assert.equal(
+      doc.lines.some((l) => l.description === "Project management"),
+      false,
+    );
+    assert.equal(doc.grandTotal, 450 + 650 + 850 + 102.62);
+
+    const normalized = normalizeStatePayload({
+      events: [deleted as unknown as Record<string, unknown>],
+    });
+    assert.equal(
+      normalized?.events[0]?.projectManagementDeletedAt,
+      "2026-12-10T04:00:00.000Z",
+    );
+    const reloaded = buildInvoiceDoc(
+      normalized!.events[0]!,
+      ROBBINS_RATES,
+      { accountInfo: "" },
+      { now: new Date("2025-11-11T12:00:00.000Z") },
+    );
+    assert.equal(
+      reloaded.lines.some((l) => l.description === "Project management"),
+      false,
+    );
+  });
+
+  it("puts the one $400 line on Tony when both invoices exist, and on Acolad when that is the only invoice", async () => {
+    const { estimateVirtualDayEarnings } = await import("./virtualRates.ts");
+    const mixed = splitPayerEvent();
+    const now = new Date("2027-01-16T12:00:00.000Z");
+    const tony = buildInvoiceDoc(
+      mixed,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Tony Robbins" },
+      { now, payer: "tony" },
+    );
+    const aco = buildInvoiceDoc(
+      mixed,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Acolad" },
+      { now, payer: "acolad" },
+    );
+    assert.equal(
+      tony.lines.filter((l) => l.description === "Project management").length,
+      1,
+    );
+    assert.equal(
+      aco.lines.some((l) => l.description === "Project management"),
+      false,
+    );
+    assert.equal(tony.grandTotal, 450 + 400);
+
+    const acoladOnly: HourEvent = {
+      ...splitPayerEvent(),
+      id: "ev_acolad_only",
+      days: splitPayerEvent().days.filter((d) => d.payer === "acolad"),
+    };
+    const acoladDoc = buildInvoiceDoc(
+      acoladOnly,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Acolad" },
+      { now, payer: "acolad" },
+    );
+    const virtualPay = estimateVirtualDayEarnings(acoladOnly.days[0]!, {
+      timeZone: "America/New_York",
+    });
+    assert.equal(
+      acoladDoc.lines.filter((l) => l.description === "Project management")
+        .length,
+      1,
+    );
+    assert.equal(acoladDoc.grandTotal, virtualPay + 500 + 400);
   });
 });

@@ -36,6 +36,18 @@ export type InvoiceExpense = {
   amount: number;
 };
 
+/** Default invoice line added to every event until the user deletes it. */
+export const PROJECT_MANAGEMENT_AMOUNT = 400;
+export const PROJECT_MANAGEMENT_LABEL = "Project management";
+export const PROJECT_MANAGEMENT_LINE_ID = "pm_project_management";
+
+export function eventHasProjectManagement(event: HourEvent): boolean {
+  return !(
+    typeof event.projectManagementDeletedAt === "string" &&
+    event.projectManagementDeletedAt
+  );
+}
+
 export type InvoiceRates = {
   /**
    * Legacy flat worked-day rate — also the Over 10h tier when
@@ -377,6 +389,46 @@ export function billableInvoicePayers(
   return (["acolad", "tony"] as const).filter((p) => found.has(p));
 }
 
+/**
+ * Invoice that already receives event expenses: Tony Robbins when both
+ * Acolad and Tony invoices exist, otherwise the only billable payer.
+ */
+export function invoicePayerForEventFees(
+  event: HourEvent,
+  rates: InvoiceRates,
+  opts: { now?: Date; timeZone?: string | null } = {},
+): DayPayer | undefined {
+  const payers = billableInvoicePayers(event, rates, opts);
+  if (payers.includes("tony")) return "tony";
+  return payers[0];
+}
+
+/** True when this invoice document should include the default $400 line. */
+export function invoiceIncludesProjectManagement(
+  event: HourEvent,
+  rates: InvoiceRates,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+    payer?: DayPayer;
+    monthKey?: string;
+  } = {},
+): boolean {
+  if (!eventHasProjectManagement(event)) return false;
+  const recipient = invoicePayerForEventFees(event, rates, opts);
+  if (opts.payer && recipient && opts.payer !== recipient) return false;
+  if (opts.monthKey) {
+    const monthKeys = eventInvoiceMonthKeys(event, rates, {
+      now: opts.now,
+      timeZone: opts.timeZone,
+      payer: opts.payer ?? recipient,
+    });
+    const feeMonth = invoiceExpenseMonthKey(event, monthKeys);
+    if (feeMonth && opts.monthKey !== feeMonth) return false;
+  }
+  return true;
+}
+
 function estimateSliceEarnings(
   view: EventDay,
   choice: DayBillingChoice,
@@ -611,6 +663,25 @@ export function buildInvoiceDoc(
       hoursLabel: "",
       rate: amount,
       total: amount,
+      kind: "expense",
+    });
+  }
+
+  if (
+    invoiceIncludesProjectManagement(event, rates, {
+      now,
+      timeZone: tz,
+      payer: opts.payer,
+      monthKey: opts.monthKey,
+    })
+  ) {
+    lines.push({
+      id: PROJECT_MANAGEMENT_LINE_ID,
+      dateLabel: "",
+      description: PROJECT_MANAGEMENT_LABEL,
+      hoursLabel: "",
+      rate: PROJECT_MANAGEMENT_AMOUNT,
+      total: PROJECT_MANAGEMENT_AMOUNT,
       kind: "expense",
     });
   }

@@ -18,6 +18,9 @@ import {
   openInvoicePrintWindow,
   ONSITE_T_LABEL,
   ONSITE_X_LABEL,
+  PROJECT_MANAGEMENT_AMOUNT,
+  PROJECT_MANAGEMENT_LABEL,
+  PROJECT_MANAGEMENT_LINE_ID,
   type InvoiceExpense,
 } from "@/lib/invoice";
 import { sheetsExportStatusMessage } from "@/lib/sheetsMonthTab";
@@ -102,6 +105,7 @@ export function EventInvoice({
   settings,
   onChangeSettings,
   onChangeExpenses,
+  onDeleteProjectManagement,
   onChangeDayRate,
 }: {
   event: HourEvent;
@@ -110,6 +114,7 @@ export function EventInvoice({
   settings: AppSettings;
   onChangeSettings: (patch: Partial<AppSettings>) => void;
   onChangeExpenses: (expenses: InvoiceExpense[]) => void;
+  onDeleteProjectManagement: () => void;
   onChangeDayRate: (dayId: string, rate: number | null) => void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -1100,7 +1105,8 @@ export function EventInvoice({
                       </button>
                     ) : null}
                   </div>
-                  <div className="shrink-0 text-right">
+                  <div className="flex shrink-0 items-start gap-1 text-right">
+                    <div>
                     {line.kind !== "expense" ? (
                       <p className="text-[10px] text-[var(--muted)]">
                         {formatMoney(line.rate)}
@@ -1109,6 +1115,17 @@ export function EventInvoice({
                     <p className="rounded-md bg-[#c5d39a]/50 px-2 py-0.5 text-xs font-bold tabular-nums text-[#1a2208]">
                       {formatMoney(line.total)}
                     </p>
+                    </div>
+                    {line.id === PROJECT_MANAGEMENT_LINE_ID ? (
+                      <button
+                        type="button"
+                        className="tap p-1"
+                        aria-label={`Remove ${PROJECT_MANAGEMENT_LABEL}`}
+                        onClick={onDeleteProjectManagement}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               </li>
@@ -1153,6 +1170,16 @@ export function EventInvoice({
                           }}
                         >
                           edit rate
+                        </button>
+                      ) : null}
+                      {line.id === PROJECT_MANAGEMENT_LINE_ID ? (
+                        <button
+                          type="button"
+                          className="tap ml-2 p-1 align-middle"
+                          aria-label={`Remove ${PROJECT_MANAGEMENT_LABEL}`}
+                          onClick={onDeleteProjectManagement}
+                        >
+                          <Trash2 className="inline h-3.5 w-3.5" />
                         </button>
                       ) : null}
                     </td>
@@ -1208,8 +1235,24 @@ export function EventInvoice({
         </button>
       </div>
 
-      {expenses.length > 0 ? (
+      {doc.lines.some((line) => line.id === PROJECT_MANAGEMENT_LINE_ID) ||
+      expenses.length > 0 ? (
         <ul className="space-y-1">
+          {doc.lines.some((line) => line.id === PROJECT_MANAGEMENT_LINE_ID) ? (
+            <li className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
+              <span>
+                {PROJECT_MANAGEMENT_LABEL} · {formatMoney(PROJECT_MANAGEMENT_AMOUNT)}
+              </span>
+              <button
+                type="button"
+                className="tap p-1"
+                aria-label={`Remove ${PROJECT_MANAGEMENT_LABEL}`}
+                onClick={onDeleteProjectManagement}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </li>
+          ) : null}
           {expenses.map((e) => (
             <li
               key={e.id}

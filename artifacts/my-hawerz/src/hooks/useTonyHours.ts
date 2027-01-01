@@ -948,6 +948,21 @@ export function useTonyHours() {
     [],
   );
 
+  const deleteEventProjectManagement = useCallback((eventId: string) => {
+    setState((prev) => ({
+      ...prev,
+      events: prev.events.map((e) =>
+        e.id === eventId
+          ? {
+              ...e,
+              projectManagementDeletedAt:
+                e.projectManagementDeletedAt || new Date().toISOString(),
+            }
+          : e,
+      ),
+    }));
+  }, []);
+
   const selectDay = useCallback((eventId: string, dayId: string | null) => {
     setState((prev) => ({
       ...prev,
@@ -2543,6 +2558,7 @@ export function useTonyHours() {
     toggleEventType,
     setDayInvoiceRate,
     setEventInvoiceExpenses,
+    deleteEventProjectManagement,
     selectDay,
     startClock,
     resumeClock,
