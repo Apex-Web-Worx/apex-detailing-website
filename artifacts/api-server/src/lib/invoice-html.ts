@@ -68,6 +68,7 @@ export function formatInvoiceHtml(
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Invoice #${doc.invoiceNo}</title>
   <style>
     body { font-family: Helvetica, Arial, sans-serif; margin: 36px; color: #1a1a1a; background: #fff; }
@@ -83,16 +84,27 @@ export function formatInvoiceHtml(
     .meta .no { padding: 8px 0; border-bottom: 1px solid #bbb; font-weight: 700; }
     .client { font-size: 18px; font-weight: 700; margin: 12px 0 4px; }
     h2 { font-size: 13px; letter-spacing: 0.08em; }
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     table { border-collapse: collapse; width: 100%; }
     th, td { border: 1px solid #c9c9c9; padding: 8px 10px; font-size: 13px; }
     th { background: #f7f7f7; }
     td.num, th.num { text-align: right; }
     td.total { background: #d5dfb8; font-weight: 600; }
-    .footer { margin-top: 16px; display: flex; justify-content: space-between; }
+    .footer { margin-top: 16px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .grand { display: flex; }
     .grand .label { background: #e6e2d8; border: 1px solid #c9c9c9; padding: 10px 22px; font-weight: 700; }
     .grand .value { background: #8fad4f; border: 1px solid #c9c9c9; border-left: none; padding: 10px 16px; font-weight: 700; }
     .thanks { margin-top: 48px; text-align: center; font-size: 26px; font-weight: 800; letter-spacing: 0.08em; }
+    @media (max-width: 640px) {
+      body { margin: 14px; }
+      .brand img.apex { width: 64px; height: 74px; }
+      .certs img { height: 48px; }
+      .certs { margin-left: 0; width: 100%; }
+      .top { flex-direction: column; gap: 12px; }
+      .meta { text-align: left; min-width: 0; }
+      th, td { padding: 7px 8px; font-size: 12px; }
+      .thanks { margin-top: 32px; font-size: 22px; }
+    }
   </style>
 </head>
 <body>
@@ -117,12 +129,14 @@ export function formatInvoiceHtml(
   ${clientName ? `<p class="client">CLIENT<br/>${escapeHtml(clientName)}</p>` : ""}
   <p><strong>BILL TO</strong><br/>${billTo}</p>
   <h2>PROJECT DETAILS</h2>
+  <div class="table-wrap">
   <table>
     <thead>
       <tr><th></th><th>DESCRIPTION OF WORK</th><th class="num">Hours</th><th class="num">RATE</th><th class="num">TOTAL</th></tr>
     </thead>
     <tbody>${rows}</tbody>
   </table>
+  </div>
   <div class="footer">
     <div>${doc.accountInfo ? `Account information: ${escapeHtml(doc.accountInfo)}` : ""}</div>
     <div class="grand"><div class="label">TOTAL</div><div class="value">${money(doc.grandTotalCents)}</div></div>

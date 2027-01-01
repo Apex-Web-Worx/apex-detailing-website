@@ -468,6 +468,24 @@ router.post("/admin/invoices/:id/sheet", requireAdmin, async (req, res) => {
   res.json({ ok: true, sheetUrl: sheet.sheetUrl });
 });
 
+router.delete("/admin/invoices/:id", requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) {
+    res.status(400).json({ message: "Invalid invoice id." });
+    return;
+  }
+  const [row] = await db
+    .select({ id: invoicesTable.id, invoiceNo: invoicesTable.invoiceNo })
+    .from(invoicesTable)
+    .where(eq(invoicesTable.id, id));
+  if (!row) {
+    res.status(404).json({ message: "Invoice not found." });
+    return;
+  }
+  await db.delete(invoicesTable).where(eq(invoicesTable.id, id));
+  res.json({ ok: true, invoiceNo: row.invoiceNo });
+});
+
 router.get("/admin/invoice-script", requireAdmin, async (_req, res) => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [

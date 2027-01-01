@@ -84,6 +84,7 @@ function InvoiceClientList({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [webhook, setWebhook] = useState("");
+  const [showNew, setShowNew] = useState(false);
 
   const load = useCallback(async () => {
     const [rows, cfg] = await Promise.all([
@@ -93,6 +94,7 @@ function InvoiceClientList({ token }: { token: string }) {
     setClients(rows);
     setSettings(cfg);
     setWebhook(cfg.sheetsWebhook || "");
+    if (rows.length === 0) setShowNew(true);
   }, [token]);
 
   useEffect(() => {
@@ -129,6 +131,7 @@ function InvoiceClientList({ token }: { token: string }) {
       setBillTo("");
       setPhone("");
       setEmail("");
+      setShowNew(false);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save client");
@@ -154,111 +157,36 @@ function InvoiceClientList({ token }: { token: string }) {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-2">
       <div className="flex items-start gap-3">
         <img
           src={`${import.meta.env.BASE_URL}images/logo-nav.png`}
           alt="Apex Detailing"
-          className="h-16 w-14 object-contain shrink-0"
+          className="h-12 w-10 sm:h-16 sm:w-14 object-contain shrink-0"
         />
-        <div>
-          <h2 className="text-2xl font-bold">Invoices</h2>
+        <div className="min-w-0">
+          <h2 className="text-xl sm:text-2xl font-bold">Invoices</h2>
           <p className="text-sm text-[#9CA3AF] mt-1">
-            Create a client, add charge lines, then Create invoice. Each invoice is stored as an
-            Excel file with the Apex, Cerakote, and Pro Team logos.
+            Open a client, add charges, then create the invoice.
           </p>
         </div>
       </div>
 
-      <AdminCard hover={false} className="p-4 space-y-3">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">New client</p>
-        <form onSubmit={create} className="grid grid-cols-1 gap-3">
-          <input
-            className={`${fieldClass} min-h-12`}
-            placeholder="Client name"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            required
-          />
-          <textarea
-            className={`${fieldClass} min-h-20`}
-            placeholder="Bill to (name, address — one line each)"
-            value={billTo}
-            onChange={(e) => setBillTo(e.target.value)}
-          />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              className={`${fieldClass} min-h-12`}
-              placeholder="Phone"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-            />
-            <input
-              className={`${fieldClass} min-h-12`}
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-          <PrimaryButton type="submit" disabled={busy || !label.trim()} className="w-full min-h-12">
-            <Plus className="w-4 h-4" /> Save client
-          </PrimaryButton>
-        </form>
-      </AdminCard>
-
-      <AdminCard hover={false} className="p-4 space-y-3">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">
-          Google Sheets webhook (optional)
-        </p>
-        <ol className="text-xs text-[#9CA3AF] list-decimal pl-4 space-y-1">
-          <li>Create one Google Sheet for all Apex invoices.</li>
-          <li>Open Extensions → Apps Script.</li>
-          <li>Delete the sample code, paste the latest Apex invoice script, Save. Redeploy if you already had an older copy.</li>
-          <li>Deploy → New deployment → Web app. Execute as Me. Who has access: Anyone.</li>
-          <li>Copy the Web app URL and paste it below, then Save webhook.</li>
-        </ol>
-        <GhostButton
-          type="button"
-          className="w-full min-h-12"
-          onClick={() => {
-            void fetch("/api/admin/invoice-script", { headers: { "x-admin-token": token } })
-              .then(async (res) => {
-                if (!res.ok) throw new Error("Could not download script");
-                const blob = await res.blob();
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "apex-invoice-sheets.gs";
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                URL.revokeObjectURL(url);
-              })
-              .catch((err) => setError(err instanceof Error ? err.message : "Could not download script"));
-          }}
-        >
-          Download script
-        </GhostButton>
+      <div className="flex flex-col sm:flex-row gap-2">
         <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search clients"
           className={`${fieldClass} min-h-12`}
-          placeholder="https://script.google.com/macros/s/…/exec"
-          value={webhook}
-          onChange={(e) => setWebhook(e.target.value)}
         />
-        <GhostButton type="button" className="w-full min-h-12" onClick={() => void saveWebhook()} disabled={busy}>
-          Save webhook
-        </GhostButton>
-        {settings ? (
-          <p className="text-xs text-[#9CA3AF]">Next invoice no. {settings.nextNumber}</p>
-        ) : null}
-      </AdminCard>
-
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Search invoice clients"
-        className={fieldClass}
-      />
+        <PrimaryButton
+          type="button"
+          className="w-full sm:w-auto min-h-12 shrink-0"
+          onClick={() => setShowNew((v) => !v)}
+        >
+          <Plus className="w-4 h-4" /> New client
+        </PrimaryButton>
+      </div>
 
       {error && (
         <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm">
@@ -266,14 +194,57 @@ function InvoiceClientList({ token }: { token: string }) {
         </div>
       )}
 
+      {showNew && (
+        <AdminCard hover={false} className="p-4 space-y-3">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">New client</p>
+          <form onSubmit={create} className="grid grid-cols-1 gap-3">
+            <input
+              className={`${fieldClass} min-h-12`}
+              placeholder="Client name"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              autoComplete="name"
+              required
+            />
+            <textarea
+              className={`${fieldClass} min-h-20`}
+              placeholder="Bill to (name, address — one line each)"
+              value={billTo}
+              onChange={(e) => setBillTo(e.target.value)}
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                className={`${fieldClass} min-h-12`}
+                placeholder="Phone"
+                inputMode="tel"
+                autoComplete="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+              />
+              <input
+                className={`${fieldClass} min-h-12`}
+                placeholder="Email"
+                inputMode="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <PrimaryButton type="submit" disabled={busy || !label.trim()} className="w-full min-h-12">
+              Save client
+            </PrimaryButton>
+          </form>
+        </AdminCard>
+      )}
+
       {filtered.length === 0 ? (
-        <EmptyState title="No invoice clients" body="Save a client above to start billing." />
+        <EmptyState title="No invoice clients" body="Tap New client to start billing." />
       ) : (
-        <div className="grid grid-cols-1 gap-3">
+        <div className="grid grid-cols-1 gap-2">
           {filtered.map((c) => (
-            <Link key={c.id} href={`/admin/invoices/${c.id}`}>
-              <AdminCard className="p-4">
-                <p className="font-semibold text-white">{c.label}</p>
+            <Link key={c.id} href={`/admin/invoices/${c.id}`} className="block">
+              <AdminCard className="p-4 min-h-16">
+                <p className="font-semibold text-white break-words">{c.label}</p>
                 <p className="text-sm text-[#9CA3AF] truncate">
                   {[c.phone, c.email].filter(Boolean).join(" · ") || "Open to add charges"}
                 </p>
@@ -282,6 +253,56 @@ function InvoiceClientList({ token }: { token: string }) {
           ))}
         </div>
       )}
+
+      <details className="rounded-2xl border border-white/10 bg-[#111111] p-4">
+        <summary className="min-h-12 flex items-center cursor-pointer text-sm font-semibold text-white touch-manipulation">
+          Google Sheets setup
+        </summary>
+        <div className="mt-3 space-y-3">
+          <ol className="text-xs text-[#9CA3AF] list-decimal pl-4 space-y-1">
+            <li>Create one Google Sheet for all Apex invoices.</li>
+            <li>Open Extensions → Apps Script.</li>
+            <li>Delete the sample code, paste the latest Apex invoice script, Save. Redeploy if you already had an older copy.</li>
+            <li>Deploy → New deployment → Web app. Execute as Me. Who has access: Anyone.</li>
+            <li>Copy the Web app URL and paste it below, then Save webhook.</li>
+          </ol>
+          <GhostButton
+            type="button"
+            className="w-full min-h-12"
+            onClick={() => {
+              void fetch("/api/admin/invoice-script", { headers: { "x-admin-token": token } })
+                .then(async (res) => {
+                  if (!res.ok) throw new Error("Could not download script");
+                  const blob = await res.blob();
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = "apex-invoice-sheets.gs";
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                })
+                .catch((err) => setError(err instanceof Error ? err.message : "Could not download script"));
+            }}
+          >
+            Download script
+          </GhostButton>
+          <input
+            className={`${fieldClass} min-h-12`}
+            placeholder="https://script.google.com/macros/s/…/exec"
+            value={webhook}
+            onChange={(e) => setWebhook(e.target.value)}
+            inputMode="url"
+          />
+          <GhostButton type="button" className="w-full min-h-12" onClick={() => void saveWebhook()} disabled={busy}>
+            Save webhook
+          </GhostButton>
+          {settings ? (
+            <p className="text-xs text-[#9CA3AF]">Next invoice no. {settings.nextNumber}</p>
+          ) : null}
+        </div>
+      </details>
     </div>
   );
 }
@@ -472,10 +493,25 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
     URL.revokeObjectURL(url);
   };
 
+  const deleteInvoice = async (inv: InvoiceRow) => {
+    if (!confirm(`Are you sure you want to delete invoice #${inv.invoiceNo}?`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await adminJson(`/api/admin/invoices/${inv.id}`, token, { method: "DELETE" });
+      setNote(`Invoice #${inv.invoiceNo} deleted.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete invoice");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!client) {
     return (
       <div className="space-y-3">
-        <Link href="/admin/invoices" className="text-sm text-[#9CA3AF]">
+        <Link href="/admin/invoices" className="inline-flex min-h-11 items-center text-sm text-[#9CA3AF]">
           ← Invoices
         </Link>
         {error ? <p className="text-red-300 text-sm">{error}</p> : <p className="text-[#9CA3AF]">Loading…</p>}
@@ -484,62 +520,26 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   }
 
   return (
-    <div className="space-y-4">
-      <Link href="/admin/invoices" className="text-sm text-[#9CA3AF] hover:text-white">
+    <div className="space-y-4 pb-2">
+      <Link href="/admin/invoices" className="inline-flex min-h-11 items-center text-sm text-[#9CA3AF] hover:text-white">
         ← Invoices
       </Link>
       <div>
-        <h2 className="text-2xl font-bold">{client.label}</h2>
+        <h2 className="text-xl sm:text-2xl font-bold break-words">{client.label}</h2>
         <p className="text-sm text-[#9CA3AF] whitespace-pre-wrap mt-1">{client.billTo}</p>
       </div>
-
-      <AdminCard hover={false} className="p-4 space-y-3">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">Edit client</p>
-        <form onSubmit={saveClient} className="grid grid-cols-1 gap-3">
-          <input
-            className={`${fieldClass} min-h-12`}
-            placeholder="Client name"
-            value={editLabel}
-            onChange={(e) => setEditLabel(e.target.value)}
-            required
-          />
-          <textarea
-            className={`${fieldClass} min-h-20`}
-            placeholder="Bill to"
-            value={editBillTo}
-            onChange={(e) => setEditBillTo(e.target.value)}
-          />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              className={`${fieldClass} min-h-12`}
-              placeholder="Phone"
-              value={editPhone}
-              onChange={(e) => setEditPhone(e.target.value)}
-            />
-            <input
-              className={`${fieldClass} min-h-12`}
-              placeholder="Email"
-              value={editEmail}
-              onChange={(e) => setEditEmail(e.target.value)}
-            />
-          </div>
-          <PrimaryButton type="submit" disabled={busy || !editLabel.trim()} className="w-full min-h-12">
-            Save client
-          </PrimaryButton>
-        </form>
-      </AdminCard>
 
       <AdminCard hover={false} className="p-4 space-y-3">
         <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">Add charge line</p>
         <form onSubmit={addLine} className="grid grid-cols-1 gap-3">
           <input
             className={`${fieldClass} min-h-12`}
-            placeholder='e.g. Range Rover - full detailing'
+            placeholder="e.g. Range Rover - full detailing"
             value={desc}
             onChange={(e) => setDesc(e.target.value)}
             required
           />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
             <input
               className={`${fieldClass} min-h-12`}
               placeholder="Price, e.g. 500"
@@ -579,7 +579,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
                 className="flex items-start justify-between gap-3 border-b border-white/5 pb-2"
               >
                 <div className="min-w-0">
-                  <p className="text-sm text-white">{line.description}</p>
+                  <p className="text-sm text-white break-words">{line.description}</p>
                   {line.dateLabel ? (
                     <p className="text-xs text-[#9CA3AF]">{line.dateLabel}</p>
                   ) : null}
@@ -588,7 +588,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
                   <span className="text-sm font-semibold">{money(line.rateCents)}</span>
                   <button
                     type="button"
-                    className="w-10 h-10 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/5"
+                    className="w-11 h-11 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/5 touch-manipulation"
                     onClick={() => void removeLine(line.id)}
                     aria-label="Remove line"
                   >
@@ -618,18 +618,17 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
         >
           Create invoice
         </PrimaryButton>
+        {error && (
+          <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm">
+            {error}
+          </div>
+        )}
+        {note && (
+          <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm">
+            {note}
+          </div>
+        )}
       </AdminCard>
-
-      {error && (
-        <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm">
-          {error}
-        </div>
-      )}
-      {note && (
-        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm">
-          {note}
-        </div>
-      )}
 
       <AdminCard hover={false} className="p-4 space-y-3">
         <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">
@@ -639,48 +638,94 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
           <p className="text-sm text-[#9CA3AF]">No invoices yet for this client.</p>
         ) : (
           invoices.map((inv) => (
-            <div
-              key={inv.id}
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/5 pb-3"
-            >
+            <div key={inv.id} className="border-b border-white/5 pb-3 space-y-2">
               <div>
                 <p className="text-sm text-white">
                   Invoice #{inv.invoiceNo} · {inv.invoiceDate}
                 </p>
                 <p className="text-xs text-[#9CA3AF]">
-                  {money(inv.grandTotalCents)} · {inv.filename}
+                  {money(inv.grandTotalCents)}
                 </p>
+                <p className="text-xs text-[#9CA3AF] break-all">{inv.filename}</p>
                 {inv.sheetUrl ? (
                   <a
                     href={inv.sheetUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-xs text-[#23B9FF]"
+                    className="inline-flex min-h-11 items-center text-xs text-[#23B9FF]"
                   >
                     Open Google Sheet tab
                   </a>
                 ) : (
                   <button
                     type="button"
-                    className="text-xs text-[#23B9FF]"
+                    className="inline-flex min-h-11 items-center text-xs text-[#23B9FF] touch-manipulation"
                     onClick={() => void sendToSheet(inv)}
                   >
                     Send to Google Sheet
                   </button>
                 )}
               </div>
-              <div className="flex gap-2">
-                <GhostButton type="button" className="min-h-11" onClick={() => void preview(inv)}>
+              <div className="grid grid-cols-2 gap-2">
+                <GhostButton type="button" className="w-full min-h-12" onClick={() => void preview(inv)}>
                   Preview
                 </GhostButton>
-                <GhostButton type="button" className="min-h-11" onClick={() => void download(inv)}>
+                <GhostButton type="button" className="w-full min-h-12" onClick={() => void download(inv)}>
                   <Download className="w-4 h-4" /> Excel
                 </GhostButton>
+                <button
+                  type="button"
+                  className="col-span-2 min-h-12 rounded-xl border border-red-500/30 bg-red-500/10 text-sm font-medium text-red-300 touch-manipulation disabled:opacity-40"
+                  disabled={busy}
+                  onClick={() => void deleteInvoice(inv)}
+                >
+                  Delete invoice
+                </button>
               </div>
             </div>
           ))
         )}
       </AdminCard>
+
+      <details className="rounded-2xl border border-white/10 bg-[#111111] p-4">
+        <summary className="min-h-12 flex items-center cursor-pointer text-sm font-semibold text-white touch-manipulation">
+          Edit client
+        </summary>
+        <form onSubmit={saveClient} className="mt-3 grid grid-cols-1 gap-3">
+          <input
+            className={`${fieldClass} min-h-12`}
+            placeholder="Client name"
+            value={editLabel}
+            onChange={(e) => setEditLabel(e.target.value)}
+            required
+          />
+          <textarea
+            className={`${fieldClass} min-h-20`}
+            placeholder="Bill to"
+            value={editBillTo}
+            onChange={(e) => setEditBillTo(e.target.value)}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              className={`${fieldClass} min-h-12`}
+              placeholder="Phone"
+              inputMode="tel"
+              value={editPhone}
+              onChange={(e) => setEditPhone(e.target.value)}
+            />
+            <input
+              className={`${fieldClass} min-h-12`}
+              placeholder="Email"
+              inputMode="email"
+              value={editEmail}
+              onChange={(e) => setEditEmail(e.target.value)}
+            />
+          </div>
+          <PrimaryButton type="submit" disabled={busy || !editLabel.trim()} className="w-full min-h-12">
+            Save client
+          </PrimaryButton>
+        </form>
+      </details>
     </div>
   );
 }
