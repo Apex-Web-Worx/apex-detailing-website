@@ -15,7 +15,10 @@ import {
   ROBBINS_INVOICE_CLIENT,
   withDefaultInvoiceFrom,
 } from "./invoiceClients";
-import type { AppState } from "./storage";
+import {
+  pickProjectManagementDeletedAt,
+  type AppState,
+} from "./storage";
 
 function labelsMs(day: { labelsAt?: string | null }): number {
   const ms = Date.parse(day.labelsAt || "");
@@ -514,6 +517,10 @@ function mergeEvent(local: HourEvent, cloud: HourEvent): HourEvent {
     days,
     deletedDayIds,
     activeDayId: runningId,
+    projectManagementDeletedAt: pickProjectManagementDeletedAt(
+      local.projectManagementDeletedAt,
+      cloud.projectManagementDeletedAt,
+    ),
   };
 }
 

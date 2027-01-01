@@ -338,11 +338,15 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
     assert.equal(countingSystemForDay(d), "acolad-onsite");
     assert.equal(card, 500);
     assert.equal(dayPay, 500);
-    assert.equal(eventPay.total, 500);
+    assert.equal(eventPay.total, 500 + 400);
     assert.equal(invoice.lines[0]?.total, 500);
-    assert.equal(invoice.grandTotal, 500);
+    assert.equal(invoice.grandTotal, 500 + 400);
     assert.equal(sheets[0]?.lines[0]?.total, 500);
-    assert.equal(sheets[0]?.grandTotal, 500);
+    assert.equal(sheets[0]?.grandTotal, 500 + 400);
+    assert.equal(
+      invoice.lines.some((l) => l.description === "Project management"),
+      true,
+    );
     assert.match(formatInvoiceText(invoice), /\$500\.00/);
     assert.match(formatInvoiceHtml(invoice), /\$500\.00/);
   });
@@ -392,7 +396,7 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
       now,
       timeZone: TZ,
     });
-    assert.equal(eventPay.total, virtualPay + 450 + 500);
+    assert.equal(eventPay.total, virtualPay + 450 + 500 + 400);
 
     const acoInv = buildInvoiceDoc(
       event,
@@ -407,14 +411,22 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
       { now, timeZone: TZ, payer: "tony" },
     );
     assert.equal(acoInv.grandTotal, virtualPay + 500);
-    assert.equal(tonyInv.grandTotal, 450);
+    assert.equal(tonyInv.grandTotal, 450 + 400);
+    assert.equal(
+      acoInv.lines.some((l) => l.description === "Project management"),
+      false,
+    );
+    assert.equal(
+      tonyInv.lines.some((l) => l.description === "Project management"),
+      true,
+    );
     assert.equal(
       acoInv.lines.some((l) => l.dateLabel === "Jan 12"),
       false,
     );
     assert.deepEqual(
       tonyInv.lines.map((l) => l.dateLabel),
-      ["Jan 12"],
+      ["Jan 12", ""],
     );
 
     const acoSheets = buildSheetsMonthPayloads(
@@ -432,7 +444,7 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
     assert.equal(acoSheets[0]?.tabName, "January 2027 Acolad");
     assert.equal(tonySheets[0]?.tabName, "January 2027 Tony Robbins");
     assert.equal(acoSheets[0]?.grandTotal, virtualPay + 500);
-    assert.equal(tonySheets[0]?.grandTotal, 450);
+    assert.equal(tonySheets[0]?.grandTotal, 450 + 400);
   });
 
   it("hybrid header totals stay on three separate cards", () => {
@@ -472,7 +484,7 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
       now,
       timeZone: TZ,
     });
-    assert.equal(tonyHeader.total, 450);
+    assert.equal(tonyHeader.total, 450 + 400);
     assert.equal(acoladOnsiteHeader.total, 500);
     assert.equal(
       virtualHeader.total,

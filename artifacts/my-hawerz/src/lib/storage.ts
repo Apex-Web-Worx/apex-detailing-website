@@ -218,7 +218,22 @@ function honorDayDeletesOnEvent(
     deletedDayIds,
     days,
     activeDayId,
+    projectManagementDeletedAt: pickProjectManagementDeletedAt(
+      backupEv.projectManagementDeletedAt,
+      liveEv?.projectManagementDeletedAt,
+    ),
   };
+}
+
+/** Keep a project-management delete if either copy recorded it. */
+export function pickProjectManagementDeletedAt(
+  a?: string | null,
+  b?: string | null,
+): string | null {
+  const as = typeof a === "string" && a ? a : null;
+  const bs = typeof b === "string" && b ? b : null;
+  if (as && bs) return Date.parse(as) >= Date.parse(bs) ? as : bs;
+  return as || bs;
 }
 
 /**
@@ -560,6 +575,11 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
           }))
           .filter((e) => e.label.trim() || e.amount > 0)
       : [],
+    projectManagementDeletedAt:
+      typeof raw.projectManagementDeletedAt === "string" &&
+      raw.projectManagementDeletedAt
+        ? raw.projectManagementDeletedAt
+        : null,
     metaAt: typeof raw.metaAt === "string" ? raw.metaAt : null,
     deletedDayIds,
     eventTypes: (() => {
