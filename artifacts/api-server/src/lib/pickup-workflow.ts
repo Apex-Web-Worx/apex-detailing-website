@@ -6,7 +6,7 @@ import {
   notificationTemplatesTable,
   shopSettingsTable,
 } from "@workspace/db";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lte, gte } from "drizzle-orm";
 import {
   formatDateLong,
   formatTime12h,
@@ -341,28 +341,43 @@ export async function listReviewQueue() {
   return { reviewLink: settings.reviewLink, items };
 }
 
-export async function markInProgress(bookingId: number) {
+/**
+ * Put a job back to Confirmed and clear pickup workflow fields.
+ * Does NOT send any customer SMS/email.
+ * Customer, vehicle, schedule, and notes are left unchanged.
+ */
+export async function resetWorkflowToStart(bookingId: number) {
+  const [booking] = await db.select().from(bookingsTable).where(eq(bookingsTable.id, bookingId));
+  if (!booking) return { error: "not_found" as const };
+  if (booking.status === "cancelled") return { error: "cancelled" as const };
+
+  await cancelScheduledReviews(bookingId, "Workflow reset by admin — no customer notify");
+
   const now = new Date();
   const [updated] = await db
     .update(bookingsTable)
-    .set({ status: "in_progress", inProgressAt: now })
-    .where(
-      and(eq(bookingsTable.id, bookingId), eq(bookingsTable.status, "confirmed")),
-    )
+    .set({
+      status: "confirmed",
+      inProgressAt: null,
+      readyAt: null,
+      pickupAt: null,
+      completedAt: null,
+      detailDurationMinutes: null,
+    })
+    .where(eq(bookingsTable.id, bookingId))
     .returning();
-  if (!updated) {
-    const [existing] = await db.select().from(bookingsTable).where(eq(bookingsTable.id, bookingId));
-    return existing ?? null;
-  }
+  if (!updated) return { error: "not_found" as const };
+
   await logEvent({
     bookingId,
     actor: "admin",
-    action: "status_in_progress",
-    status: "in_progress",
-    detail: "Job started — detailing timer running",
+    action: "workflow_reset",
+    status: "confirmed",
+    detail: "Reset to Confirmed — no customer messages",
     occurredAt: now,
   });
-  return updated;
+
+  return { booking: updated };
 }
 
 export async function markCompleted(bookingId: number) {
@@ -449,16 +464,12 @@ export async function markReadyAndNotify(args: {
   const now = new Date();
   let current = booking;
   if (!alreadyReady) {
-    const startedAt = booking.inProgressAt ?? now;
-    const durationMinutes = Math.max(0, Math.round((now.getTime() - startedAt.getTime()) / 60000));
     const [updated] = await db
       .update(bookingsTable)
       .set({
         status: "ready_for_pickup",
         pickupAt: args.pickupAt,
         readyAt: now,
-        inProgressAt: booking.inProgressAt ?? now,
-        detailDurationMinutes: durationMinutes,
       })
       .where(
         and(
@@ -480,16 +491,12 @@ export async function markReadyAndNotify(args: {
       return { error: "conflict" as const, booking: again ?? booking };
     }
     current = updated;
-    const hours = Math.floor((current.detailDurationMinutes ?? durationMinutes) / 60);
-    const mins = (current.detailDurationMinutes ?? durationMinutes) % 60;
-    const durationLabel =
-      hours > 0 ? `${hours} hr${hours === 1 ? "" : "s"} ${mins} min` : `${mins} min`;
     await logEvent({
       bookingId: current.id,
       actor: "admin",
       action: "status_ready_for_pickup",
       status: "ready_for_pickup",
-      detail: `Vehicle marked READY FOR PICKUP · detailed ${durationLabel}`,
+      detail: "Vehicle marked READY FOR PICKUP",
       occurredAt: now,
     });
   } else if (args.resend) {

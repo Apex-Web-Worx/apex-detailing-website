@@ -206,10 +206,6 @@ export function smsCustomerConfirm(b: TemplateBooking): string {
   return `Apex Detailing: Your ${b.serviceName} is confirmed for ${b.dateLong} at ${b.time12}. Drop-off: ${SHOP_ADDRESS}.${manage} ${STOP}`;
 }
 
-export function smsCustomerReminder(b: TemplateBooking): string {
-  return `Apex Detailing reminder: You're booked tomorrow ${b.dateLong} at ${b.time12} for ${b.serviceName}. Drop-off: ${SHOP_ADDRESS}. See you soon! ${STOP}`;
-}
-
 export function smsCustomerReschedule(b: TemplateBooking): string {
   const manage = b.manageUrl ? ` Manage: ${b.manageUrl}` : "";
   return `Apex Detailing: Your appointment has been rescheduled to ${b.dateLong} at ${b.time12}.${manage} ${STOP}`;

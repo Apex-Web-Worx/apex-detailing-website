@@ -22,6 +22,7 @@ import {
   shopLocalTimeString,
   todayInShopLocal,
 } from "../lib/availability";
+import { ensureMissingCatalogServices } from "../seed";
 import {
   getAllActiveRulesByDow,
   getRuleForServiceIdDay,
@@ -102,6 +103,13 @@ function bookingToEmailData(
 }
 
 router.get("/booking/services", async (_req, res) => {
+  // Self-heal: insert any new catalog packages (e.g. Apex Moto) that are in
+  // seed but missing from this database, without clobbering live edits.
+  try {
+    await ensureMissingCatalogServices();
+  } catch (err) {
+    console.error("[booking/services] ensure catalog failed:", err);
+  }
   const rows = await db
     .select()
     .from(servicesTable)
@@ -127,6 +135,13 @@ router.get("/booking/availability", async (req, res) => {
     res.status(400).json({ message: "endDate must be >= startDate" });
     return;
   }
+
+  // Admin calendar (valid x-admin-token) skips customer lead-time so the
+  // owner can reschedule into nearer days. Public /book and customer
+  // self-manage keep the 10h early-slot and Ceramic 3-day notice rules.
+  const adminToken = process.env["ADMIN_TOKEN"];
+  const isAdminCalendar =
+    !!adminToken && req.header("x-admin-token") === adminToken;
 
   // Date strings cover the full window in local time. Pad the SQL window
   // generously so we don't miss any bookings due to TZ offset.
@@ -270,7 +285,9 @@ router.get("/booking/availability", async (req, res) => {
 
     // Ceramic Coating: 3-day advance notice (first 3 days unavailable).
     const isCeramicTooSoon =
-      serviceSlug === "apex-ceramic-coating" && isTooSoonForCeramic(dateStr);
+      !isAdminCalendar &&
+      serviceSlug === "apex-ceramic-coating" &&
+      isTooSoonForCeramic(dateStr);
 
     const slots = slotsForDay.map((time) => ({
       time,
@@ -281,7 +298,7 @@ router.get("/booking/availability", async (req, res) => {
         !isCeramicTooSoon &&
         !taken.has(`${dateStr} ${time}`) &&
         !isPastSlot(dateStr, time) &&
-        !isTooSoon(dateStr, time),
+        (isAdminCalendar || !isTooSoon(dateStr, time)),
     }));
     out.push({ date: dateStr, closed, slots });
   }
@@ -721,17 +738,12 @@ router.post("/booking/manage/:id/reschedule", async (req, res) => {
   // The partial unique index protects us from racing with a fresh booking
   // grabbing the new slot (Postgres surfaces 23505 → mapped to 409 below).
   try {
-    // When the slot actually moves, also clear reminder_sent_at so the
-    // 24h reminder cron will fire again for the new appointment time.
-    // (Same-slot reschedules — a no-op the customer didn't realize was
-    // a no-op — must NOT clear it, or we'd re-text someone we already
-    // reminded.)
     const updatedRows = await db
       .update(bookingsTable)
       .set(
         isSameSlot
           ? { scheduledAt: newScheduledAt }
-          : { scheduledAt: newScheduledAt, reminderSentAt: null },
+          : { scheduledAt: newScheduledAt },
       )
       .where(
         and(

@@ -1,0 +1,36 @@
+@import url("https://fonts.googleapis.com/css2?family=Michroma&family=Mulish:wght@400;500;600;700;800&display=swap");
+
+.apex-admin {
+  font-family: "Mulish", sans-serif;
+  background: #050505;
+  color: #ffffff;
+  overflow-x: hidden;
+  min-height: 100dvh;
+  -webkit-tap-highlight-color: transparent;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  --admin-bg: #050505;
+  --admin-bg-2: #0b0b0b;
+  --admin-card: #111111;
+  --admin-card-hover: #161616;
+  --admin-border: rgba(255, 255, 255, 0.1);
+  --admin-text: #ffffff;
+  --admin-muted: #9ca3af;
+  --admin-pink: #ff2ad4;
+  --admin-blue: #23b9ff;
+  --admin-purple: #8a52ff;
+}
+
+.apex-admin * {
+  box-sizing: border-box;
+}
+
+.apex-admin input[type="date"],
+.apex-admin input[type="time"],
+.apex-admin select,
+.apex-admin option,
+.apex-admin optgroup {
+  color-scheme: dark;
+  background-color: #111111;
+  color: #ffffff;
+}

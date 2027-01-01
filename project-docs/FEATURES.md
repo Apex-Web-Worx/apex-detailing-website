@@ -12,7 +12,7 @@ The booking process guides customers through 4 steps:
    - Service-specific time slots
    - Existing bookings (whole-day lock prevents overbooking)
    - Blocked dates (holidays, owner time off)
-   - Minimum notice rules (e.g., Ceramic Coating requires 3-day advance notice)
+   - Minimum notice rules for customers (e.g., Ceramic Coating requires 3-day advance notice; admin reschedule can bypass)
 
 3. **Enter Information** — Customer provides:
    - Name (required)
@@ -194,7 +194,6 @@ The system uses database-driven rules to calculate available slots:
 
 ## 15. Reminder System
 
-- 24-hour reminder cron runs every 5 minutes
-- Sends SMS to customers with confirmed bookings in the 23-25 hour window
-- Marks `reminderSentAt` to prevent duplicates
-- Only sends if customer opted in to SMS
+- 24-hour customer reminder is disabled
+- Appointment confirmations, reschedules, cancellations, and ready-for-pickup messages remain active
+- Ready-for-pickup message includes the selected pickup date and time

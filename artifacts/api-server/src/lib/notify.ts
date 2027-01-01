@@ -20,7 +20,6 @@ import {
   smsCustomerConfirm,
   smsCustomerCancel,
   smsCustomerReschedule,
-  smsCustomerReminder,
   smsOwnerNew,
   smsOwnerReschedule,
   smsOwnerCancel,
@@ -130,17 +129,3 @@ export function notifyBookingCancelled(
   });
 }
 
-/** Used by the reminders cron — customer-only, no email + no owner SMS. */
-export function notifyReminder24h(b: BookingEmailData): Promise<void> {
-  // Returned as a promise so the cron can await + only mark
-  // reminder_sent_at after the SMS attempt resolves. sendSms itself
-  // never throws.
-  if (!maySmsCustomer(b, "customer-reminder")) {
-    return Promise.resolve();
-  }
-  return sendSms({
-    to: b.phone,
-    body: smsCustomerReminder(customerTpl(b)),
-    context: `customer-reminder #${b.id}`,
-  });
-}
