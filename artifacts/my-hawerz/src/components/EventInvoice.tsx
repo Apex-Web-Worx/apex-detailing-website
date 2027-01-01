@@ -18,7 +18,10 @@ import {
   openInvoicePrintWindow,
   type InvoiceExpense,
 } from "@/lib/invoice";
-import { sheetsExportStatusMessage } from "@/lib/sheetsMonthTab";
+import {
+  sheetsExportFailureMessage,
+  sheetsExportStatusMessage,
+} from "@/lib/sheetsMonthTab";
 import {
   ACOLAD_CLIENT_ID,
   ACOLAD_INVOICE_CLIENT,
@@ -552,32 +555,13 @@ export function EventInvoice({
           supportsAppend?: boolean;
         };
         if (!res.ok || !body.ok) {
-          const upstreamHint =
-            body.hint === "redeploy_webapp_anyone"
-              ? "Redeploy Apps Script web app with access Anyone (Execute as Me)"
-              : body.hint === "redeploy_webapp_copy_url"
-                ? "Redeploy the web app and paste the new /exec URL into hawerz"
-                : body.hint === "check_apps_script_executions"
-                  ? body.message
-                    ? `Apps Script error: ${body.message}`
-                    : "Open Apps Script → Executions for the script error"
-                  : null;
           setSheetMsg(
-            body.error === "webhook_invalid"
-              ? "Webhook must be a Google Apps Script web-app /exec URL"
-              : body.error === "identity_required"
-                ? "Sign in to Cursor first (Settings → Cloud sync)"
-                : body.error === "sheets_upstream"
-                  ? upstreamHint ||
-                    `Sheets failed upstream${
-                      body.status ? ` (HTTP ${body.status})` : ""
-                    } — check Apps Script deploy (Anyone + /exec URL)`
-                  : body.error === "sheets_script_error"
-                    ? upstreamHint ||
-                      "Apps Script ran but returned an error — check Executions"
-                    : body.error === "sheets_unreachable"
-                      ? "Could not reach Google Sheets bridge"
-                      : `Sheets export failed (${body.error || res.status})`,
+            sheetsExportFailureMessage({
+              error: body.error,
+              status: body.status ?? res.status,
+              hint: body.hint,
+              message: body.message,
+            }),
           );
           return;
         }

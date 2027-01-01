@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   applyMonthTabExport,
   sheetsAppendConfirmed,
+  sheetsExportFailureMessage,
   sheetsExportStatusMessage,
 } from "./sheetsMonthTab.ts";
 
@@ -72,6 +73,24 @@ describe("applyMonthTabExport", () => {
     assert.equal(updated.tab.events[0]?.lines[0]?.total, 400);
     assert.equal(updated.tab.events[1]?.eventId, "ev_b");
     assert.equal(updated.tabTotal, 700);
+  });
+});
+
+describe("sheetsExportFailureMessage", () => {
+  it("tells the user to close and reopen hawerz instead of invoice_invalid", () => {
+    const msg = sheetsExportFailureMessage({
+      error: "invoice_invalid",
+      status: 400,
+    });
+    assert.equal(
+      msg,
+      "Close and reopen hawerz, then tap Add event to month tab again.",
+    );
+    assert.equal(msg.includes("invoice_invalid"), false);
+    assert.equal(
+      sheetsExportFailureMessage({ error: "invoice_stale_client" }),
+      msg,
+    );
   });
 });
 

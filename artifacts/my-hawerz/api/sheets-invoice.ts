@@ -4,7 +4,13 @@
  * and is host-allowlisted to Google Script endpoints to block SSRF.
  */
 
+import { createHash } from "node:crypto";
+
 export const runtime = "nodejs";
+
+/** Shown when a still-open hawerz tab posts a payload the new API cannot place. */
+export const SHEETS_REOPEN_MESSAGE =
+  "Close and reopen hawerz, then tap Add event to month tab again.";
 
 const ALLOWED_HOSTS = new Set([
   "script.google.com",
@@ -185,22 +191,27 @@ export async function postSheetsWebhook(
   throw new Error("webhook_redirect_limit");
 }
 
-export function sanitizePayload(raw: unknown): Record<string, unknown> | null {
-  if (!raw || typeof raw !== "object") return null;
-  const body = raw as Record<string, unknown>;
-  const tabName =
-    typeof body.tabName === "string" ? body.tabName.trim().slice(0, 90) : "";
-  if (!tabName) return null;
-  const eventId =
-    typeof body.eventId === "string" ? body.eventId.trim().slice(0, 80) : "";
-  if (!eventId) return null;
-  const eventName =
-    typeof body.eventName === "string"
-      ? body.eventName.trim().slice(0, 120)
-      : "";
-  const lines = Array.isArray(body.lines) ? body.lines : [];
+type CleanInvoiceLine = {
+  dateLabel: string;
+  description: string;
+  hoursLabel: string;
+  rate: number | null;
+  total: number;
+  kind: string;
+};
+
+function providedEventId(body: Record<string, unknown>): string {
+  return typeof body.eventId === "string" ? body.eventId.trim().slice(0, 80) : "";
+}
+
+function invoiceDateOf(body: Record<string, unknown>): string {
+  return String(body.invoiceDate || "").slice(0, 20);
+}
+
+function cleanInvoiceLines(rawLines: unknown): CleanInvoiceLine[] | null {
+  const lines = Array.isArray(rawLines) ? rawLines : [];
   if (lines.length === 0 || lines.length > 200) return null;
-  const cleanLines = [];
+  const cleanLines: CleanInvoiceLine[] = [];
   for (const row of lines) {
     if (!row || typeof row !== "object") continue;
     const r = row as Record<string, unknown>;
@@ -217,7 +228,90 @@ export function sanitizePayload(raw: unknown): Record<string, unknown> | null {
       kind: String(r.kind || "work").slice(0, 20),
     });
   }
-  if (cleanLines.length === 0) return null;
+  return cleanLines.length === 0 ? null : cleanLines;
+}
+
+/**
+ * Legacy hawerz tabs (pre-#154) posted tabName + lines and no eventId.
+ * A tab name is shared by every event in that month, so the fallback id is
+ * derived from the billed lines and invoice date. Blank lines cannot identify
+ * an event.
+ */
+export function fallbackLegacyEventId(opts: {
+  tabName: string;
+  invoiceDate: string;
+  lines: CleanInvoiceLine[];
+}): string | null {
+  const identifiable = opts.lines.some(
+    (line) => line.dateLabel.trim() || line.description.trim(),
+  );
+  if (!identifiable) return null;
+  const material = [
+    opts.tabName,
+    opts.invoiceDate,
+    ...opts.lines.map((line) =>
+      [
+        line.dateLabel,
+        line.description,
+        line.hoursLabel,
+        line.rate == null ? "" : String(line.rate),
+        String(line.total),
+        line.kind,
+      ].join("\t"),
+    ),
+  ].join("\n");
+  const digest = createHash("sha256").update(material).digest("hex").slice(0, 32);
+  return `legacy_${digest}`;
+}
+
+/** True when this looks like the pre-#154 client payload: tab + lines, no eventId. */
+export function isLegacyInvoiceWithoutEventId(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  const body = raw as Record<string, unknown>;
+  if (providedEventId(body)) return false;
+  const tabName =
+    typeof body.tabName === "string" ? body.tabName.trim() : "";
+  const lines = Array.isArray(body.lines) ? body.lines : [];
+  return Boolean(tabName) && lines.length > 0;
+}
+
+export function invoiceSanitizeFailure(raw: unknown): {
+  error: "invoice_invalid" | "invoice_stale_client";
+  hint?: string;
+  message?: string;
+} {
+  if (isLegacyInvoiceWithoutEventId(raw)) {
+    return {
+      error: "invoice_stale_client",
+      hint: "reopen_hawerz",
+      message: SHEETS_REOPEN_MESSAGE,
+    };
+  }
+  return { error: "invoice_invalid" };
+}
+
+export function sanitizePayload(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const body = raw as Record<string, unknown>;
+  const tabName =
+    typeof body.tabName === "string" ? body.tabName.trim().slice(0, 90) : "";
+  if (!tabName) return null;
+  const eventName =
+    typeof body.eventName === "string"
+      ? body.eventName.trim().slice(0, 120)
+      : "";
+  const cleanLines = cleanInvoiceLines(body.lines);
+  if (!cleanLines) return null;
+  const invoiceDate = invoiceDateOf(body);
+  const eventId =
+    providedEventId(body) ||
+    fallbackLegacyEventId({
+      tabName,
+      invoiceDate,
+      lines: cleanLines,
+    }) ||
+    "";
+  if (!eventId) return null;
   const billTo = Array.isArray(body.billTo)
     ? body.billTo
         .filter((l) => typeof l === "string")
@@ -301,7 +395,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const payload = sanitizePayload(parsed.invoice);
   if (!payload) {
-    return json(400, { ok: false, error: "invoice_invalid" });
+    return json(400, { ok: false, ...invoiceSanitizeFailure(parsed.invoice) });
   }
 
   try {

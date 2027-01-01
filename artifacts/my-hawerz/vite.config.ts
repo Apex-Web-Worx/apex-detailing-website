@@ -6,6 +6,7 @@ import path from "path";
 import {
   isAllowedSheetsWebhook,
   postSheetsWebhook,
+  invoiceSanitizeFailure,
   sanitizePayload,
 } from "./api/sheets-invoice";
 import { scrubSecrets } from "./server/seedState";
@@ -320,7 +321,10 @@ function hawerzApiPlugin(): Plugin {
     }
     const invoice = sanitizePayload(body.invoice);
     if (!invoice) {
-      sendJson(res, 400, { ok: false, error: "invoice_invalid" });
+      sendJson(res, 400, {
+        ok: false,
+        ...invoiceSanitizeFailure(body.invoice),
+      });
       return;
     }
 
