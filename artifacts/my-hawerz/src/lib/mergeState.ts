@@ -3,6 +3,7 @@ import { dayPhase, type EventDay, type HourEvent } from "./hours";
 import {
   ACOLAD_CLIENT_ID,
   ACOLAD_INVOICE_CLIENT,
+  attachLegacyRobbinsWebhook,
   mergeInvoiceClients,
   ROBBINS_CLIENT_ID,
   ROBBINS_INVOICE_CLIENT,
@@ -531,6 +532,12 @@ export function mergeAppStates(local: AppState, cloud: AppState): AppState {
   ) {
     invoiceClients = [...invoiceClients, ACOLAD_INVOICE_CLIENT];
   }
+  invoiceClients = attachLegacyRobbinsWebhook(
+    invoiceClients,
+    local.settings.invoiceSheetsWebhook ||
+      cloud.settings.invoiceSheetsWebhook ||
+      "",
+  );
   const localSettingsAt = settingsMs(local.settings);
   const cloudSettingsAt = settingsMs(cloud.settings);
   const activeClientId =

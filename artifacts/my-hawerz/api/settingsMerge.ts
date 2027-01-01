@@ -37,5 +37,63 @@ export function mergeSettingsByAt(
     mergedHook ||
     (inAtMs >= curAtMs ? inHook || curHook : curHook || inHook) ||
     "";
+  const winnerClients =
+    inAtMs >= curAtMs
+      ? (inSettings.invoiceClients ?? settings.invoiceClients)
+      : (curSettings.invoiceClients ?? settings.invoiceClients);
+  const loserClients =
+    inAtMs >= curAtMs
+      ? (curSettings.invoiceClients ?? settings.invoiceClients)
+      : (inSettings.invoiceClients ?? settings.invoiceClients);
+  if (Array.isArray(winnerClients) || Array.isArray(loserClients)) {
+    settings.invoiceClients = mergeInvoiceClientWebhooks(
+      winnerClients,
+      loserClients,
+    );
+  }
   return settings;
+}
+
+function asClientRecords(raw: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) && typeof item === "object",
+  );
+}
+
+function clientRecordId(client: Record<string, unknown>): string {
+  return typeof client.id === "string" ? client.id.trim() : "";
+}
+
+function clientRecordWebhook(client: Record<string, unknown>): string {
+  return typeof client.sheetsWebhook === "string"
+    ? client.sheetsWebhook.trim()
+    : "";
+}
+
+/** Union invoice clients by id; keep any non-empty per-client Sheets webhook. */
+export function mergeInvoiceClientWebhooks(
+  winner: unknown,
+  loser: unknown,
+): Record<string, unknown>[] {
+  const win = asClientRecords(winner);
+  const lose = asClientRecords(loser);
+  const map = new Map<string, Record<string, unknown>>();
+  for (const client of lose) {
+    const id = clientRecordId(client);
+    if (!id) continue;
+    map.set(id, { ...client });
+  }
+  for (const client of win) {
+    const id = clientRecordId(client);
+    if (!id) continue;
+    const prev = map.get(id);
+    const merged = prev ? { ...prev, ...client } : { ...client };
+    const hook = clientRecordWebhook(client) || (prev ? clientRecordWebhook(prev) : "");
+    if (hook) merged.sheetsWebhook = hook;
+    else delete merged.sheetsWebhook;
+    map.set(id, merged);
+  }
+  return [...map.values()];
 }

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  ACOLAD_CLIENT_ID,
+  ACOLAD_INVOICE_CLIENT,
   DEFAULT_INVOICE_FROM,
+  attachLegacyRobbinsWebhook,
   mergeInvoiceClients,
   normalizeInvoiceClients,
   removeInvoiceClient,
@@ -9,8 +12,10 @@ import {
   ROBBINS_INVOICE_CLIENT,
   ROBBINS_RATE_SCHEDULE,
   seedClientsFromLegacy,
+  sheetsWebhookForClient,
   upsertInvoiceClient,
   invoiceFromNeedsSeed,
+  withClientSheetsWebhook,
   withDefaultInvoiceFrom,
 } from "./invoiceClients.ts";
 
@@ -84,6 +89,72 @@ describe("invoiceClients", () => {
     });
     const id = clients[0]!.id;
     assert.equal(removeInvoiceClient(clients, id).length, 0);
+  });
+
+  it("falls back to the legacy webhook only for Tony Robbins", () => {
+    const legacy = "https://script.google.com/macros/s/tonylegacy/exec";
+    assert.equal(
+      sheetsWebhookForClient(ROBBINS_INVOICE_CLIENT, legacy),
+      legacy,
+    );
+    assert.equal(sheetsWebhookForClient(ACOLAD_INVOICE_CLIENT, legacy), "");
+    assert.equal(
+      sheetsWebhookForClient(
+        { ...ACOLAD_INVOICE_CLIENT, sheetsWebhook: "https://script.google.com/macros/s/acolad/exec" },
+        legacy,
+      ),
+      "https://script.google.com/macros/s/acolad/exec",
+    );
+  });
+
+  it("copies the legacy webhook onto Tony Robbins only", () => {
+    const next = attachLegacyRobbinsWebhook(
+      [ACOLAD_INVOICE_CLIENT, ROBBINS_INVOICE_CLIENT],
+      "https://script.google.com/macros/s/tonylegacy/exec",
+    );
+    assert.equal(
+      next.find((c) => c.id === ROBBINS_CLIENT_ID)?.sheetsWebhook,
+      "https://script.google.com/macros/s/tonylegacy/exec",
+    );
+    assert.equal(
+      next.find((c) => c.id === ACOLAD_CLIENT_ID)?.sheetsWebhook,
+      undefined,
+    );
+  });
+
+  it("keeps a saved client webhook when the other device sends a blank", () => {
+    const local = normalizeInvoiceClients([
+      {
+        id: ACOLAD_CLIENT_ID,
+        label: "Acolad",
+        billTo: "Acolad",
+        sheetsWebhook: "https://script.google.com/macros/s/acolad/exec",
+      },
+    ]);
+    const cloud = normalizeInvoiceClients([
+      { id: ACOLAD_CLIENT_ID, label: "Acolad", billTo: "Acolad billing" },
+    ]);
+    const merged = mergeInvoiceClients(local, cloud);
+    assert.equal(
+      merged.find((c) => c.id === ACOLAD_CLIENT_ID)?.sheetsWebhook,
+      "https://script.google.com/macros/s/acolad/exec",
+    );
+  });
+
+  it("saves a webhook on one client without changing the other", () => {
+    const next = withClientSheetsWebhook(
+      [ACOLAD_INVOICE_CLIENT, ROBBINS_INVOICE_CLIENT],
+      ACOLAD_CLIENT_ID,
+      "https://script.google.com/macros/s/acolad/exec",
+    );
+    assert.equal(
+      next.find((c) => c.id === ACOLAD_CLIENT_ID)?.sheetsWebhook,
+      "https://script.google.com/macros/s/acolad/exec",
+    );
+    assert.equal(
+      next.find((c) => c.id === ROBBINS_CLIENT_ID)?.sheetsWebhook,
+      undefined,
+    );
   });
 
   it("prefills Michail FROM fields when empty", () => {

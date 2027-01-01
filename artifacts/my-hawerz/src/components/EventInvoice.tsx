@@ -25,8 +25,11 @@ import {
   ROBBINS_CLIENT_ID,
   ROBBINS_INVOICE_CLIENT,
   ROBBINS_RATE_SCHEDULE,
+  isRobbinsInvoiceClient,
   removeInvoiceClient,
+  sheetsWebhookForClient,
   upsertInvoiceClient,
+  withClientSheetsWebhook,
   withDefaultInvoiceFrom,
   type InvoiceClient,
   type InvoiceRateSchedule,
@@ -179,12 +182,6 @@ export function EventInvoice({
     settings.invoiceLogoStyle,
   ]);
 
-  // Keep webhook aligned with Settings / vault. Missing this left the field
-  // sticky-empty after cloud pull so Add tab stayed disabled forever.
-  useEffect(() => {
-    setWebhook(settings.invoiceSheetsWebhook || "");
-  }, [settings.invoiceSheetsWebhook]);
-
   const expenses = event.invoiceExpenses || [];
   const invoiceRates = {
     dayRate: Number(dayRate) || 0,
@@ -200,6 +197,19 @@ export function EventInvoice({
   const expensePayer: DayPayer | undefined = payers.includes("tony")
     ? "tony"
     : payers[0];
+  const webhookClient = selectedPayer
+    ? clientForPayer(clients, selectedPayer)
+    : clients.find((c) => c.id === activeClientId) || ROBBINS_INVOICE_CLIENT;
+  const resolvedWebhook = sheetsWebhookForClient(
+    webhookClient,
+    settings.invoiceSheetsWebhook,
+  );
+
+  // Keep webhook aligned with the selected payer / vault. Missing this left
+  // the field sticky-empty after cloud pull so Add tab stayed disabled forever.
+  useEffect(() => {
+    setWebhook(resolvedWebhook);
+  }, [resolvedWebhook, webhookClient.id]);
 
   const lastPayerRef = useRef<DayPayer | undefined>(undefined);
   useEffect(() => {
@@ -280,8 +290,20 @@ export function EventInvoice({
     ],
   );
 
+  function clientsWithSelectedWebhook(
+    url: string,
+    base: InvoiceClient[] = clients,
+  ): InvoiceClient[] {
+    const withExisting = base.some((c) => c.id === webhookClient.id)
+      ? base
+      : [...base, webhookClient];
+    return withClientSheetsWebhook(withExisting, webhookClient.id, url);
+  }
+
   function persistRates(extra: Partial<AppSettings> = {}) {
     const rates = currentSchedule();
+    const nextClients = clientsWithSelectedWebhook(webhook);
+    setClients(nextClients);
     onChangeSettings({
       invoiceDayRate: rates.over10,
       invoiceTravelRate: rates.travel,
@@ -294,11 +316,13 @@ export function EventInvoice({
       invoiceTaxId: taxId.trim(),
       invoiceBillTo: billTo.trim(),
       invoiceClientLabel: clientLabel.trim(),
-      invoiceClients: clients,
+      invoiceClients: nextClients,
       invoiceActiveClientId: activeClientId,
       invoiceNextNumber: Math.max(1, Math.floor(Number(invoiceNo) || 1)),
       invoiceLogoStyle: logoStyle,
-      invoiceSheetsWebhook: webhook.trim(),
+      ...(isRobbinsInvoiceClient(webhookClient)
+        ? { invoiceSheetsWebhook: webhook.trim() }
+        : {}),
       ...extra,
     });
   }
@@ -502,7 +526,9 @@ export function EventInvoice({
       const nextNo = Math.max(1, Math.floor(Number(invoiceNo) || 1) + 1);
       setInvoiceNo(String(nextNo));
       onChangeSettings({
-        invoiceSheetsWebhook: url,
+        ...(isRobbinsInvoiceClient(webhookClient)
+          ? { invoiceSheetsWebhook: url }
+          : {}),
         invoiceNextNumber: nextNo,
         invoiceFromName: fromName.trim(),
         invoiceFromAddress: fromAddress.trim(),
@@ -510,7 +536,7 @@ export function EventInvoice({
         invoiceTaxId: taxId.trim(),
         invoiceBillTo: billTo.trim(),
         invoiceClientLabel: clientLabel.trim(),
-        invoiceClients: clients,
+        invoiceClients: clientsWithSelectedWebhook(url),
         invoiceActiveClientId: activeClientId,
         invoiceAccountInfo: accountInfo.trim(),
       });
@@ -575,25 +601,36 @@ export function EventInvoice({
               key={payer}
               type="button"
               onClick={() => {
-                const client = clientForPayer(clients, payer);
+                const nextClients = clientsWithSelectedWebhook(webhook);
+                const client = clientForPayer(nextClients, payer);
+                setClients(nextClients);
                 setInvoicePayer(payer);
                 setActiveClientId(client.id);
                 setClientLabel(client.label);
                 setBillTo(client.billTo);
+                onChangeSettings({
+                  invoiceClients: nextClients,
+                  invoiceActiveClientId: client.id,
+                  invoiceClientLabel: client.label,
+                  invoiceBillTo: client.billTo,
+                  ...(isRobbinsInvoiceClient(webhookClient)
+                    ? { invoiceSheetsWebhook: webhook.trim() }
+                    : {}),
+                });
               }}
-              className={`tap min-h-11 rounded-xl text-sm font-bold ${
+              className={`tap min-h-11 rounded-xl px-1.5 text-center text-[13px] font-bold leading-tight sm:text-sm ${
                 selectedPayer === payer
                   ? "bg-[var(--day)] text-[#041018]"
                   : "border border-[var(--line)] text-[var(--muted)]"
               }`}
             >
-              {payer === "acolad" ? "Acolad" : "Tony"}
+              {payer === "acolad" ? "Acolad" : "Tony Robbins"}
             </button>
           ))}
         </div>
       ) : selectedPayer ? (
         <p className="text-[11px] text-[var(--muted)]">
-          Invoice for {selectedPayer === "acolad" ? "Acolad" : "Tony"}
+          Invoice for {selectedPayer === "acolad" ? "Acolad" : "Tony Robbins"}
         </p>
       ) : null}
 
@@ -836,19 +873,23 @@ export function EventInvoice({
       </label>
 
       <label className="block space-y-1 text-xs">
-        <span className="text-[var(--muted)]">Google Sheets webhook (Apps Script)</span>
+        <span className="text-[var(--muted)]">
+          {webhookClient.label} Google Sheets webhook (Apps Script)
+        </span>
         <input
           type="url"
           value={webhook}
           onChange={(e) => setWebhook(e.target.value)}
           onBlur={onBlurPersist}
           placeholder="https://script.google.com/macros/s/…/exec"
+          aria-label={`${webhookClient.label} Google Sheets webhook`}
           className="tap min-h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
         />
         <span className="block text-[10px] leading-snug text-[var(--muted)]">
-          Paste scripts/hawerz-invoice-sheets.gs into Extensions → Apps Script,
+          This URL is only for {webhookClient.label}. Paste
+          scripts/hawerz-invoice-sheets.gs into that workbook’s Apps Script,
           then Deploy → Manage deployments → ✎ → New version (needed for the
-          logo). Keep the same webhook URL.
+          logo). Switch payer to edit the other client’s webhook.
         </span>
       </label>
 
@@ -1031,8 +1072,9 @@ export function EventInvoice({
         <p className="text-xs text-[var(--muted)]">{sheetMsg}</p>
       ) : !webhook.trim() ? (
         <p className="text-xs text-[var(--muted)]">
-          Paste your Apps Script webhook URL in the field above (or Settings →
-          Google Sheets webhook), then tap Add tab to Google Sheet.
+          Paste {webhookClient.label}’s Apps Script webhook URL in the field
+          above (or Settings → {webhookClient.label} webhook), then tap Add tab
+          to Google Sheet.
         </p>
       ) : null}
 

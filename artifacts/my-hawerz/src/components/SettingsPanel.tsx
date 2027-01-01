@@ -3,8 +3,11 @@ import type { AppSettings } from "@/lib/storage";
 import { cursorAuthorizeUrl } from "@/lib/cloudSync";
 import {
   invoiceFromNeedsSeed,
+  isRobbinsInvoiceClient,
   removeInvoiceClient,
+  sheetsWebhookForClient,
   upsertInvoiceClient,
+  withClientSheetsWebhook,
   withDefaultInvoiceFrom,
 } from "@/lib/invoiceClients";
 import {
@@ -116,7 +119,8 @@ export function SettingsPanel({
         </p>
         <p className="text-[11px] leading-snug text-[var(--muted)]">
           Your header fields, saved clients (choose one → BILL TO fills in),
-          and the Google Sheets webhook so every invoice lands as a new tab.
+          and a Google Sheets webhook per client so each invoice lands as a
+          new tab in that client’s workbook.
         </p>
         <div className="grid grid-cols-2 gap-2">
           <label className="block space-y-1 text-xs">
@@ -379,24 +383,52 @@ export function SettingsPanel({
             </button>
           </div>
         </div>
-        <label className="block space-y-1 text-xs">
-          <span className="text-[var(--muted)]">Google Sheets webhook</span>
-          <input
-            type="url"
-            value={settings.invoiceSheetsWebhook}
-            onChange={(e) =>
-              onChange({ invoiceSheetsWebhook: e.target.value.trim() })
-            }
-            placeholder="https://script.google.com/macros/s/…/exec"
-            className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
-          />
+        <div className="space-y-3">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+            Google Sheets webhooks
+          </p>
+          <p className="text-[11px] leading-snug text-[var(--muted)]">
+            Paste a separate Apps Script /exec URL for each client. Acolad
+            needs its own workbook webhook. Tony Robbins keeps the previous
+            webhook until you paste a new URL.
+          </p>
+          {(settings.invoiceClients || []).map((client) => (
+            <label key={client.id} className="block space-y-1 text-xs">
+              <span className="text-[var(--muted)]">
+                {client.label} webhook
+              </span>
+              <input
+                type="url"
+                value={sheetsWebhookForClient(
+                  client,
+                  settings.invoiceSheetsWebhook,
+                )}
+                onChange={(e) => {
+                  const url = e.target.value.trim();
+                  onChange({
+                    invoiceClients: withClientSheetsWebhook(
+                      settings.invoiceClients || [],
+                      client.id,
+                      url,
+                    ),
+                    ...(isRobbinsInvoiceClient(client)
+                      ? { invoiceSheetsWebhook: url }
+                      : {}),
+                  });
+                }}
+                placeholder="https://script.google.com/macros/s/…/exec"
+                aria-label={`${client.label} Google Sheets webhook`}
+                className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+              />
+            </label>
+          ))}
           <span className="block text-[10px] leading-snug text-[var(--muted)]">
-            In your invoice spreadsheet: Extensions → Apps Script → paste
-            scripts/hawerz-invoice-sheets.gs → deploy as web app → paste the
-            URL here. Redeploy after script updates so the Michail Gurov logo
-            appears on new tabs. Each export adds a new tab in that workbook.
+            In each invoice spreadsheet: Extensions → Apps Script → paste
+            scripts/hawerz-invoice-sheets.gs → deploy as web app → paste that
+            workbook’s URL on the matching client. Redeploy after script
+            updates so the Michail Gurov logo appears on new tabs.
           </span>
-        </label>
+        </div>
       </div>
 
       <div className="space-y-3 border-t border-[var(--line)] pt-4">

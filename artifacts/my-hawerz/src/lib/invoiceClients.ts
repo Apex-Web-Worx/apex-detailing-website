@@ -20,6 +20,11 @@ export type InvoiceClient = {
   billTo: string;
   /** Optional per-client day rates; Robbins always has the template schedule. */
   rates?: InvoiceRateSchedule;
+  /**
+   * Apps Script web-app URL for this client's invoice workbook.
+   * Empty on Tony Robbins falls back to settings.invoiceSheetsWebhook.
+   */
+  sheetsWebhook?: string;
 };
 
 /** Stable built-in client from Michail’s Robbins Research invoice template. */
@@ -72,16 +77,82 @@ export function normalizeRateSchedule(
   return { travel, under10, over10, over14 };
 }
 
-/** Robbins (and any Tony Robbins label) always keep the template rates. */
-export function withClientRates(client: InvoiceClient): InvoiceClient {
-  const isRobbins =
+export function normalizeSheetsWebhook(raw: unknown): string {
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
+export function isRobbinsInvoiceClient(
+  client: Pick<InvoiceClient, "id" | "label" | "billTo">,
+): boolean {
+  return (
     client.id === ROBBINS_CLIENT_ID ||
     /tony robbins/i.test(client.label) ||
-    /robbins research/i.test(client.billTo);
+    /robbins research/i.test(client.billTo) ||
+    /robbins/i.test(client.label)
+  );
+}
+
+/**
+ * Webhook used for Add tab. Acolad never inherits the legacy Tony URL.
+ * Tony Robbins / existing installs keep invoiceSheetsWebhook until a
+ * per-client URL is pasted.
+ */
+export function sheetsWebhookForClient(
+  client: Pick<InvoiceClient, "id" | "label" | "billTo" | "sheetsWebhook"> | null | undefined,
+  legacyWebhook: string | undefined,
+): string {
+  const own = normalizeSheetsWebhook(client?.sheetsWebhook);
+  if (own) return own;
+  if (!client || isRobbinsInvoiceClient(client)) {
+    return normalizeSheetsWebhook(legacyWebhook);
+  }
+  return "";
+}
+
+/** Copy the legacy single webhook onto Tony Robbins when that client has none. */
+export function attachLegacyRobbinsWebhook(
+  clients: InvoiceClient[],
+  legacyWebhook: string | undefined,
+): InvoiceClient[] {
+  const legacy = normalizeSheetsWebhook(legacyWebhook);
+  if (!legacy) return clients;
+  return clients.map((c) => {
+    if (!isRobbinsInvoiceClient(c)) return c;
+    if (normalizeSheetsWebhook(c.sheetsWebhook)) return c;
+    return { ...c, sheetsWebhook: legacy };
+  });
+}
+
+export function withClientSheetsWebhook(
+  clients: InvoiceClient[],
+  clientId: string,
+  webhook: string,
+): InvoiceClient[] {
+  const id = clientId.trim();
+  const nextHook = normalizeSheetsWebhook(webhook);
+  return clients.map((c) => {
+    if (c.id !== id) return c;
+    if (!nextHook) {
+      const { sheetsWebhook: _drop, ...rest } = c;
+      return rest;
+    }
+    return { ...c, sheetsWebhook: nextHook };
+  });
+}
+
+/** Robbins (and any Tony Robbins label) always keep the template rates. */
+export function withClientRates(client: InvoiceClient): InvoiceClient {
+  const isRobbins = isRobbinsInvoiceClient(client);
   const rates =
     normalizeRateSchedule(client.rates) ||
     (isRobbins ? { ...ROBBINS_RATE_SCHEDULE } : undefined);
-  return rates ? { ...client, rates } : { ...client, rates: undefined };
+  const sheetsWebhook = normalizeSheetsWebhook(client.sheetsWebhook);
+  const next: InvoiceClient = rates
+    ? { ...client, rates }
+    : { ...client, rates: undefined };
+  if (sheetsWebhook) next.sheetsWebhook = sheetsWebhook;
+  else delete next.sheetsWebhook;
+  return next;
 }
 
 /**
@@ -155,11 +226,13 @@ export function normalizeInvoiceClient(raw: unknown): InvoiceClient | null {
   const label = typeof o.label === "string" ? o.label.trim() : "";
   const billTo = typeof o.billTo === "string" ? o.billTo.trim() : "";
   if (!id || !label) return null;
+  const sheetsWebhook = normalizeSheetsWebhook(o.sheetsWebhook);
   return withClientRates({
     id,
     label,
     billTo,
     rates: normalizeRateSchedule(o.rates),
+    ...(sheetsWebhook ? { sheetsWebhook } : {}),
   });
 }
 
@@ -252,16 +325,28 @@ export function mergeInvoiceClients(
       (c.billTo.length > prev.billTo.length) ||
       (c.billTo.length === prev.billTo.length && c.label.length >= prev.label.length);
     const merged = preferLocal ? { ...prev, ...c } : { ...c, ...prev };
+    const localHook = normalizeSheetsWebhook(c.sheetsWebhook);
+    const cloudHook = normalizeSheetsWebhook(prev.sheetsWebhook);
+    const sheetsWebhook = preferLocal
+      ? localHook || cloudHook
+      : cloudHook || localHook;
     map.set(c.id, {
       ...merged,
       rates:
         normalizeRateSchedule(c.rates) ||
         normalizeRateSchedule(prev.rates) ||
         merged.rates,
+      ...(sheetsWebhook ? { sheetsWebhook } : {}),
     });
   }
   return [...map.values()]
-    .map(withClientRates)
+    .map((c) => {
+      const next = withClientRates(c);
+      if (!normalizeSheetsWebhook(next.sheetsWebhook)) {
+        delete next.sheetsWebhook;
+      }
+      return next;
+    })
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
@@ -272,6 +357,7 @@ export function upsertInvoiceClient(
     label: string;
     billTo: string;
     rates?: InvoiceRateSchedule;
+    sheetsWebhook?: string;
   },
 ): { clients: InvoiceClient[]; client: InvoiceClient } {
   const label = patch.label.trim();
@@ -281,6 +367,10 @@ export function upsertInvoiceClient(
   }
   const id = patch.id?.trim() || newInvoiceClientId();
   const existing = clients.find((c) => c.id === id);
+  const sheetsWebhook =
+    patch.sheetsWebhook !== undefined
+      ? normalizeSheetsWebhook(patch.sheetsWebhook)
+      : normalizeSheetsWebhook(existing?.sheetsWebhook);
   const client = withClientRates({
     id,
     label,
@@ -288,6 +378,7 @@ export function upsertInvoiceClient(
     rates:
       normalizeRateSchedule(patch.rates) ||
       normalizeRateSchedule(existing?.rates),
+    ...(sheetsWebhook ? { sheetsWebhook } : {}),
   });
   const without = clients.filter((c) => c.id !== id);
   // Also replace by same label (case-insensitive) so Save updates Tony Robbins.

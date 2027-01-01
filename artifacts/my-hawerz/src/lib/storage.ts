@@ -2,6 +2,7 @@ import type { Workplace } from "./geo";
 import { makeDays, newDayId, type EventDay, type HourEvent } from "./hours";
 import {
   DEFAULT_INVOICE_FROM,
+  attachLegacyRobbinsWebhook,
   normalizeInvoiceClients,
   ACOLAD_INVOICE_CLIENT,
   ROBBINS_CLIENT_ID,
@@ -74,8 +75,8 @@ export type AppSettings = {
   /** Next invoice number to stamp on export. */
   invoiceNextNumber: number;
   /**
-   * Deployed Apps Script web-app URL bound to your invoice workbook.
-   * hawerz POSTs a new tab payload here (one spreadsheet, one tab per invoice).
+   * Legacy single Apps Script webhook. Still used as the Tony Robbins
+   * fallback when that client has no per-client sheetsWebhook yet.
    */
   invoiceSheetsWebhook: string;
   /** Letterhead: modern cream (default) or dark MG mark. */
@@ -681,11 +682,18 @@ export function normalizeStatePayload(parsed: {
             typeof rawSettings.invoiceBillTo === "string"
               ? rawSettings.invoiceBillTo
               : "";
-          const clients = seedClientsFromLegacy({
-            clients: normalizeInvoiceClients(rawSettings.invoiceClients),
-            label,
-            billTo,
-          });
+          const legacyHook =
+            typeof rawSettings.invoiceSheetsWebhook === "string"
+              ? rawSettings.invoiceSheetsWebhook.trim()
+              : "";
+          const clients = attachLegacyRobbinsWebhook(
+            seedClientsFromLegacy({
+              clients: normalizeInvoiceClients(rawSettings.invoiceClients),
+              label,
+              billTo,
+            }),
+            legacyHook,
+          );
           const activeRaw =
             typeof rawSettings.invoiceActiveClientId === "string"
               ? rawSettings.invoiceActiveClientId.trim()
