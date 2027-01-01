@@ -23,6 +23,7 @@ import {
   eventPhase,
   liveClockTarget,
   makeDays,
+  makeDaysFromDates,
   makeDaysFromRange,
   newEventId,
   sumSplits,
@@ -525,24 +526,36 @@ export function useTonyHours() {
     });
   }, []);
 
-  const setEventDateRange = useCallback(
-    (eventId: string, startIso: string, endIso: string) => {
+  const applyEventDays = useCallback(
+    (
+      eventId: string,
+      days: ReturnType<typeof makeDaysFromRange>,
+      rangeStart: string,
+      rangeEnd: string,
+      message: string,
+    ) => {
       const prev = stateRef.current;
       const event = prev.events.find((e) => e.id === eventId);
       if (!event) return;
-      const days = makeDaysFromRange(startIso, endIso, event.days);
       const activeDayId =
         days.find((d) => d.id === event.activeDayId)?.id ??
         days[0]?.id ??
         null;
+      const kept = new Set(days.map((d) => d.id));
+      const droppedAt = new Date().toISOString();
+      const deletedDayIds = { ...(event.deletedDayIds || {}) };
+      for (const day of event.days) {
+        if (!kept.has(day.id)) deletedDayIds[day.id] = droppedAt;
+      }
 
       let nextEvent: HourEvent = {
         ...event,
         days,
-        rangeStart: startIso,
-        rangeEnd: endIso,
+        rangeStart,
+        rangeEnd,
         activeDayId,
-        metaAt: new Date().toISOString(),
+        deletedDayIds,
+        metaAt: droppedAt,
       };
 
       let opened = false;
@@ -560,24 +573,20 @@ export function useTonyHours() {
           placeholderSyncedAt: new Date().toISOString(),
         };
         setMessage(
-          `Built ${days.length} day${days.length === 1 ? "" : "s"} — planned calendar block added (no times). When each day finishes, hours are added.`,
+          `${message} — planned calendar block added (no times). When each day finishes, hours are added.`,
         );
       } else if (prev.settings.autoAddToCalendar && phoneSafe) {
         setMessage(
-          `Built ${days.length} day${days.length === 1 ? "" : "s"} — on phone, use Add to calendar on each finished day (keeps hawerz open)`,
+          `${message} — on phone, use Add to calendar on each finished day (keeps hawerz open)`,
         );
       } else if (prev.settings.autoAddToCalendar) {
         setPendingCalendar(null);
-        setMessage(
-          `Built ${days.length} day${days.length === 1 ? "" : "s"} — allow popups to add the planned calendar block`,
-        );
+        setMessage(`${message} — allow popups to add the planned calendar block`);
       } else {
-        setMessage(
-          `Built ${days.length} day${days.length === 1 ? "" : "s"} from ${startIso} → ${endIso}`,
-        );
+        setMessage(message);
       }
 
-      setState({
+      const next = {
         ...prev,
         events: prev.events.map((e) => (e.id === eventId ? nextEvent : e)),
         activeDayId:
@@ -586,9 +595,52 @@ export function useTonyHours() {
           !days.some((d) => d.id === prev.activeDayId)
             ? null
             : prev.activeDayId,
-      });
+      };
+      stateRef.current = next;
+      setState(next);
+      saveState(next);
+      saveBackupState(next);
     },
     [],
+  );
+
+  const setEventDateRange = useCallback(
+    (eventId: string, startIso: string, endIso: string) => {
+      const event = stateRef.current.events.find((e) => e.id === eventId);
+      if (!event) return;
+      const days = makeDaysFromRange(startIso, endIso, event.days);
+      applyEventDays(
+        eventId,
+        days,
+        startIso,
+        endIso,
+        `Built ${days.length} day${days.length === 1 ? "" : "s"} from ${startIso} → ${endIso}`,
+      );
+    },
+    [applyEventDays],
+  );
+
+  const setEventPickedDays = useCallback(
+    (eventId: string, dates: string[]) => {
+      const event = stateRef.current.events.find((e) => e.id === eventId);
+      if (!event) return;
+      const days = makeDaysFromDates(dates, event.days);
+      const sorted = days
+        .map((d) => d.calendarDate)
+        .filter((d): d is string => Boolean(d))
+        .sort();
+      const startIso = sorted[0];
+      const endIso = sorted[sorted.length - 1];
+      if (!startIso || !endIso) return;
+      applyEventDays(
+        eventId,
+        days,
+        startIso,
+        endIso,
+        `Built ${days.length} selected day${days.length === 1 ? "" : "s"}`,
+      );
+    },
+    [applyEventDays],
   );
 
   const renameDay = useCallback(
@@ -703,6 +755,32 @@ export function useTonyHours() {
       stateRef.current = next;
       setState(next);
       // Immediate push so phone↔desktop tags do not wait on debounce / poll.
+      void flushCloudNow();
+    },
+    [flushCloudNow],
+  );
+
+  const setDayBilling = useCallback(
+    (
+      eventId: string,
+      dayId: string,
+      patch: { workType?: "virtual" | "onsite"; payer?: "acolad" | "tony" },
+    ) => {
+      const prev = stateRef.current;
+      const next = {
+        ...prev,
+        events: prev.events.map((e) =>
+          e.id === eventId
+            ? patchDay(e, dayId, {
+                ...patch,
+                ...(patch.workType === "virtual" ? { payer: "acolad" } : {}),
+                labelsAt: new Date().toISOString(),
+              })
+            : e,
+        ),
+      };
+      stateRef.current = next;
+      setState(next);
       void flushCloudNow();
     },
     [flushCloudNow],
@@ -2321,9 +2399,11 @@ export function useTonyHours() {
     createEvent,
     setEventDayCount,
     setEventDateRange,
+    setEventPickedDays,
     renameDay,
     deleteDay,
     setDayTravel,
+    setDayBilling,
     setDayInvoiceRate,
     setEventInvoiceExpenses,
     selectDay,

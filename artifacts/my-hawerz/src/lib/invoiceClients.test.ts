@@ -21,12 +21,13 @@ describe("invoiceClients", () => {
       label: "",
       billTo: "",
     });
-    assert.equal(clients.length, 1);
-    assert.equal(clients[0]?.id, ROBBINS_CLIENT_ID);
-    assert.equal(clients[0]?.label, "Tony Robbins");
-    assert.match(clients[0]?.billTo || "", /Robbins Research International/);
-    assert.match(clients[0]?.billTo || "", /9051 Mira Mesa Blvd/);
-    assert.deepEqual(clients[0]?.rates, ROBBINS_RATE_SCHEDULE);
+    const robbins = clients.find((c) => c.id === ROBBINS_CLIENT_ID);
+    assert.equal(clients.length, 2);
+    assert.equal(robbins?.label, "Tony Robbins");
+    assert.match(robbins?.billTo || "", /Robbins Research International/);
+    assert.match(robbins?.billTo || "", /9051 Mira Mesa Blvd/);
+    assert.deepEqual(robbins?.rates, ROBBINS_RATE_SCHEDULE);
+    assert.equal(clients.some((c) => /acolad/i.test(c.label)), true);
   });
 
   it("keeps Tony Robbins rate schedule on the built-in client", () => {
@@ -42,8 +43,8 @@ describe("invoiceClients", () => {
       label: "Tony Robbins",
       billTo: ROBBINS_INVOICE_CLIENT.billTo,
     });
-    assert.equal(clients.length, 1);
-    assert.equal(clients[0]?.id, ROBBINS_CLIENT_ID);
+    assert.equal(clients.some((c) => c.id === ROBBINS_CLIENT_ID), true);
+    assert.equal(clients.some((c) => /acolad/i.test(c.label)), true);
   });
 
   it("upserts by label and select fills fields", () => {

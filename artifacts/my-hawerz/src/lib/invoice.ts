@@ -1,9 +1,13 @@
 /** Build client invoices matching the hawerz day-rate table layout. */
 import {
+  dayBillsToPayer,
   daySplit,
+  dayWorkType,
+  type DayPayer,
   type EventDay,
   type HourEvent,
 } from "./hours";
+import { estimateVirtualDayEarnings } from "./virtualRates";
 import {
   DEFAULT_INVOICE_LOGO_STYLE,
   invoiceLogoAssets,
@@ -219,7 +223,40 @@ export function estimateEventEarnings(
   return { total: doc.grandTotal, currency: doc.currency };
 }
 
-/** Approx $ for one day — travel flat rate, or hour-tier / per-day override. */
+/** True when this day would add a travel or work line for its payer. */
+export function dayHasInvoiceWork(
+  day: EventDay,
+  rates: InvoiceRates,
+  opts: { now?: Date; timeZone?: string | null } = {},
+): boolean {
+  const now = opts.now ?? new Date();
+  if (dayWorkType(day) === "virtual") {
+    if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
+      return Boolean(day.startedAt);
+    }
+    return estimateVirtualDayEarnings(day, { now, timeZone: opts.timeZone }) > 0;
+  }
+  if (day.flyIn || day.flyOut) {
+    return Math.max(0, Number(rates.travelRate) || 0) > 0;
+  }
+  return dayWorkMs(day, now, opts.timeZone) > 0;
+}
+
+/** Payers that have at least one billable selected day. */
+export function billableInvoicePayers(
+  event: HourEvent,
+  rates: InvoiceRates,
+  opts: { now?: Date; timeZone?: string | null } = {},
+): DayPayer[] {
+  const found = new Set<DayPayer>();
+  for (const day of event.days || []) {
+    if (!dayHasInvoiceWork(day, rates, opts)) continue;
+    found.add(dayBillsToPayer(day, "acolad") ? "acolad" : "tony");
+  }
+  return (["acolad", "tony"] as const).filter((p) => found.has(p));
+}
+
+/** Approx $ for one day — virtual card, travel flat rate, or hour-tier / override. */
 export function estimateDayEarnings(
   day: EventDay,
   rates: InvoiceRates,
@@ -228,9 +265,15 @@ export function estimateDayEarnings(
     timeZone?: string | null;
   } = {},
 ): number {
+  const now = opts.now ?? new Date();
+  if (dayWorkType(day) === "virtual") {
+    if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
+      return day.startedAt ? day.invoiceRate : 0;
+    }
+    return estimateVirtualDayEarnings(day, { now, timeZone: opts.timeZone });
+  }
   const travelRate = Math.max(0, Number(rates.travelRate) || 0);
   if (day.flyIn || day.flyOut) return travelRate;
-  const now = opts.now ?? new Date();
   const ms = dayWorkMs(day, now, opts.timeZone);
   if (ms <= 0) return 0;
   if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
@@ -266,6 +309,8 @@ export function buildInvoiceDoc(
     now?: Date;
     timeZone?: string | null;
     expenses?: InvoiceExpense[];
+    /** When set, keep only days that bill to this payer. */
+    payer?: DayPayer;
   } = {},
 ): InvoiceDoc {
   const now = opts.now ?? new Date();
@@ -274,13 +319,17 @@ export function buildInvoiceDoc(
   const travelRate = Math.max(0, Number(rates.travelRate) || 0);
   const lines: InvoiceLine[] = [];
 
-  const days = [...(event.days || [])].sort((a, b) => {
-    const ak = a.calendarDate || a.startedAt || "";
-    const bk = b.calendarDate || b.startedAt || "";
-    return ak.localeCompare(bk);
-  });
+  const days = [...(event.days || [])]
+    .filter((d) => (opts.payer ? dayBillsToPayer(d, opts.payer) : true))
+    .sort((a, b) => {
+      const ak = a.calendarDate || a.startedAt || "";
+      const bk = b.calendarDate || b.startedAt || "";
+      return ak.localeCompare(bk);
+    });
 
-  const travelDays = days.filter((d) => d.flyIn || d.flyOut);
+  const travelDays = days.filter(
+    (d) => dayWorkType(d) !== "virtual" && (d.flyIn || d.flyOut),
+  );
   if (travelDays.length > 0 && travelRate > 0) {
     const labels = travelDays.map((d) =>
       monthDayLabel(d.calendarDate, d.startedAt),
@@ -297,9 +346,31 @@ export function buildInvoiceDoc(
   }
 
   for (const day of days) {
+    const ms = dayWorkMs(day, now, tz);
+    if (dayWorkType(day) === "virtual") {
+      const virtualPay =
+        typeof day.invoiceRate === "number" && day.invoiceRate >= 0
+          ? day.startedAt
+            ? day.invoiceRate
+            : 0
+          : estimateVirtualDayEarnings(day, { now, timeZone: tz });
+      if (virtualPay <= 0) continue;
+      lines.push({
+        id: `work_${day.id}`,
+        dateLabel: monthDayLabel(day.calendarDate, day.startedAt),
+        description:
+          ms > 0
+            ? `Virtual · ${formatInvoiceDuration(ms)}`
+            : "Virtual",
+        hoursLabel: "",
+        rate: virtualPay,
+        total: virtualPay,
+        kind: "work",
+      });
+      continue;
+    }
     // Travel days are billed as the flat travel row (sample layout).
     if (day.flyIn || day.flyOut) continue;
-    const ms = dayWorkMs(day, now, tz);
     if (ms <= 0) continue;
     const rate =
       typeof day.invoiceRate === "number" && day.invoiceRate >= 0
