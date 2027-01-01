@@ -1,6 +1,7 @@
 /** Merge local + cloud tracker state so phone and desktop keep all hours/days. */
 import {
   dayPhase,
+  healEventTypes,
   normalizeBillingChoices,
   normalizeExtraClocks,
   type EventDay,
@@ -429,10 +430,15 @@ function pickEventTypes(local: HourEvent, cloud: HourEvent): Pick<
   const lm = eventTypesMs(local);
   const cm = eventTypesMs(cloud);
   const from = (src: HourEvent, other: HourEvent) => {
-    const types = normalizeBillingChoices(src.eventTypes);
-    const fallback = normalizeBillingChoices(other.eventTypes);
+    const types = healEventTypes(
+      [
+        ...normalizeBillingChoices(src.eventTypes),
+        ...normalizeBillingChoices(other.eventTypes),
+      ],
+      [...(src.days ?? []), ...(other.days ?? [])],
+    );
     return {
-      eventTypes: types.length > 0 ? types : fallback.length > 0 ? fallback : null,
+      eventTypes: types,
       eventTypesAt: src.eventTypesAt || other.eventTypesAt || null,
     };
   };

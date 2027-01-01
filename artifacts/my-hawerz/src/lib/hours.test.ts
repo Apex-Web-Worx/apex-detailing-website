@@ -11,6 +11,7 @@ import {
   dayInvoicePayer,
   dayWorkType,
   eventBillingChoices,
+  healEventTypes,
   toggleBillingChoice,
   dueHourAlerts,
   formatDuration,
@@ -2333,5 +2334,50 @@ describe("day billing chooser", () => {
     const asVirtual = { ...day, ...dayChoicesPatch(day, ["virtual"]) };
     assert.equal(dayBillingSlices(asVirtual)[0]?.choice, "virtual");
     assert.equal(asVirtual.startedAt, day.startedAt);
+  });
+
+  it("unions saved single eventTypes with multi-type days from pre-publish events", () => {
+    const legacyDay = {
+      id: "legacy",
+      name: "Day 1",
+      workType: "onsite" as const,
+      payer: "tony" as const,
+      billingChoices: ["onsite-t", "virtual"] as const,
+      extraClocks: [
+        { choice: "virtual" as const, startedAt: null, endedAt: null },
+      ],
+      startedAt: null,
+      endedAt: null,
+      source: "manual" as const,
+    };
+  const event = {
+      eventTypes: ["onsite-t"] as const,
+      days: [legacyDay],
+    };
+    assert.deepEqual(eventBillingChoices(event), ["onsite-t", "virtual"]);
+    assert.deepEqual(healEventTypes(["onsite-t"], [legacyDay]), [
+      "onsite-t",
+      "virtual",
+    ]);
+  });
+
+  it("keeps both day types when legacy workType disagrees with billingChoices", () => {
+    const day = {
+      id: "d1",
+      name: "Day 1",
+      workType: "virtual" as const,
+      payer: "acolad" as const,
+      billingChoices: null,
+      source: "manual" as const,
+      startedAt: null,
+      endedAt: null,
+    };
+    assert.deepEqual(dayBillingChoices(day), ["virtual"]);
+    const toggled = dayChoicesPatch(
+      day,
+      toggleBillingChoice(dayBillingChoices(day), "onsite-t"),
+    );
+    assert.deepEqual(toggled.billingChoices, ["onsite-t", "virtual"]);
+    assert.equal(toggled.workType, "virtual");
   });
 });

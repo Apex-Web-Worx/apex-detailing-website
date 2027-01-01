@@ -1,5 +1,6 @@
 import type { Workplace } from "./geo";
 import {
+  healEventTypes,
   makeDays,
   newDayId,
   normalizeBillingChoices,
@@ -582,10 +583,7 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
         : null,
     metaAt: typeof raw.metaAt === "string" ? raw.metaAt : null,
     deletedDayIds,
-    eventTypes: (() => {
-      const types = normalizeBillingChoices(raw.eventTypes);
-      return types.length > 0 ? types : null;
-    })(),
+    eventTypes: healEventTypes(raw.eventTypes, days),
     eventTypesAt: typeof raw.eventTypesAt === "string" ? raw.eventTypesAt : null,
   };
 }

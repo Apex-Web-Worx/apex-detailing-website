@@ -19,6 +19,7 @@ import {
   anyDayRunning,
   autoStopDeadlineMs,
   dayBillingChoice,
+  dayBillingChoices,
   dayChoicesPatch,
   dayPhase,
   dueHourAlerts,
@@ -802,19 +803,38 @@ export function useTonyHours() {
       if (!event || !day) return;
       const nextChoices = normalizeBillingChoices(choices);
       if (nextChoices.length === 0) return;
+      const stamp = new Date().toISOString();
+      const expandedEventTypes = normalizeBillingChoices([
+        ...eventBillingChoices(event),
+        ...nextChoices,
+      ]);
       const next = {
         ...prev,
-        events: prev.events.map((e) =>
-          e.id === eventId
-            ? patchDay(e, dayId, {
-                ...dayChoicesPatch(day, nextChoices),
-                labelsAt: new Date().toISOString(),
-              })
-            : e,
-        ),
+        events: prev.events.map((e) => {
+          if (e.id !== eventId) return e;
+          const days = e.days.map((d) =>
+            d.id === dayId
+              ? {
+                  ...d,
+                  ...dayChoicesPatch(day, nextChoices),
+                  labelsAt: stamp,
+                }
+              : d,
+          );
+          return {
+            ...e,
+            days,
+            eventTypes:
+              expandedEventTypes.length > 0 ? expandedEventTypes : e.eventTypes,
+            eventTypesAt: stamp,
+          };
+        }),
       };
       stateRef.current = next;
       setState(next);
+      saveState(next);
+      saveBackupState(next);
+      suppressPullUntilRef.current = Date.now() + 5_000;
       void flushCloudNow();
     },
     [flushCloudNow],
@@ -879,11 +899,19 @@ export function useTonyHours() {
           };
         }
         if (nextTypes.length > 1 && !clocked) {
-          const current = dayBillingChoice(day);
-          if (!nextTypes.includes(current)) {
+          const current = dayBillingChoices(day);
+          const allowed = current.filter((choice) => nextTypes.includes(choice));
+          if (allowed.length === 0) {
             return {
               ...day,
               ...dayChoicesPatch(day, [nextTypes[0]!]),
+              labelsAt: stamp,
+            };
+          }
+          if (allowed.length < current.length) {
+            return {
+              ...day,
+              ...dayChoicesPatch(day, allowed),
               labelsAt: stamp,
             };
           }
