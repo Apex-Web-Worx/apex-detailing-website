@@ -185,4 +185,14 @@ export async function ensureInvoiceTables(): Promise<void> {
     VALUES (1)
     ON CONFLICT (id) DO NOTHING
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS site_assets (
+      key text PRIMARY KEY,
+      mime text NOT NULL DEFAULT 'image/png',
+      data bytea NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  const { ensureInvoiceLogosInDb } = await import("./invoice-logo");
+  await ensureInvoiceLogosInDb();
 }

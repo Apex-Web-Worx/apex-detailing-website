@@ -14,8 +14,8 @@ import {
   postSheetsWebhook,
   readSheetsResult,
 } from "../lib/invoice-sheets";
-import { invoiceLogoBase64, loadInvoiceLogoPng } from "../lib/invoice-logo";
-import { formatInvoiceHtml } from "../lib/invoice-html";
+import { loadStoredInvoiceLogos } from "../lib/invoice-logo";
+import { formatInvoiceHtml, invoiceClientName } from "../lib/invoice-html";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -217,14 +217,26 @@ router.patch("/admin/invoice-clients/:id", requireAdmin, async (req, res) => {
     res.status(404).json({ message: "Client not found." });
     return;
   }
+  const nextLabel =
+    typeof body.label === "string" && body.label.trim()
+      ? body.label.trim().slice(0, 120)
+      : existing.label;
+  let nextBillTo =
+    typeof body.billTo === "string" ? body.billTo.trim().slice(0, 800) : existing.billTo;
+  const oldFirst = existing.billTo.split(/\r?\n/)[0]?.trim() || "";
+  if (
+    nextLabel !== existing.label &&
+    (typeof body.billTo !== "string" || nextBillTo === existing.billTo) &&
+    (oldFirst === existing.label || !nextBillTo)
+  ) {
+    const rest = nextBillTo.split(/\r?\n/).slice(1);
+    nextBillTo = [nextLabel, ...rest].join("\n").trim();
+  }
   const [updated] = await db
     .update(invoiceClientsTable)
     .set({
-      label:
-        typeof body.label === "string" && body.label.trim()
-          ? body.label.trim().slice(0, 120)
-          : existing.label,
-      billTo: typeof body.billTo === "string" ? body.billTo.trim().slice(0, 800) : existing.billTo,
+      label: nextLabel,
+      billTo: nextBillTo,
       phone: typeof body.phone === "string" ? body.phone.trim().slice(0, 40) : existing.phone,
       email: typeof body.email === "string" ? body.email.trim().slice(0, 160) : existing.email,
       notes: typeof body.notes === "string" ? body.notes.trim().slice(0, 800) : existing.notes,
@@ -316,7 +328,7 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
     phone: settings.phone,
     taxId: settings.taxId,
     accountInfo: settings.accountInfo,
-    billTo: client.billTo || client.label,
+    billTo: clientBillTo(client.label, client.billTo),
     clientLabel: client.label,
     invoiceNo,
     invoiceDate,
@@ -331,24 +343,8 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
     grandTotalCents: lines.reduce((n, l) => n + l.rateCents, 0),
   };
 
-  const xlsx = buildInvoiceXlsx({
-    fromName: snapshot.fromName,
-    fromAddress: snapshot.fromAddress,
-    phone: snapshot.phone,
-    taxId: snapshot.taxId,
-    accountInfo: snapshot.accountInfo,
-    billTo: snapshot.billTo,
-    invoiceNo: snapshot.invoiceNo,
-    invoiceDate: snapshot.invoiceDate,
-    lines: snapshot.lines.map((l) => ({
-      dateLabel: l.dateLabel,
-      description: l.description,
-      hoursLabel: l.hoursLabel,
-      rate: l.rateCents / 100,
-      total: l.totalCents / 100,
-    })),
-    grandTotal: snapshot.grandTotalCents / 100,
-  }, loadInvoiceLogoPng());
+  const logos = await loadStoredInvoiceLogos();
+  const xlsx = buildInvoiceXlsx(xlsxFromSnapshot(snapshot), logos);
 
   const filename = `apex-invoice-${invoiceNo}-${client.label
     .toLowerCase()
@@ -409,12 +405,14 @@ async function pushInvoiceToSheet(
     return { sheetUrl: null, error: "Webhook must be a Google Apps Script URL." };
   }
   try {
+    const logos = await loadStoredInvoiceLogos();
     const payload = {
       tabName: snapshot.sheetTabName,
       fromName: snapshot.fromName,
       fromAddress: snapshot.fromAddress.split(/\r?\n/).filter(Boolean),
       phone: snapshot.phone,
       taxId: snapshot.taxId,
+      clientLabel: invoiceClientName(snapshot),
       billTo: snapshot.billTo.split(/\r?\n/).filter(Boolean),
       invoiceNo: snapshot.invoiceNo,
       invoiceDate: snapshot.invoiceDate,
@@ -422,7 +420,9 @@ async function pushInvoiceToSheet(
       accountInfo: snapshot.accountInfo,
       currency: "USD",
       grandTotal: snapshot.grandTotalCents / 100,
-      logoPngBase64: invoiceLogoBase64(),
+      logoPngBase64: logos.apex?.toString("base64") || "",
+      cerakoteLogoBase64: logos.cerakote?.toString("base64") || "",
+      proTeamLogoBase64: logos.proTeam?.toString("base64") || "",
       lines: snapshot.lines.map((l) => ({
         dateLabel: l.dateLabel,
         description: l.description,
@@ -471,6 +471,11 @@ router.post("/admin/invoices/:id/sheet", requireAdmin, async (req, res) => {
 router.get("/admin/invoice-script", requireAdmin, async (_req, res) => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    path.resolve(here, "../../scripts/apex-invoice-sheets.gs"),
+    path.resolve(here, "../scripts/apex-invoice-sheets.gs"),
+    path.resolve(here, "../../../api-server/scripts/apex-invoice-sheets.gs"),
+    path.resolve(process.cwd(), "artifacts/api-server/scripts/apex-invoice-sheets.gs"),
+    path.resolve(process.cwd(), "scripts/apex-invoice-sheets.gs"),
     path.resolve(here, "../../../my-hawerz/scripts/hawerz-invoice-sheets.gs"),
     path.resolve(process.cwd(), "artifacts/my-hawerz/scripts/hawerz-invoice-sheets.gs"),
     path.resolve(process.cwd(), "../my-hawerz/scripts/hawerz-invoice-sheets.gs"),
@@ -500,7 +505,7 @@ router.get("/admin/invoices/:id/preview", requireAdmin, async (req, res) => {
     return;
   }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.send(formatInvoiceHtml(row.snapshot));
+  res.send(formatInvoiceHtml(row.snapshot, await loadStoredInvoiceLogos()));
 });
 
 router.get("/admin/invoices/:id/xlsx", requireAdmin, async (req, res) => {
@@ -515,7 +520,39 @@ router.get("/admin/invoices/:id/xlsx", requireAdmin, async (req, res) => {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   );
   res.setHeader("Content-Disposition", `attachment; filename="${row.filename}"`);
-  res.send(row.xlsx);
+  // Rebuild so older invoices pick up client name and certification logos.
+  const rebuilt = buildInvoiceXlsx(xlsxFromSnapshot(row.snapshot), await loadStoredInvoiceLogos());
+  res.send(rebuilt);
 });
+
+function clientBillTo(label: string, billTo: string): string {
+  const name = label.trim();
+  const block = billTo.trim();
+  if (!block) return name;
+  if (block.toLowerCase().startsWith(name.toLowerCase())) return block;
+  return `${name}\n${block}`;
+}
+
+function xlsxFromSnapshot(snapshot: InvoiceSnapshot) {
+  return {
+    fromName: snapshot.fromName,
+    fromAddress: snapshot.fromAddress,
+    phone: snapshot.phone,
+    taxId: snapshot.taxId,
+    accountInfo: snapshot.accountInfo,
+    billTo: snapshot.billTo,
+    invoiceNo: snapshot.invoiceNo,
+    invoiceDate: snapshot.invoiceDate,
+    clientLabel: invoiceClientName(snapshot),
+    lines: snapshot.lines.map((l) => ({
+      dateLabel: l.dateLabel,
+      description: l.description,
+      hoursLabel: l.hoursLabel,
+      rate: l.rateCents / 100,
+      total: l.totalCents / 100,
+    })),
+    grandTotal: snapshot.grandTotalCents / 100,
+  };
+}
 
 export default router;

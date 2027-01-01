@@ -27,7 +27,6 @@ type InvoiceRow = {
   invoiceDate: string;
   sheetTabName: string;
   sheetUrl: string | null;
-  sheetTabName?: string;
   grandTotalCents: number;
   filename: string;
   createdAt: string;
@@ -166,7 +165,7 @@ function InvoiceClientList({ token }: { token: string }) {
           <h2 className="text-2xl font-bold">Invoices</h2>
           <p className="text-sm text-[#9CA3AF] mt-1">
             Create a client, add charge lines, then Create invoice. Each invoice is stored as an
-            Excel file with the Apex logo — same layout as hawerz.
+            Excel file with the Apex, Cerakote, and Pro Team logos.
           </p>
         </div>
       </div>
@@ -214,7 +213,7 @@ function InvoiceClientList({ token }: { token: string }) {
         <ol className="text-xs text-[#9CA3AF] list-decimal pl-4 space-y-1">
           <li>Create one Google Sheet for all Apex invoices.</li>
           <li>Open Extensions → Apps Script.</li>
-          <li>Delete the sample code, paste the Apex invoice script, Save.</li>
+          <li>Delete the sample code, paste the latest Apex invoice script, Save. Redeploy if you already had an older copy.</li>
           <li>Deploy → New deployment → Web app. Execute as Me. Who has access: Anyone.</li>
           <li>Copy the Web app URL and paste it below, then Save webhook.</li>
         </ol>
@@ -289,6 +288,10 @@ function InvoiceClientList({ token }: { token: string }) {
 
 function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: number }) {
   const [client, setClient] = useState<Client | null>(null);
+  const [editLabel, setEditLabel] = useState("");
+  const [editBillTo, setEditBillTo] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editEmail, setEditEmail] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [desc, setDesc] = useState("");
@@ -308,6 +311,10 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
       invoices: InvoiceRow[];
     }>(`/api/admin/invoice-clients/${clientId}`, token);
     setClient(data.client);
+    setEditLabel(data.client.label);
+    setEditBillTo(data.client.billTo);
+    setEditPhone(data.client.phone);
+    setEditEmail(data.client.email);
     setLines(data.lines);
     setInvoices(data.invoices);
   }, [clientId, token]);
@@ -317,6 +324,30 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   }, [load]);
 
   const draftTotal = lines.reduce((n, l) => n + l.rateCents, 0);
+
+  const saveClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editLabel.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await adminJson(`/api/admin/invoice-clients/${clientId}`, token, {
+        method: "PATCH",
+        body: JSON.stringify({
+          label: editLabel.trim(),
+          billTo: editBillTo.trim(),
+          phone: editPhone.trim(),
+          email: editEmail.trim(),
+        }),
+      });
+      setNote("Client info saved.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save client");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const addLine = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -461,6 +492,42 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
         <h2 className="text-2xl font-bold">{client.label}</h2>
         <p className="text-sm text-[#9CA3AF] whitespace-pre-wrap mt-1">{client.billTo}</p>
       </div>
+
+      <AdminCard hover={false} className="p-4 space-y-3">
+        <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">Edit client</p>
+        <form onSubmit={saveClient} className="grid grid-cols-1 gap-3">
+          <input
+            className={`${fieldClass} min-h-12`}
+            placeholder="Client name"
+            value={editLabel}
+            onChange={(e) => setEditLabel(e.target.value)}
+            required
+          />
+          <textarea
+            className={`${fieldClass} min-h-20`}
+            placeholder="Bill to"
+            value={editBillTo}
+            onChange={(e) => setEditBillTo(e.target.value)}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              className={`${fieldClass} min-h-12`}
+              placeholder="Phone"
+              value={editPhone}
+              onChange={(e) => setEditPhone(e.target.value)}
+            />
+            <input
+              className={`${fieldClass} min-h-12`}
+              placeholder="Email"
+              value={editEmail}
+              onChange={(e) => setEditEmail(e.target.value)}
+            />
+          </div>
+          <PrimaryButton type="submit" disabled={busy || !editLabel.trim()} className="w-full min-h-12">
+            Save client
+          </PrimaryButton>
+        </form>
+      </AdminCard>
 
       <AdminCard hover={false} className="p-4 space-y-3">
         <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">Add charge line</p>

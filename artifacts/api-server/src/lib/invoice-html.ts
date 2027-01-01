@@ -1,5 +1,6 @@
 import type { InvoiceSnapshot } from "@workspace/db";
-import { invoiceLogoDataUrl } from "./invoice-logo";
+import { logoDataUrl } from "./invoice-logo";
+import type { InvoiceXlsxLogos } from "./invoice-xlsx";
 
 function escapeHtml(s: string): string {
   return s
@@ -15,8 +16,27 @@ function money(cents: number): string {
   );
 }
 
-/** Printable invoice preview with Apex letterhead logo. */
-export function formatInvoiceHtml(doc: InvoiceSnapshot): string {
+export function invoiceClientName(doc: InvoiceSnapshot): string {
+  const labeled = (doc.clientLabel || "").trim();
+  if (labeled) return labeled;
+  return (
+    (doc.billTo || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean) || ""
+  );
+}
+
+function logoImg(src: string, alt: string, className: string): string {
+  if (!src) return "";
+  return `<img class="${className}" src="${src}" alt="${escapeHtml(alt)}" />`;
+}
+
+/** Printable invoice preview with Apex, Cerakote, and Pro Team marks. */
+export function formatInvoiceHtml(
+  doc: InvoiceSnapshot,
+  logos: InvoiceXlsxLogos = {},
+): string {
   const rows = doc.lines
     .map(
       (l) => `<tr>
@@ -42,6 +62,7 @@ export function formatInvoiceHtml(doc: InvoiceSnapshot): string {
     .filter(Boolean)
     .map(escapeHtml)
     .join("<br/>");
+  const clientName = invoiceClientName(doc);
 
   return `<!doctype html>
 <html lang="en">
@@ -50,14 +71,17 @@ export function formatInvoiceHtml(doc: InvoiceSnapshot): string {
   <title>Invoice #${doc.invoiceNo}</title>
   <style>
     body { font-family: Helvetica, Arial, sans-serif; margin: 36px; color: #1a1a1a; background: #fff; }
-    .brand { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
-    .brand img { width: 84px; height: 98px; object-fit: contain; }
+    .brand { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
+    .brand img.apex { width: 84px; height: 98px; object-fit: contain; }
+    .certs { display: flex; gap: 12px; align-items: center; margin-left: auto; }
+    .certs img { height: 64px; width: auto; object-fit: contain; background: #000; }
     .brand .name { font-size: 18px; font-weight: 700; }
     .brand .tag { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: #666; }
     .top { display: flex; justify-content: space-between; gap: 24px; }
     .meta { text-align: center; min-width: 180px; }
     .meta .date { padding: 8px 0; border-top: 1px solid #bbb; border-bottom: 1px solid #bbb; }
     .meta .no { padding: 8px 0; border-bottom: 1px solid #bbb; font-weight: 700; }
+    .client { font-size: 18px; font-weight: 700; margin: 12px 0 4px; }
     h2 { font-size: 13px; letter-spacing: 0.08em; }
     table { border-collapse: collapse; width: 100%; }
     th, td { border: 1px solid #c9c9c9; padding: 8px 10px; font-size: 13px; }
@@ -73,10 +97,14 @@ export function formatInvoiceHtml(doc: InvoiceSnapshot): string {
 </head>
 <body>
   <div class="brand">
-    <img src="${invoiceLogoDataUrl()}" alt="Apex Detailing" />
+    ${logoImg(logoDataUrl(logos.apex), "Apex Detailing", "apex")}
     <div>
       <div class="name">Apex Detailing</div>
       <div class="tag">Invoice</div>
+    </div>
+    <div class="certs">
+      ${logoImg(logoDataUrl(logos.cerakote), "Cerakote", "cerakote")}
+      ${logoImg(logoDataUrl(logos.proTeam), "Cerakote Pro Team", "proteam")}
     </div>
   </div>
   <div class="top">
@@ -86,6 +114,7 @@ export function formatInvoiceHtml(doc: InvoiceSnapshot): string {
       <div class="no">INVOICE NO. ${doc.invoiceNo}</div>
     </div>
   </div>
+  ${clientName ? `<p class="client">CLIENT<br/>${escapeHtml(clientName)}</p>` : ""}
   <p><strong>BILL TO</strong><br/>${billTo}</p>
   <h2>PROJECT DETAILS</h2>
   <table>

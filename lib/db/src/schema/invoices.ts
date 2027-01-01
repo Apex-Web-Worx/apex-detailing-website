@@ -87,6 +87,14 @@ export const invoicesTable = pgTable(
   (table) => [index("invoices_client_id_idx").on(table.clientId)],
 );
 
+/** Website-owned invoice logos (Apex, Cerakote, Pro Team). */
+export const siteAssetsTable = pgTable("site_assets", {
+  key: text("key").primaryKey(),
+  mime: text("mime").notNull().default("image/png"),
+  data: bytea("data").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Shop invoice letterhead + Google Sheets webhook (single row). */
 export const invoiceSettingsTable = pgTable("invoice_settings", {
   id: integer("id").primaryKey().default(1),
