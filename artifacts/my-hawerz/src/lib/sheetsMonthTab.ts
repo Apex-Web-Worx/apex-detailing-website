@@ -91,6 +91,65 @@ export function applyMonthTabExport(
   return { mode: "appended", tab, tabTotal: monthTabTotal(tab.events) };
 }
 
+export const SHEETS_REOPEN_MESSAGE =
+  "Close and reopen hawerz, then tap Add event to month tab again.";
+
+/** User-facing Sheets export error. Never leave invoice_invalid unexplained. */
+export function sheetsExportFailureMessage(opts: {
+  error?: unknown;
+  status?: unknown;
+  hint?: unknown;
+  message?: unknown;
+}): string {
+  const error = typeof opts.error === "string" ? opts.error : "";
+  const hint = typeof opts.hint === "string" ? opts.hint : "";
+  const message = typeof opts.message === "string" ? opts.message : "";
+  const status = opts.status;
+  if (
+    error === "invoice_invalid" ||
+    error === "invoice_stale_client" ||
+    hint === "reopen_hawerz"
+  ) {
+    return SHEETS_REOPEN_MESSAGE;
+  }
+  const upstreamHint =
+    hint === "redeploy_webapp_anyone"
+      ? "Redeploy Apps Script web app with access Anyone (Execute as Me)"
+      : hint === "redeploy_webapp_copy_url"
+        ? "Redeploy the web app and paste the new /exec URL into hawerz"
+        : hint === "check_apps_script_executions"
+          ? message
+            ? `Apps Script error: ${message}`
+            : "Open Apps Script → Executions for the script error"
+          : null;
+  if (error === "webhook_invalid") {
+    return "Webhook must be a Google Apps Script web-app /exec URL";
+  }
+  if (error === "identity_required") {
+    return "Sign in to Cursor first (Settings → Cloud sync)";
+  }
+  if (error === "sheets_upstream") {
+    return (
+      upstreamHint ||
+      `Sheets failed upstream${
+        typeof status === "number" || typeof status === "string"
+          ? ` (HTTP ${status})`
+          : ""
+      } — check Apps Script deploy (Anyone + /exec URL)`
+    );
+  }
+  if (error === "sheets_script_error") {
+    return (
+      upstreamHint ||
+      "Apps Script ran but returned an error — check Executions"
+    );
+  }
+  if (error === "sheets_unreachable") {
+    return "Could not reach Google Sheets bridge";
+  }
+  return `Sheets export failed (${error || status || "unknown"})`;
+}
+
 export function sheetsExportStatusMessage(opts: {
   tabName: string;
   eventName: string;
