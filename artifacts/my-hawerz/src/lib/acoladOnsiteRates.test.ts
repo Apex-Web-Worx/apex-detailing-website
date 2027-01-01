@@ -212,7 +212,7 @@ describe("Acolad onsite travel-only card", () => {
     assert.equal(estimateAcoladOnsiteDayEarnings(d, { timeZone: TZ }), 250);
   });
 
-  it("fly+work same day uses work rates on combined hours", () => {
+  it("fly+show same day bills work plus one travel charge", () => {
     const d = day({
       id: "flywork",
       calendarDate: "2027-01-15",
@@ -222,8 +222,169 @@ describe("Acolad onsite travel-only card", () => {
       endedAt: "2027-01-15T20:00:00.000Z",
     });
     assert.equal(isAcoladTravelOnlyDay(d), false);
+    assert.equal(estimateAcoladOnsiteDayEarnings(d, { timeZone: TZ }), 500 + 250);
+  });
+});
+
+describe("Show plus flying", () => {
+  it("weekday onsite A Show + Fly out with no clock is $500 + $250", () => {
+    const d = day({
+      id: "showfly",
+      calendarDate: "2027-02-19",
+      flyOut: true,
+      show: true,
+    });
+    assert.equal(estimateAcoladOnsiteDayEarnings(d, { timeZone: TZ }), 750);
+    assert.equal(
+      estimateDayEarnings(d, ROBBINS_RATES, { timeZone: TZ }),
+      750,
+    );
+  });
+
+  it("the same fly day without Show stays travel-only", () => {
+    const d = day({
+      id: "flyonly",
+      calendarDate: "2027-02-19",
+      flyOut: true,
+    });
+    assert.equal(isAcoladTravelOnlyDay(d), true);
+    assert.equal(estimateAcoladOnsiteDayEarnings(d, { timeZone: TZ }), 250);
+  });
+
+  it("Show without flying stays the $500 work rate", () => {
+    const d = day({
+      id: "showonly",
+      calendarDate: "2027-02-19",
+      show: true,
+    });
     assert.equal(estimateAcoladOnsiteDayEarnings(d, { timeZone: TZ }), 500);
-    assert.notEqual(estimateAcoladOnsiteDayEarnings(d, { timeZone: TZ }), 250);
+  });
+
+  it("Show + Fly in and Fly out still charges travel once", () => {
+    const d = day({
+      id: "bothfly",
+      calendarDate: "2027-02-19",
+      flyIn: true,
+      flyOut: true,
+      show: true,
+    });
+    assert.equal(estimateAcoladOnsiteDayEarnings(d, { timeZone: TZ }), 750);
+  });
+
+  it("Prep or Load out plus flying stays on the work card", () => {
+    const prep = day({
+      id: "prepfly",
+      calendarDate: "2027-02-19",
+      flyOut: true,
+      prep: true,
+    });
+    const loadOut = day({
+      id: "loadfly",
+      calendarDate: "2027-02-19",
+      flyOut: true,
+      loadOut: true,
+    });
+    assert.equal(estimateAcoladOnsiteDayEarnings(prep, { timeZone: TZ }), 500);
+    assert.equal(estimateAcoladOnsiteDayEarnings(loadOut, { timeZone: TZ }), 500);
+  });
+
+  it("onsite T Show + flying adds $225 on top of the show/work amount", () => {
+    const clocked = day({
+      id: "tonyfly",
+      calendarDate: "2027-02-19",
+      payer: "tony",
+      flyOut: true,
+      show: true,
+      startedAt: "2027-02-19T14:00:00.000Z",
+      endedAt: "2027-02-19T20:00:00.000Z",
+    });
+    const unclockedShow = day({
+      id: "tonyshow",
+      calendarDate: "2027-02-19",
+      payer: "tony",
+      show: true,
+    });
+    const unclockedShowFly = day({
+      id: "tonyshowfly",
+      calendarDate: "2027-02-19",
+      payer: "tony",
+      flyOut: true,
+      show: true,
+    });
+    const showWork = estimateDayEarnings(unclockedShow, ROBBINS_RATES, {
+      timeZone: TZ,
+    });
+    assert.equal(showWork, 0);
+    assert.equal(
+      estimateDayEarnings(clocked, ROBBINS_RATES, { timeZone: TZ }),
+      450 + 225,
+    );
+    assert.equal(
+      estimateDayEarnings(unclockedShowFly, ROBBINS_RATES, { timeZone: TZ }),
+      showWork + 225,
+    );
+  });
+
+  it("Acolad invoice shows the show amount and the flying rate", () => {
+    const d = day({
+      id: "invshowfly",
+      calendarDate: "2027-02-19",
+      flyOut: true,
+      show: true,
+    });
+    const event = eventWith([d]);
+    const now = new Date("2027-02-20T12:00:00.000Z");
+    const invoice = buildInvoiceDoc(
+      event,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Acolad" },
+      { now, timeZone: TZ, payer: "acolad" },
+    );
+    const work = invoice.lines.find((l) => l.kind === "work");
+    const travel = invoice.lines.find((l) => l.kind === "travel");
+    assert.equal(work?.total, 500);
+    assert.equal(travel?.total, 250);
+    assert.equal(invoice.grandTotal, 750 + 400);
+    assert.equal(
+      estimateAcoladOnsiteEventEarnings(event, { now, timeZone: TZ }).total,
+      750,
+    );
+    assert.equal(
+      estimateDayEarnings(d, ROBBINS_RATES, { now, timeZone: TZ }),
+      750,
+    );
+  });
+
+  it("Tony invoice shows the show/work line and the travel amount", () => {
+    const d = day({
+      id: "tonyinv",
+      calendarDate: "2027-02-19",
+      payer: "tony",
+      flyOut: true,
+      show: true,
+      startedAt: "2027-02-19T14:00:00.000Z",
+      endedAt: "2027-02-19T20:00:00.000Z",
+    });
+    const event = eventWith([d]);
+    const now = new Date("2027-02-20T12:00:00.000Z");
+    const invoice = buildInvoiceDoc(
+      event,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Tony Robbins" },
+      { now, timeZone: TZ, payer: "tony" },
+    );
+    const travel = invoice.lines.find((l) => l.kind === "travel");
+    const work = invoice.lines.find((l) => l.kind === "work");
+    assert.equal(travel?.total, 225);
+    assert.equal(work?.total, 450);
+    assert.equal(invoice.grandTotal, 450 + 225 + 400);
+    assert.equal(
+      estimateTonyOnsiteEventEarnings(event, ROBBINS_RATES, {
+        now,
+        timeZone: TZ,
+      }).total,
+      450 + 225 + 400,
+    );
   });
 });
 

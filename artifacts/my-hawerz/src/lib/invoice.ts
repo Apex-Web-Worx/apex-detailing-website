@@ -1,7 +1,7 @@
 /** Build client invoices matching the hawerz day-rate table layout. */
 import {
+  acoladOnsiteDayPayParts,
   estimateAcoladOnsiteDayEarnings,
-  isAcoladTravelOnlyDay,
 } from "./acoladOnsiteRates";
 import {
   dayBillingSlices,
@@ -356,9 +356,26 @@ function sliceHasInvoiceWork(
     );
   }
   if (view.flyIn || view.flyOut) {
-    return Math.max(0, Number(rates.travelRate) || 0) > 0;
+    if (Math.max(0, Number(rates.travelRate) || 0) > 0) return true;
+    if (view.show) return tonyOnsiteWorkPay(view, rates, now, opts.timeZone) > 0;
+    return false;
   }
-  return dayWorkMs(view, now, opts.timeZone) > 0;
+  return tonyOnsiteWorkPay(view, rates, now, opts.timeZone) > 0;
+}
+
+/** Tony work / show $ for a day with clocked hours. Unclocked Show stays $0. */
+function tonyOnsiteWorkPay(
+  view: EventDay,
+  rates: InvoiceRates,
+  now: Date,
+  timeZone?: string | null,
+): number {
+  const ms = dayWorkMs(view, now, timeZone);
+  if (ms <= 0) return 0;
+  if (typeof view.invoiceRate === "number" && view.invoiceRate >= 0) {
+    return view.invoiceRate;
+  }
+  return workDayRateForHours(ms, rates);
 }
 
 /** True when this day would add a travel or work line for its payer. */
@@ -450,13 +467,10 @@ function estimateSliceEarnings(
     });
   }
   const travelRate = Math.max(0, Number(rates.travelRate) || 0);
-  if (view.flyIn || view.flyOut) return travelRate;
-  const ms = dayWorkMs(view, now, opts.timeZone);
-  if (ms <= 0) return 0;
-  if (typeof view.invoiceRate === "number" && view.invoiceRate >= 0) {
-    return view.invoiceRate;
-  }
-  return workDayRateForHours(ms, rates);
+  const flying = Boolean(view.flyIn || view.flyOut);
+  if (flying && !view.show) return travelRate;
+  const work = tonyOnsiteWorkPay(view, rates, now, opts.timeZone);
+  return flying ? travelRate + work : work;
 }
 
 /**
@@ -515,7 +529,9 @@ function dayWorkMs(day: EventDay, now: Date, timeZone?: string | null): number {
 /**
  * Build invoice rows like the sample:
  * - Tony: one combined Travel days row for fly-in/out days
+ * - Tony Show + flying: travel row plus a work line for that day
  * - Acolad onsite: per-day travel bands or work-card totals
+ * - Acolad Show + flying: work line plus one travel line
  * - Virtual: Acolad virtual card
  * - one row per worked day
  * - expense rows
@@ -615,28 +631,38 @@ export function buildInvoiceDoc(
       continue;
     }
     if (card === "acolad-onsite") {
-      const pay = estimateAcoladOnsiteDayEarnings(day, { now, timeZone: tz });
-      if (pay <= 0) continue;
-      const travelOnly = isAcoladTravelOnlyDay(day);
-      lines.push({
-        id: travelOnly ? `travel_${lineId}` : `work_${lineId}`,
-        dateLabel: monthDayLabel(row.day.calendarDate, day.startedAt),
-        description: travelOnly
-          ? ms > 0
-            ? `Travel · ${formatInvoiceDuration(ms)}`
-            : "Travel"
-          : ms > 0
-            ? formatInvoiceDuration(ms)
-            : ONSITE_X_LABEL,
-        hoursLabel: "",
-        rate: pay,
-        total: pay,
-        kind: travelOnly ? "travel" : "work",
-      });
+      const parts = acoladOnsiteDayPayParts(day, { now, timeZone: tz });
+      if (parts.total <= 0) continue;
+      const dateLabel = monthDayLabel(row.day.calendarDate, day.startedAt);
+      const travelDescription =
+        ms > 0 ? `Travel · ${formatInvoiceDuration(ms)}` : "Travel";
+      if (parts.work > 0) {
+        lines.push({
+          id: `work_${lineId}`,
+          dateLabel,
+          description: ms > 0 ? formatInvoiceDuration(ms) : ONSITE_X_LABEL,
+          hoursLabel: "",
+          rate: parts.work,
+          total: parts.work,
+          kind: "work",
+        });
+      }
+      if (parts.travel > 0) {
+        lines.push({
+          id: `travel_${lineId}`,
+          dateLabel,
+          description: travelDescription,
+          hoursLabel: "",
+          rate: parts.travel,
+          total: parts.travel,
+          kind: "travel",
+        });
+      }
       continue;
     }
-    // Tony travel days are billed as the flat travel row (sample layout).
-    if (day.flyIn || day.flyOut) continue;
+    // Fly without Show stays on the combined Tony travel row.
+    // Show + flying also adds the work / show amount for clocked hours.
+    if ((day.flyIn || day.flyOut) && !day.show) continue;
     if (ms <= 0) continue;
     const rate =
       typeof day.invoiceRate === "number" && day.invoiceRate >= 0
