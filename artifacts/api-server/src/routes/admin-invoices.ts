@@ -9,7 +9,11 @@ import {
 } from "@workspace/db";
 import { asc, desc, eq } from "drizzle-orm";
 import { buildInvoiceXlsx } from "../lib/invoice-xlsx";
-import { isAllowedSheetsWebhook, postSheetsWebhook } from "../lib/invoice-sheets";
+import {
+  isAllowedSheetsWebhook,
+  postSheetsWebhook,
+  readSheetsResult,
+} from "../lib/invoice-sheets";
 import { invoiceLogoBase64, loadInvoiceLogoPng } from "../lib/invoice-logo";
 import { formatInvoiceHtml } from "../lib/invoice-html";
 import { readFileSync } from "node:fs";
@@ -45,6 +49,21 @@ function todayInvoiceDate(): string {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}/${m}/${day}`;
+}
+
+/** Accept YYYY-MM-DD or YYYY/MM/DD and store YYYY/MM/DD. */
+function normalizeInvoiceDate(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const m = /^(\d{4})[-/](\d{2})[-/](\d{2})$/.exec(raw.trim());
+  if (!m) return null;
+  return `${m[1]}/${m[2]}/${m[3]}`;
+}
+
+function formatLineDate(raw: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  if (!m) return raw.trim().slice(0, 40);
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 /** Unique tab per invoice so November and December (and repeats) never overwrite. */
@@ -249,7 +268,7 @@ router.post("/admin/invoice-clients/:id/lines", requireAdmin, async (req, res) =
     .values({
       clientId,
       dateLabel:
-        typeof body.dateLabel === "string" ? body.dateLabel.trim().slice(0, 40) : "",
+        typeof body.dateLabel === "string" ? formatLineDate(body.dateLabel) : "",
       description,
       hoursLabel:
         typeof body.hoursLabel === "string" ? body.hoursLabel.trim().slice(0, 40) : "",
@@ -288,7 +307,8 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
 
   const settings = await loadSettings();
   const invoiceNo = Math.max(1, settings.nextNumber || 1);
-  const invoiceDate = todayInvoiceDate();
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const invoiceDate = normalizeInvoiceDate(body.invoiceDate) || todayInvoiceDate();
   const tab = sheetTabName(client.label, invoiceDate, invoiceNo);
   const snapshot: InvoiceSnapshot = {
     fromName: settings.fromName,
@@ -362,58 +382,90 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
       set: { nextNumber: invoiceNo + 1, updatedAt: new Date() },
     });
 
-  let sheetUrl: string | null = null;
-  const webhook = settings.sheetsWebhook.trim();
-  if (webhook && isAllowedSheetsWebhook(webhook)) {
-    try {
-      const payload = {
-        tabName: tab,
-        fromName: snapshot.fromName,
-        fromAddress: snapshot.fromAddress.split(/\r?\n/).filter(Boolean),
-        phone: snapshot.phone,
-        taxId: snapshot.taxId,
-        billTo: snapshot.billTo.split(/\r?\n/).filter(Boolean),
-        invoiceNo: snapshot.invoiceNo,
-        invoiceDate: snapshot.invoiceDate,
-        projectTitle: "PROJECT DETAILS",
-        accountInfo: snapshot.accountInfo,
-        currency: "USD",
-        grandTotal: snapshot.grandTotalCents / 100,
-        logoPngBase64: invoiceLogoBase64(),
-        lines: snapshot.lines.map((l) => ({
-          dateLabel: l.dateLabel,
-          description: l.description,
-          hoursLabel: l.hoursLabel,
-          rate: l.rateCents / 100,
-          total: l.totalCents / 100,
-          kind: "work",
-        })),
-      };
-      const sheetRes = await postSheetsWebhook(webhook, payload);
-      const json = (await sheetRes.json().catch(() => null)) as
-        | { ok?: boolean; sheetUrl?: string }
-        | null;
-      if (json?.sheetUrl) {
-        sheetUrl = json.sheetUrl;
-        await db
-          .update(invoicesTable)
-          .set({ sheetUrl })
-          .where(eq(invoicesTable.id, created.id));
-      }
-    } catch (err) {
-      console.error("[admin] sheets invoice push failed:", err);
-    }
-  }
+  const sheet = await pushInvoiceToSheet(created.id, snapshot, settings.sheetsWebhook);
 
   res.status(201).json({
     id: created.id,
     invoiceNo,
     invoiceDate,
     sheetTabName: tab,
-    sheetUrl,
+    sheetUrl: sheet.sheetUrl,
+    sheetError: sheet.error,
     grandTotalCents: snapshot.grandTotalCents,
     filename,
   });
+});
+
+async function pushInvoiceToSheet(
+  invoiceId: number,
+  snapshot: InvoiceSnapshot,
+  webhookRaw: string,
+): Promise<{ sheetUrl: string | null; error: string | null }> {
+  const webhook = webhookRaw.trim();
+  if (!webhook) {
+    return { sheetUrl: null, error: "Save the Google Sheets webhook first." };
+  }
+  if (!isAllowedSheetsWebhook(webhook)) {
+    return { sheetUrl: null, error: "Webhook must be a Google Apps Script URL." };
+  }
+  try {
+    const payload = {
+      tabName: snapshot.sheetTabName,
+      fromName: snapshot.fromName,
+      fromAddress: snapshot.fromAddress.split(/\r?\n/).filter(Boolean),
+      phone: snapshot.phone,
+      taxId: snapshot.taxId,
+      billTo: snapshot.billTo.split(/\r?\n/).filter(Boolean),
+      invoiceNo: snapshot.invoiceNo,
+      invoiceDate: snapshot.invoiceDate,
+      projectTitle: "PROJECT DETAILS",
+      accountInfo: snapshot.accountInfo,
+      currency: "USD",
+      grandTotal: snapshot.grandTotalCents / 100,
+      logoPngBase64: invoiceLogoBase64(),
+      lines: snapshot.lines.map((l) => ({
+        dateLabel: l.dateLabel,
+        description: l.description,
+        hoursLabel: l.hoursLabel,
+        rate: l.rateCents / 100,
+        total: l.totalCents / 100,
+        kind: "work",
+      })),
+    };
+    const sheetRes = await postSheetsWebhook(webhook, payload);
+    const result = await readSheetsResult(sheetRes);
+    if (!result.ok) {
+      console.error("[admin] sheets invoice push failed:", result.error);
+      return { sheetUrl: null, error: result.error || "Google Sheet did not save the invoice." };
+    }
+    if (result.sheetUrl) {
+      await db
+        .update(invoicesTable)
+        .set({ sheetUrl: result.sheetUrl })
+        .where(eq(invoicesTable.id, invoiceId));
+    }
+    return { sheetUrl: result.sheetUrl || null, error: null };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Could not reach Google Sheets.";
+    console.error("[admin] sheets invoice push failed:", err);
+    return { sheetUrl: null, error: message };
+  }
+}
+
+router.post("/admin/invoices/:id/sheet", requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const [row] = await db.select().from(invoicesTable).where(eq(invoicesTable.id, id));
+  if (!row) {
+    res.status(404).json({ message: "Invoice not found." });
+    return;
+  }
+  const settings = await loadSettings();
+  const sheet = await pushInvoiceToSheet(row.id, row.snapshot, settings.sheetsWebhook);
+  if (sheet.error) {
+    res.status(502).json({ message: sheet.error, sheetUrl: sheet.sheetUrl });
+    return;
+  }
+  res.json({ ok: true, sheetUrl: sheet.sheetUrl });
 });
 
 router.get("/admin/invoice-script", requireAdmin, async (_req, res) => {

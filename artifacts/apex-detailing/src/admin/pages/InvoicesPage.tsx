@@ -27,6 +27,7 @@ type InvoiceRow = {
   invoiceDate: string;
   sheetTabName: string;
   sheetUrl: string | null;
+  sheetTabName?: string;
   grandTotalCents: number;
   filename: string;
   createdAt: string;
@@ -292,7 +293,10 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [desc, setDesc] = useState("");
   const [rate, setRate] = useState("");
-  const [dateLabel, setDateLabel] = useState("");
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const [dateLabel, setDateLabel] = useState(todayIso);
+  const [invoiceDate, setInvoiceDate] = useState(todayIso);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -329,6 +333,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
       });
       setDesc("");
       setRate("");
+      setDateLabel(todayIso);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add line");
@@ -360,15 +365,44 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
         invoiceNo: number;
         filename: string;
         sheetUrl: string | null;
-      }>(`/api/admin/invoice-clients/${clientId}/invoices`, token, { method: "POST" });
-      setNote(
-        created.sheetUrl
-          ? `Invoice #${created.invoiceNo} saved and added to Google Sheet.`
-          : `Invoice #${created.invoiceNo} saved as ${created.filename}.`,
-      );
+        sheetError?: string | null;
+      }>(`/api/admin/invoice-clients/${clientId}/invoices`, token, {
+        method: "POST",
+        body: JSON.stringify({ invoiceDate }),
+      });
+      if (created.sheetUrl) {
+        setNote(`Invoice #${created.invoiceNo} saved and added to Google Sheet.`);
+      } else if (created.sheetError) {
+        setNote(`Invoice #${created.invoiceNo} saved as ${created.filename}.`);
+        setError(`Google Sheet did not save: ${created.sheetError}`);
+      } else {
+        setNote(`Invoice #${created.invoiceNo} saved as ${created.filename}.`);
+      }
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create invoice");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendToSheet = async (inv: InvoiceRow) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await adminJson<{ sheetUrl?: string | null }>(
+        `/api/admin/invoices/${inv.id}/sheet`,
+        token,
+        { method: "POST" },
+      );
+      setNote(
+        result.sheetUrl
+          ? `Invoice #${inv.invoiceNo} added to Google Sheet.`
+          : `Invoice #${inv.invoiceNo} sent to Google Sheet.`,
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save invoice to Google Sheet");
     } finally {
       setBusy(false);
     }
@@ -447,12 +481,15 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
               onChange={(e) => setRate(e.target.value)}
               required
             />
-            <input
-              className={`${fieldClass} min-h-12`}
-              placeholder="Date (optional)"
-              value={dateLabel}
-              onChange={(e) => setDateLabel(e.target.value)}
-            />
+            <label className="block">
+              <span className="sr-only">Work date</span>
+              <input
+                type="date"
+                className={`${fieldClass} min-h-12 [color-scheme:dark]`}
+                value={dateLabel}
+                onChange={(e) => setDateLabel(e.target.value)}
+              />
+            </label>
           </div>
           <PrimaryButton type="submit" disabled={busy} className="w-full min-h-12">
             <Plus className="w-4 h-4" /> Add line
@@ -495,6 +532,17 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
             ))}
           </div>
         )}
+        <label className="block">
+          <span className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF] mb-1.5 block">
+            Invoice date
+          </span>
+          <input
+            type="date"
+            className={`${fieldClass} min-h-12 [color-scheme:dark]`}
+            value={invoiceDate}
+            onChange={(e) => setInvoiceDate(e.target.value)}
+          />
+        </label>
         <PrimaryButton
           type="button"
           className="w-full min-h-12"
@@ -544,7 +592,15 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
                   >
                     Open Google Sheet tab
                   </a>
-                ) : null}
+                ) : (
+                  <button
+                    type="button"
+                    className="text-xs text-[#23B9FF]"
+                    onClick={() => void sendToSheet(inv)}
+                  >
+                    Send to Google Sheet
+                  </button>
+                )}
               </div>
               <div className="flex gap-2">
                 <GhostButton type="button" className="min-h-11" onClick={() => void preview(inv)}>
