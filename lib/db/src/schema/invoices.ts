@@ -23,6 +23,7 @@ export const invoiceClientsTable = pgTable("invoice_clients", {
   phone: text("phone").notNull().default(""),
   email: text("email").notNull().default(""),
   notes: text("notes").notNull().default(""),
+  sheetsWebhook: text("sheets_webhook").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -78,6 +79,7 @@ export const invoicesTable = pgTable(
     invoiceDate: text("invoice_date").notNull(),
     sheetTabName: text("sheet_tab_name").notNull().default(""),
     sheetUrl: text("sheet_url"),
+    sheetWebhook: text("sheet_webhook").notNull().default(""),
     grandTotalCents: integer("grand_total_cents").notNull(),
     snapshot: jsonb("snapshot").$type<InvoiceSnapshot>().notNull(),
     filename: text("filename").notNull(),

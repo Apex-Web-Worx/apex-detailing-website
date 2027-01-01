@@ -61,6 +61,7 @@ export async function postSheetsWebhook(
 export async function readSheetsScriptInfo(webhookUrl: string): Promise<{
   version: number;
   supportsCertLogos: boolean;
+  supportsDelete: boolean;
 }> {
   let current = webhookUrl.trim();
   for (let hop = 0; hop <= 5; hop++) {
@@ -83,10 +84,12 @@ export async function readSheetsScriptInfo(webhookUrl: string): Promise<{
     const json = JSON.parse(text) as {
       version?: number;
       supportsCertLogos?: boolean;
+      supportsDelete?: boolean;
     };
     return {
       version: Number(json.version) || 0,
       supportsCertLogos: json.supportsCertLogos === true,
+      supportsDelete: json.supportsDelete === true,
     };
   }
   throw new Error("webhook_redirect_limit");

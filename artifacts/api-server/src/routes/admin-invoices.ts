@@ -158,6 +158,11 @@ router.post("/admin/invoice-clients", requireAdmin, async (req, res) => {
     res.status(400).json({ message: "Client needs a name." });
     return;
   }
+  const webhookError = clientWebhookError(body.sheetsWebhook);
+  if (webhookError) {
+    res.status(400).json({ message: webhookError });
+    return;
+  }
   const [created] = await db
     .insert(invoiceClientsTable)
     .values({
@@ -166,6 +171,7 @@ router.post("/admin/invoice-clients", requireAdmin, async (req, res) => {
       phone: typeof body.phone === "string" ? body.phone.trim().slice(0, 40) : "",
       email: typeof body.email === "string" ? body.email.trim().slice(0, 160) : "",
       notes: typeof body.notes === "string" ? body.notes.trim().slice(0, 800) : "",
+      sheetsWebhook: parseClientWebhook(body.sheetsWebhook),
     })
     .returning();
   res.status(201).json(created);
@@ -218,6 +224,11 @@ router.patch("/admin/invoice-clients/:id", requireAdmin, async (req, res) => {
     res.status(404).json({ message: "Client not found." });
     return;
   }
+  const webhookError = clientWebhookError(body.sheetsWebhook);
+  if (webhookError) {
+    res.status(400).json({ message: webhookError });
+    return;
+  }
   const nextLabel =
     typeof body.label === "string" && body.label.trim()
       ? body.label.trim().slice(0, 120)
@@ -241,6 +252,10 @@ router.patch("/admin/invoice-clients/:id", requireAdmin, async (req, res) => {
       phone: typeof body.phone === "string" ? body.phone.trim().slice(0, 40) : existing.phone,
       email: typeof body.email === "string" ? body.email.trim().slice(0, 160) : existing.email,
       notes: typeof body.notes === "string" ? body.notes.trim().slice(0, 800) : existing.notes,
+      sheetsWebhook:
+        typeof body.sheetsWebhook === "string"
+          ? parseClientWebhook(body.sheetsWebhook)
+          : existing.sheetsWebhook,
       updatedAt: new Date(),
     })
     .where(eq(invoiceClientsTable.id, id))
@@ -379,7 +394,11 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
       set: { nextNumber: invoiceNo + 1, updatedAt: new Date() },
     });
 
-  const sheet = await pushInvoiceToSheet(created.id, snapshot, settings.sheetsWebhook);
+  const sheet = await pushInvoiceToSheet(
+    created.id,
+    snapshot,
+    client.sheetsWebhook.trim() || settings.sheetsWebhook,
+  );
 
   res.status(201).json({
     id: created.id,
@@ -456,7 +475,12 @@ async function pushInvoiceToSheet(
     if (result.sheetUrl) {
       await db
         .update(invoicesTable)
-        .set({ sheetUrl: result.sheetUrl })
+        .set({ sheetUrl: result.sheetUrl, sheetWebhook: webhook })
+        .where(eq(invoicesTable.id, invoiceId));
+    } else {
+      await db
+        .update(invoicesTable)
+        .set({ sheetWebhook: webhook })
         .where(eq(invoicesTable.id, invoiceId));
     }
     return { sheetUrl: result.sheetUrl || null, error: null };
@@ -475,7 +499,15 @@ router.post("/admin/invoices/:id/sheet", requireAdmin, async (req, res) => {
     return;
   }
   const settings = await loadSettings();
-  const sheet = await pushInvoiceToSheet(row.id, row.snapshot, settings.sheetsWebhook);
+  const [client] = await db
+    .select()
+    .from(invoiceClientsTable)
+    .where(eq(invoiceClientsTable.id, row.clientId));
+  const sheet = await pushInvoiceToSheet(
+    row.id,
+    row.snapshot,
+    row.sheetWebhook.trim() || client?.sheetsWebhook.trim() || settings.sheetsWebhook,
+  );
   if (sheet.error) {
     res.status(502).json({ message: sheet.error, sheetUrl: sheet.sheetUrl });
     return;
@@ -489,16 +521,28 @@ router.delete("/admin/invoices/:id", requireAdmin, async (req, res) => {
     res.status(400).json({ message: "Invalid invoice id." });
     return;
   }
-  const [row] = await db
-    .select({ id: invoicesTable.id, invoiceNo: invoicesTable.invoiceNo })
-    .from(invoicesTable)
-    .where(eq(invoicesTable.id, id));
+  const [row] = await db.select().from(invoicesTable).where(eq(invoicesTable.id, id));
   if (!row) {
     res.status(404).json({ message: "Invoice not found." });
     return;
   }
+  const settings = await loadSettings();
+  const [client] = await db
+    .select()
+    .from(invoiceClientsTable)
+    .where(eq(invoiceClientsTable.id, row.clientId));
+  const webhook =
+    row.sheetWebhook.trim() ||
+    client?.sheetsWebhook.trim() ||
+    settings.sheetsWebhook.trim();
+  const sheet = await deleteInvoiceSheetTab(row.sheetTabName || row.snapshot.sheetTabName, webhook);
   await db.delete(invoicesTable).where(eq(invoicesTable.id, id));
-  res.json({ ok: true, invoiceNo: row.invoiceNo });
+  res.json({
+    ok: true,
+    invoiceNo: row.invoiceNo,
+    sheetDeleted: sheet.deleted,
+    sheetError: sheet.error,
+  });
 });
 
 router.get("/admin/invoice-script", requireAdmin, async (_req, res) => {
@@ -557,6 +601,50 @@ router.get("/admin/invoices/:id/xlsx", requireAdmin, async (req, res) => {
   const rebuilt = buildInvoiceXlsx(xlsxFromSnapshot(row.snapshot), await loadStoredInvoiceLogos());
   res.send(rebuilt);
 });
+
+function clientWebhookError(raw: unknown): string | null {
+  if (raw == null || raw === "") return null;
+  if (typeof raw !== "string") return "Webhook must be a Google Apps Script URL.";
+  const url = raw.trim();
+  if (!url) return null;
+  if (!isAllowedSheetsWebhook(url)) return "Webhook must be a Google Apps Script URL.";
+  return null;
+}
+
+function parseClientWebhook(raw: unknown): string {
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
+async function deleteInvoiceSheetTab(
+  tabName: string,
+  webhookRaw: string,
+): Promise<{ deleted: boolean; error: string | null }> {
+  const webhook = webhookRaw.trim();
+  const tab = tabName.trim();
+  if (!tab || !webhook) return { deleted: false, error: null };
+  if (!isAllowedSheetsWebhook(webhook)) {
+    return { deleted: false, error: "Webhook must be a Google Apps Script URL." };
+  }
+  try {
+    const info = await readSheetsScriptInfo(webhook);
+    if (!info.supportsDelete && info.version < 6) {
+      return {
+        deleted: false,
+        error:
+          "Invoice deleted in admin. The Google Sheet tab is still there because the Sheet script is older. Paste the latest script, deploy a new version, then delete leftover tabs by hand.",
+      };
+    }
+    const sheetRes = await postSheetsWebhook(webhook, { action: "delete", tabName: tab });
+    const result = await readSheetsResult(sheetRes);
+    if (!result.ok) {
+      return { deleted: false, error: result.error || "Google Sheet tab was not deleted." };
+    }
+    return { deleted: true, error: null };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Could not reach Google Sheets.";
+    return { deleted: false, error: message };
+  }
+}
 
 function clientBillTo(label: string, billTo: string): string {
   const name = label.trim();

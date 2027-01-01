@@ -11,6 +11,7 @@ type Client = {
   phone: string;
   email: string;
   notes: string;
+  sheetsWebhook: string;
 };
 
 type DraftLine = {
@@ -80,6 +81,7 @@ function InvoiceClientList({ token }: { token: string }) {
   const [billTo, setBillTo] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [clientWebhook, setClientWebhook] = useState("");
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,12 +127,14 @@ function InvoiceClientList({ token }: { token: string }) {
           billTo: billTo.trim() || label.trim(),
           phone: phone.trim(),
           email: email.trim(),
+          sheetsWebhook: clientWebhook.trim(),
         }),
       });
       setLabel("");
       setBillTo("");
       setPhone("");
       setEmail("");
+      setClientWebhook("");
       setShowNew(false);
       await load();
     } catch (err) {
@@ -230,6 +234,16 @@ function InvoiceClientList({ token }: { token: string }) {
                 onChange={(e) => setEmail(e.target.value)}
               />
             </div>
+            <input
+              className={`${fieldClass} min-h-12`}
+              placeholder="Client Google Sheet webhook (optional)"
+              inputMode="url"
+              value={clientWebhook}
+              onChange={(e) => setClientWebhook(e.target.value)}
+            />
+            <p className="text-xs text-[#9CA3AF]">
+              Recurring clients can use their own Sheet webhook. Leave blank to use the shop webhook.
+            </p>
             <PrimaryButton type="submit" disabled={busy || !label.trim()} className="w-full min-h-12">
               Save client
             </PrimaryButton>
@@ -248,6 +262,9 @@ function InvoiceClientList({ token }: { token: string }) {
                 <p className="text-sm text-[#9CA3AF] truncate">
                   {[c.phone, c.email].filter(Boolean).join(" · ") || "Open to add charges"}
                 </p>
+                {c.sheetsWebhook ? (
+                  <p className="text-xs text-[#23B9FF] mt-1">Own Google Sheet webhook</p>
+                ) : null}
               </AdminCard>
             </Link>
           ))}
@@ -262,7 +279,8 @@ function InvoiceClientList({ token }: { token: string }) {
           <ol className="text-xs text-[#9CA3AF] list-decimal pl-4 space-y-1">
             <li>Create one Google Sheet for all Apex invoices.</li>
             <li>Open Extensions → Apps Script.</li>
-            <li>Delete the sample code, paste the latest Apex invoice script, Save. Then Deploy → Manage deployments → Edit → New version. Older scripts only place the Apex mark on the Sheet.</li>
+            <li>Delete the sample code, paste the latest Apex invoice script, Save. Then Deploy → Manage deployments → Edit → New version. The latest script adds Cerakote logos and deletes the Sheet tab when you delete an invoice in admin.</li>
+            <li>For a recurring client with their own workbook, paste the same script in that Sheet and put that webhook on the client.</li>
             <li>Deploy → New deployment → Web app. Execute as Me. Who has access: Anyone.</li>
             <li>Copy the Web app URL and paste it below, then Save webhook.</li>
           </ol>
@@ -313,6 +331,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   const [editBillTo, setEditBillTo] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editEmail, setEditEmail] = useState("");
+  const [editWebhook, setEditWebhook] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [desc, setDesc] = useState("");
@@ -336,6 +355,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
     setEditBillTo(data.client.billTo);
     setEditPhone(data.client.phone);
     setEditEmail(data.client.email);
+    setEditWebhook(data.client.sheetsWebhook || "");
     setLines(data.lines);
     setInvoices(data.invoices);
   }, [clientId, token]);
@@ -359,6 +379,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
           billTo: editBillTo.trim(),
           phone: editPhone.trim(),
           email: editEmail.trim(),
+          sheetsWebhook: editWebhook.trim(),
         }),
       });
       setNote("Client info saved.");
@@ -500,12 +521,27 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   };
 
   const deleteInvoice = async (inv: InvoiceRow) => {
-    if (!confirm(`Are you sure you want to delete invoice #${inv.invoiceNo}?`)) return;
+    if (
+      !confirm(
+        `Are you sure you want to delete invoice #${inv.invoiceNo}? This also deletes the Google Sheet tab.`,
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await adminJson(`/api/admin/invoices/${inv.id}`, token, { method: "DELETE" });
-      setNote(`Invoice #${inv.invoiceNo} deleted.`);
+      const result = await adminJson<{ sheetDeleted?: boolean; sheetError?: string | null }>(
+        `/api/admin/invoices/${inv.id}`,
+        token,
+        { method: "DELETE" },
+      );
+      setNote(
+        result.sheetDeleted
+          ? `Invoice #${inv.invoiceNo} deleted from admin and Google Sheet.`
+          : `Invoice #${inv.invoiceNo} deleted.`,
+      );
+      if (result.sheetError) setError(result.sheetError);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete invoice");
@@ -727,6 +763,16 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
               onChange={(e) => setEditEmail(e.target.value)}
             />
           </div>
+          <input
+            className={`${fieldClass} min-h-12`}
+            placeholder="Client Google Sheet webhook (optional)"
+            inputMode="url"
+            value={editWebhook}
+            onChange={(e) => setEditWebhook(e.target.value)}
+          />
+          <p className="text-xs text-[#9CA3AF]">
+            Recurring clients can keep their own Sheet. Leave blank to use the shop webhook.
+          </p>
           <PrimaryButton type="submit" disabled={busy || !editLabel.trim()} className="w-full min-h-12">
             Save client
           </PrimaryButton>

@@ -1,10 +1,9 @@
 /**
  * Apex Detailing → Google Sheets bridge
  *
- * One workbook holds every invoice. Each push creates (or replaces) a tab
- * named like "January 2027 Jane Doe #12", laid out like the hawerz template:
- * logos, from-block, date + invoice no, CLIENT, BILL TO, PROJECT DETAILS,
- * TOTAL, THANK YOU.
+ * One workbook holds invoices for this Sheet. Each push creates (or replaces)
+ * a tab named like "January 2027 Jane Doe #12". A delete action removes that
+ * tab. Recurring clients can each have their own workbook and webhook.
  *
  * Setup (once):
  * 1. Open your invoice Google Sheet.
@@ -26,7 +25,7 @@ var LOGO_ROW_HEIGHT = 128;
 function doPost(e) {
   try {
     var data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
-    var result = writeInvoiceTab_(data);
+    var result = data && data.action === "delete" ? deleteInvoiceTab_(data) : writeInvoiceTab_(data);
     return ContentService.createTextOutput(
       JSON.stringify(result),
     ).setMimeType(ContentService.MimeType.JSON);
@@ -45,9 +44,10 @@ function doGet() {
     JSON.stringify({
       ok: true,
       service: "apex-invoice-sheets",
-      version: 5,
+      version: 6,
       supportsLogo: true,
       supportsCertLogos: true,
+      supportsDelete: true,
       logoSizePx: LOGO_SIZE_PX,
     }),
   ).setMimeType(ContentService.MimeType.JSON);
@@ -134,6 +134,25 @@ function insertLetterheadLogos_(sheet, data) {
     inserted: inserted,
     error: errors.length ? errors.join(" | ") : null,
   };
+}
+
+function deleteInvoiceTab_(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var tabName = String(data.tabName || "").slice(0, 90);
+  if (!tabName) {
+    return { ok: false, error: "tab_name_missing" };
+  }
+  var sheet = ss.getSheetByName(tabName);
+  if (!sheet) {
+    return { ok: true, deleted: false, missing: true, tabName: tabName, scriptVersion: 6 };
+  }
+  if (ss.getSheets().length === 1) {
+    sheet.clear();
+    sheet.getRange(1, 1).setValue("Deleted invoice tab");
+    return { ok: true, deleted: false, cleared: true, tabName: tabName, scriptVersion: 6 };
+  }
+  ss.deleteSheet(sheet);
+  return { ok: true, deleted: true, tabName: tabName, scriptVersion: 6 };
 }
 
 function writeInvoiceTab_(data) {
@@ -330,7 +349,7 @@ function writeInvoiceTab_(data) {
     logoRequested: true,
     logoInserted: !!(logoResult && logoResult.ok),
     logoError: logoResult && !logoResult.ok ? String(logoResult.error || "logo_insert_failed") : null,
-    scriptVersion: 5,
+    scriptVersion: 6,
     logoSizePx: LOGO_SIZE_PX,
   };
 }

@@ -128,9 +128,14 @@ export async function ensureInvoiceTables(): Promise<void> {
       phone text NOT NULL DEFAULT '',
       email text NOT NULL DEFAULT '',
       notes text NOT NULL DEFAULT '',
+      sheets_webhook text NOT NULL DEFAULT '',
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now()
     )
+  `);
+  await pool.query(`
+    ALTER TABLE invoice_clients
+      ADD COLUMN IF NOT EXISTS sheets_webhook text NOT NULL DEFAULT ''
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS invoice_draft_lines (
@@ -156,6 +161,7 @@ export async function ensureInvoiceTables(): Promise<void> {
       invoice_date text NOT NULL,
       sheet_tab_name text NOT NULL DEFAULT '',
       sheet_url text,
+      sheet_webhook text NOT NULL DEFAULT '',
       grand_total_cents integer NOT NULL,
       snapshot jsonb NOT NULL,
       filename text NOT NULL,
@@ -166,6 +172,10 @@ export async function ensureInvoiceTables(): Promise<void> {
   await pool.query(`
     CREATE INDEX IF NOT EXISTS invoices_client_id_idx
       ON invoices (client_id)
+  `);
+  await pool.query(`
+    ALTER TABLE invoices
+      ADD COLUMN IF NOT EXISTS sheet_webhook text NOT NULL DEFAULT ''
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS invoice_settings (
