@@ -2321,11 +2321,15 @@ describe("day billing chooser", () => {
       source: "manual" as const,
     };
     const mixed = { ...day, ...dayChoicesPatch(day, ["onsite-t", "virtual"]) };
-    assert.deepEqual(dayBillingChoices(mixed), ["onsite-t", "virtual"]);
+    assert.deepEqual(dayBillingChoices(mixed), ["onsite-t"]);
     assert.equal(mixed.startedAt, day.startedAt);
     assert.equal(mixed.endedAt, day.endedAt);
     const slices = dayBillingSlices(mixed);
-    assert.equal(slices.find((s) => s.choice === "onsite-t")?.startedAt, day.startedAt);
-    assert.equal(slices.find((s) => s.choice === "virtual")?.startedAt, null);
+    assert.equal(slices.length, 1);
+    assert.equal(slices[0]?.choice, "onsite-t");
+    assert.equal(slices[0]?.startedAt, day.startedAt);
+    const asVirtual = { ...day, ...dayChoicesPatch(day, ["virtual"]) };
+    assert.equal(dayBillingSlices(asVirtual)[0]?.choice, "virtual");
+    assert.equal(asVirtual.startedAt, day.startedAt);
   });
 });

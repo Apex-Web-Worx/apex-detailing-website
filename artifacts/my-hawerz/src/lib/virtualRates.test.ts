@@ -20,6 +20,8 @@ function day(partial: Partial<EventDay> & { id: string }): EventDay {
     startedAt: partial.startedAt ?? null,
     endedAt: partial.endedAt ?? null,
     source: "manual",
+    workType: "virtual",
+    payer: "acolad",
     ...partial,
   };
 }

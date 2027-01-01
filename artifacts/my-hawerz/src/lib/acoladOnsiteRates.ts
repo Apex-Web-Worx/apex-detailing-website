@@ -13,10 +13,8 @@
  * Work + travel same day uses the onsite work card on combined hours.
  */
 import {
-  dayBillsToPayer,
   dayHasBillingChoice,
   daySplit,
-  dayWorkType,
   OVERTIME_AFTER_MS,
   type EventDay,
   type HourSplit,
@@ -43,8 +41,12 @@ function roundMoney(amount: number): number {
 
 /** True when this onsite day is billed to Acolad (not virtual, not Tony). */
 export function isAcoladOnsiteDay(day: EventDay): boolean {
-  if (dayHasBillingChoice(day, "onsite-x")) return true;
-  return dayWorkType(day) !== "virtual" && dayBillsToPayer(day, "acolad");
+  const saved = Array.isArray(day.billingChoices) ? day.billingChoices : [];
+  // Mixed unsliced days keep hours on the primary clock. Only a slice
+  // (or a single-type day) may use the Acolad onsite card.
+  if (saved.length > 1) return false;
+  if (saved.length === 1) return saved[0] === "onsite-x";
+  return dayHasBillingChoice(day, "onsite-x");
 }
 
 /**

@@ -9,6 +9,7 @@
  *   ≤4h → $400 · >4–8h → $800 · beyond 8h → $100/h
  */
 import {
+  dayBillingChoices,
   dayBillingSlices,
   dayForSlice,
   daySplit,
@@ -173,11 +174,21 @@ function weekendVirtualPay(totalMs: number): number {
   return base + (otMs / HOUR_MS) * VIRTUAL_RATES.weekendOtPerHour;
 }
 
+/** True when this day view is a virtual A slice, not an onsite clock. */
+export function dayCountsAsVirtual(day: EventDay): boolean {
+  const saved = Array.isArray(day.billingChoices) ? day.billingChoices : [];
+  if (saved.length > 1) return false;
+  if (saved.length === 1) return saved[0] === "virtual";
+  return dayBillingChoices(day).includes("virtual");
+}
+
 /** Virtual approx $ for one clocked day. */
 export function estimateVirtualDayEarnings(
   day: EventDay,
   opts: { now?: Date; timeZone?: string | null } = {},
 ): number {
+  // Onsite clocks never use the virtual card, even if hours were logged.
+  if (!dayCountsAsVirtual(day)) return 0;
   // Travel / logistics / prep days are not on the virtual rate card.
   if (day.flyIn || day.flyOut || day.loadOut || day.prep) return 0;
   if (!day.startedAt) return 0;
