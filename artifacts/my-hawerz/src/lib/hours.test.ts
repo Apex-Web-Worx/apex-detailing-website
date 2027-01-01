@@ -2084,14 +2084,14 @@ describe("delete day tombstones", () => {
 });
 
 describe("day billing chooser", () => {
-  it("shows Virtual, onsite - X, and onsite - T", () => {
+  it("shows virtual A, onsite A, and T", () => {
     assert.deepEqual(
       DAY_BILLING_CHOICES.map((c) => c.label),
-      ["Virtual", "onsite - X", "onsite - T"],
+      ["virtual A", "onsite A", "T"],
     );
-    assert.equal(VIRTUAL_DAY_LABEL, "Virtual");
-    assert.equal(ONSITE_X_DAY_LABEL, "onsite - X");
-    assert.equal(ONSITE_T_DAY_LABEL, "onsite - T");
+    assert.equal(VIRTUAL_DAY_LABEL, "virtual A");
+    assert.equal(ONSITE_X_DAY_LABEL, "onsite A");
+    assert.equal(ONSITE_T_DAY_LABEL, "T");
   });
 
   it("maps each choice to one work type and payer", () => {
@@ -2109,7 +2109,7 @@ describe("day billing chooser", () => {
     });
   });
 
-  it("reads untagged onsite days as onsite - T", () => {
+  it("reads untagged onsite days as T", () => {
     assert.equal(dayBillingChoice({}), "onsite-t");
     assert.equal(dayBillingChoice({ workType: "onsite" }), "onsite-t");
     assert.equal(

@@ -18,6 +18,7 @@ import {
   formatInvoiceText,
   ONSITE_T_LABEL,
   ONSITE_X_LABEL,
+  VIRTUAL_LABEL,
 } from "./invoice.ts";
 import { estimateVirtualEventEarnings } from "./virtualRates.ts";
 import { estimateVirtualDayEarnings, VIRTUAL_RATES } from "./virtualRates.ts";
@@ -298,9 +299,9 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
    * Surfaces that calculate or display day / event money:
    * - estimateAcoladOnsiteDayEarnings (Acolad onsite card)
    * - estimateDayEarnings (day row approx on the clock page)
-   * - estimateAcoladOnsiteEventEarnings (event header + list "onsite - X")
-   * - estimateTonyOnsiteEventEarnings (header + list "onsite - T", Tony only)
-   * - estimateVirtualEventEarnings (Virtual approx)
+   * - estimateAcoladOnsiteEventEarnings (event header + list "onsite A")
+   * - estimateTonyOnsiteEventEarnings (header + list "T")
+   * - estimateVirtualEventEarnings (virtual A)
    * - estimateEventEarnings (combined invoice-equivalent total)
    * - buildInvoiceDoc lines + grandTotal (on-screen invoice, copy, print, HTML)
    * - formatInvoiceText / formatInvoiceHtml
@@ -480,7 +481,8 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
     assert.notEqual(tonyHeader.total, 450 + 500);
     assert.notEqual(acoladOnsiteHeader.total, virtualHeader.total + 500);
     assert.equal(acoladOnsiteHeader.total === virtualHeader.total, false);
-    assert.equal(ONSITE_X_LABEL, "onsite - X");
-    assert.equal(ONSITE_T_LABEL, "onsite - T");
+    assert.equal(ONSITE_X_LABEL, "onsite A");
+    assert.equal(ONSITE_T_LABEL, "T");
+    assert.equal(VIRTUAL_LABEL, "virtual A");
   });
 });

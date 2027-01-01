@@ -166,11 +166,11 @@ export function dayBillsToPayer(
 }
 
 /** Visible day-chooser names. Invoice clients and Sheet tabs stay Acolad / Tony Robbins. */
-export const VIRTUAL_DAY_LABEL = "Virtual";
-export const ONSITE_X_DAY_LABEL = "onsite - X";
-export const ONSITE_T_DAY_LABEL = "onsite - T";
+export const VIRTUAL_DAY_LABEL = "virtual A";
+export const ONSITE_X_DAY_LABEL = "onsite A";
+export const ONSITE_T_DAY_LABEL = "T";
 
-/** One billing choice per day: Virtual, onsite - X, or onsite - T. */
+/** One billing choice per day: virtual A, onsite A, or T. */
 export type DayBillingChoice = "virtual" | "onsite-x" | "onsite-t";
 
 export const DAY_BILLING_CHOICES: ReadonlyArray<{
@@ -183,7 +183,7 @@ export const DAY_BILLING_CHOICES: ReadonlyArray<{
 ];
 
 /**
- * Current day choice. Virtual wins. Untagged onsite days are onsite - T
+ * Current day choice. Virtual wins. Untagged onsite days are T
  * so historical Robbins invoices stay unchanged.
  */
 export function dayBillingChoice(

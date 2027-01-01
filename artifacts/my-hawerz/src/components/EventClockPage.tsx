@@ -16,7 +16,6 @@ import {
   dayNeedsDeleteConfirm,
   dayPhase,
   daySplit,
-  dayWorkType,
   eventSplit,
   formatDuration,
   formatLocalDate,
@@ -45,10 +44,7 @@ import {
   toZonedInputValue,
   zonedWallTimeToUtc,
 } from "@/lib/tz";
-import {
-  estimateVirtualDayEarnings,
-  estimateVirtualEventEarnings,
-} from "@/lib/virtualRates";
+import { estimateVirtualEventEarnings } from "@/lib/virtualRates";
 
 function defaultRangeStart(): string {
   return formatLocalDate(new Date());
@@ -335,8 +331,8 @@ export function EventClockPage({
                       virtualApprox.currency,
                     )}
                   </p>
-                  <p className="mt-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
-                    Virtual approx
+                  <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
+                    {VIRTUAL_DAY_LABEL}
                   </p>
                 </div>
               ) : null}
@@ -661,11 +657,6 @@ function DayCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dayMoneyKey, nowMs, timeZone, day, rates],
   );
-  const virtualDayEarnings = useMemo(
-    () => estimateVirtualDayEarnings(day, { now, timeZone }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dayMoneyKey, nowMs, timeZone, day],
-  );
   const past = isPastCalendarDay(day, now);
   const defaults = useMemo(
     () => defaultsForDay(day, timeZone),
@@ -770,7 +761,7 @@ function DayCard({
               </span>
             ) : null}
             {dayBillingChoice(day) === "virtual" ? (
-              <span className="rounded-md bg-[var(--night)]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--night)]">
+              <span className="rounded-md bg-[var(--night)]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--night)]">
                 {VIRTUAL_DAY_LABEL}
               </span>
             ) : dayBillingChoice(day) === "onsite-x" ? (
@@ -797,20 +788,18 @@ function DayCard({
             {hours.totalMs > 0 || dayEarnings > 0 ? (
               <>
                 {" · "}
-                <span className="font-semibold text-[var(--day)]">
+                <span
+                  className={`font-semibold ${
+                    countingSystemForDay(day) === "acolad-virtual"
+                      ? "text-[var(--night)]"
+                      : "text-[var(--day)]"
+                  }`}
+                >
                   {countingSystemForDay(day) === "acolad-onsite"
                     ? `${ONSITE_X_LABEL} ~${formatMoneyShort(dayEarnings)}`
                     : countingSystemForDay(day) === "tony-onsite"
                       ? `${ONSITE_T_LABEL} ~${formatMoneyShort(dayEarnings)}`
-                      : `~${formatMoneyShort(dayEarnings)}`}
-                </span>
-              </>
-            ) : null}
-            {dayWorkType(day) === "virtual" && virtualDayEarnings > 0 ? (
-              <>
-                {" · "}
-                <span className="font-semibold text-[var(--night)]">
-                  virt ~{formatMoneyShort(virtualDayEarnings)}
+                      : `${VIRTUAL_DAY_LABEL} ~${formatMoneyShort(dayEarnings)}`}
                 </span>
               </>
             ) : null}
@@ -893,8 +882,8 @@ function DayCard({
             })}
           </div>
           <p className="text-[11px] leading-snug text-[var(--muted)]">
-            Virtual bills to Acolad. onsite - X and onsite - T are the two
-            onsite rates.
+            virtual A is the virtual rate. onsite A and T are the two onsite
+            rates.
           </p>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
