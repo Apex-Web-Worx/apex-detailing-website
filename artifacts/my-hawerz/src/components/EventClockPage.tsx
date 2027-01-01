@@ -11,24 +11,28 @@ import { distanceMeters } from "@/lib/geo";
 import {
   autoStopDeadlineMs,
   DAY_BILLING_CHOICES,
-  dayBillingChoice,
-  dayBillingPatch,
+  dayBillingChoices,
+  dayCombinedSplit,
   dayNeedsDeleteConfirm,
   dayPhase,
+  dayPrimaryChoice,
   daySplit,
+  eventBillingChoices,
   eventSplit,
   formatDuration,
   formatLocalDate,
   parseLocalDate,
+  toggleBillingChoice,
   VIRTUAL_DAY_LABEL,
   workplaceForEvent,
+  type DayBillingChoice,
   type EventDay,
   type HourEvent,
 } from "@/lib/hours";
 import {
-  countingSystemForDay,
+  countingSystemForChoice,
   estimateAcoladOnsiteEventEarnings,
-  estimateDayEarnings,
+  estimateDayChoiceEarnings,
   estimateTonyOnsiteEventEarnings,
   formatMoneyShort,
   invoiceRatesFromSettings,
@@ -126,9 +130,10 @@ export function EventClockPage({
   const earningsKey = event.days
     .map(
       (d) =>
-        `${d.id}:${d.startedAt ?? ""}:${d.endedAt ?? ""}:${Number(d.flyIn)}:${Number(d.flyOut)}:${Number(d.show)}:${Number(d.prep)}:${Number(d.loadOut)}:${d.invoiceRate ?? ""}:${d.labelsAt ?? ""}:${d.workType ?? ""}:${d.payer ?? ""}`,
+        `${d.id}:${d.startedAt ?? ""}:${d.endedAt ?? ""}:${Number(d.flyIn)}:${Number(d.flyOut)}:${Number(d.show)}:${Number(d.prep)}:${Number(d.loadOut)}:${d.invoiceRate ?? ""}:${d.labelsAt ?? ""}:${d.workType ?? ""}:${d.payer ?? ""}:${(d.billingChoices ?? []).join(",")}:${JSON.stringify(d.extraClocks ?? [])}`,
     )
-    .join("|");
+    .join("|") + `|${(event.eventTypes ?? []).join(",")}:${event.eventTypesAt ?? ""}`;
+  const selectedTypes = eventBillingChoices(event);
   const eventHours = useMemo(
     () => eventSplit(event, now, workTz),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- earningsKey covers day fields
@@ -149,9 +154,47 @@ export function EventClockPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [earningsKey, nowMs, workTz, event],
   );
-  const showApprox = approxEarnings.total > 0;
-  const showAcoladOnsite = acoladOnsiteApprox.total > 0;
-  const showVirtual = virtualApprox.total > 0;
+  const typeHours = useMemo(() => {
+    const hours: Record<DayBillingChoice, number> = {
+      "onsite-x": 0,
+      "onsite-t": 0,
+      virtual: 0,
+    };
+    for (const day of event.days) {
+      for (const choice of dayBillingChoices(day)) {
+        hours[choice] += estimateDayChoiceEarnings(day, choice, rates, {
+          now,
+          timeZone: workTz,
+        }).hoursMs;
+      }
+    }
+    return hours;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [earningsKey, nowMs, workTz, rates, event]);
+  const typeCards = selectedTypes
+    .map((choice) => {
+      const amount =
+        choice === "onsite-t"
+          ? approxEarnings.total
+          : choice === "onsite-x"
+            ? acoladOnsiteApprox.total
+            : virtualApprox.total;
+      const currency =
+        choice === "onsite-t"
+          ? approxEarnings.currency
+          : choice === "onsite-x"
+            ? acoladOnsiteApprox.currency
+            : virtualApprox.currency;
+      const hoursMs = typeHours[choice];
+      const label =
+        choice === "onsite-x"
+          ? ONSITE_X_LABEL
+          : choice === "onsite-t"
+            ? ONSITE_T_LABEL
+            : VIRTUAL_DAY_LABEL;
+      return { choice, amount, currency, hoursMs, label };
+    })
+    .filter((card) => card.hoursMs > 0 || card.amount > 0);
 
   // Accordion open state is LOCAL only — syncing it via activeDayId made
   // phone + desktop fight (close on one side → reopen on the other).
@@ -297,45 +340,22 @@ export function EventClockPage({
                   Hours
                 </p>
               </div>
-              {showApprox ? (
-                <div>
-                  <p className="font-mono-num text-lg font-semibold leading-none text-[var(--day)]">
-                    {formatMoneyShort(
-                      approxEarnings.total,
-                      approxEarnings.currency,
-                    )}
+              {typeCards.map((card) => (
+                <div key={card.choice}>
+                  <p
+                    className={`font-mono-num text-lg font-semibold leading-none ${
+                      card.choice === "virtual"
+                        ? "text-[var(--night)]"
+                        : "text-[var(--day)]"
+                    }`}
+                  >
+                    {formatMoneyShort(card.amount, card.currency)}
                   </p>
                   <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
-                    {ONSITE_T_LABEL}
+                    {card.label}
                   </p>
                 </div>
-              ) : null}
-              {showAcoladOnsite ? (
-                <div>
-                  <p className="font-mono-num text-lg font-semibold leading-none text-[var(--day)]">
-                    {formatMoneyShort(
-                      acoladOnsiteApprox.total,
-                      acoladOnsiteApprox.currency,
-                    )}
-                  </p>
-                  <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
-                    {ONSITE_X_LABEL}
-                  </p>
-                </div>
-              ) : null}
-              {showVirtual ? (
-                <div>
-                  <p className="font-mono-num text-lg font-semibold leading-none text-[var(--night)]">
-                    {formatMoneyShort(
-                      virtualApprox.total,
-                      virtualApprox.currency,
-                    )}
-                  </p>
-                  <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
-                    {VIRTUAL_DAY_LABEL}
-                  </p>
-                </div>
-              ) : null}
+              ))}
             </div>
           </div>
         </div>
@@ -435,6 +455,79 @@ export function EventClockPage({
         ) : null}
       </section>
 
+      <section className="glass mb-3 rounded-2xl p-3">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+          Event type
+        </p>
+        <p className="mt-1 text-sm leading-snug text-[var(--muted)]">
+          Tap every type this event uses.
+        </p>
+        <div
+          className="mt-3 grid grid-cols-1 gap-2"
+          role="group"
+          aria-label="Event type"
+        >
+          {DAY_BILLING_CHOICES.map((choice) => {
+            const selected = selectedTypes.includes(choice.id);
+            const virtual = choice.id === "virtual";
+            return (
+              <button
+                key={choice.id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => tracker.toggleEventType(event.id, choice.id)}
+                className={`tap flex min-h-12 items-center justify-between rounded-2xl px-4 text-left text-sm font-bold ${
+                  selected
+                    ? virtual
+                      ? "bg-[var(--night)] text-[#1a1200]"
+                      : "bg-[var(--day)] text-[#041018]"
+                    : "border border-[var(--line)] bg-[var(--bg-0)]/50 text-[var(--ink)]"
+                }`}
+              >
+                <span>{choice.label}</span>
+                <span
+                  className={`text-[11px] font-semibold ${
+                    selected
+                      ? virtual
+                        ? "text-[#1a1200]/70"
+                        : "text-[#041018]/70"
+                      : "text-[var(--muted)]"
+                  }`}
+                >
+                  {selected ? "On" : "Off"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {typeCards.length > 0 ? (
+          <div className="mt-3 space-y-2">
+            {typeCards.map((card) => (
+              <div
+                key={card.choice}
+                className="flex items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 px-3 py-2.5"
+              >
+                <div>
+                  <p className="text-sm font-semibold">{card.label}</p>
+                  <p className="text-[11px] text-[var(--muted)]">
+                    {formatDuration(card.hoursMs)}
+                  </p>
+                </div>
+                <p
+                  className={`font-mono-num text-base font-semibold ${
+                    card.choice === "virtual"
+                      ? "text-[var(--night)]"
+                      : "text-[var(--day)]"
+                  }`}
+                >
+                  ~{formatMoneyShort(card.amount, card.currency)}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+
       <div className="mb-2 flex items-end justify-between px-0.5">
         <h2 className="font-display text-base tracking-tight">Days</h2>
         <span className="text-[11px] text-[var(--muted)]">
@@ -455,6 +548,7 @@ export function EventClockPage({
               timeZone={workTz}
               rates={rates}
               tracker={tracker}
+              eventTypes={selectedTypes}
               onToggle={() => {
                 setOpenDayId(open ? null : day.id);
               }}
@@ -508,6 +602,90 @@ export function EventClockPage({
           </div>
         ) : null}
       </section>
+    </div>
+  );
+}
+
+function ExtraClockFields({
+  day,
+  choice,
+  timeZone,
+  onSave,
+}: {
+  day: EventDay;
+  choice: DayBillingChoice;
+  timeZone?: string | null;
+  onSave: (startedAt: string | null, endedAt: string | null) => void;
+}) {
+  const tz = effectiveTimeZone(timeZone);
+  const extra = (day.extraClocks ?? []).find((row) => row.choice === choice);
+  const defaults = defaultsForDay(day, timeZone);
+  const [start, setStart] = useState(
+    extra?.startedAt
+      ? toZonedInputValue(new Date(extra.startedAt), tz)
+      : defaults.start,
+  );
+  const [end, setEnd] = useState(
+    extra?.endedAt ? toZonedInputValue(new Date(extra.endedAt), tz) : defaults.end,
+  );
+  useEffect(() => {
+    setStart(
+      extra?.startedAt
+        ? toZonedInputValue(new Date(extra.startedAt), tz)
+        : defaults.start,
+    );
+    setEnd(
+      extra?.endedAt
+        ? toZonedInputValue(new Date(extra.endedAt), tz)
+        : defaults.end,
+    );
+  }, [extra?.startedAt, extra?.endedAt, defaults.start, defaults.end, tz]);
+  const label =
+    choice === "virtual"
+      ? VIRTUAL_DAY_LABEL
+      : choice === "onsite-x"
+        ? ONSITE_X_LABEL
+        : ONSITE_T_LABEL;
+  return (
+    <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 p-3">
+      <p className="text-sm font-semibold">{label} time</p>
+      <p className="text-[11px] leading-snug text-[var(--muted)]">
+        These hours stay on {label} only. The other type keeps the main clock.
+      </p>
+      <label className="block space-y-1">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+          Clock in
+        </span>
+        <input
+          type="datetime-local"
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+          value={start}
+          onChange={(e) => setStart(e.target.value)}
+        />
+      </label>
+      <label className="block space-y-1">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+          Clock out
+        </span>
+        <input
+          type="datetime-local"
+          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+          value={end}
+          onChange={(e) => setEnd(e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        onClick={() => {
+          const s = parsePicker(start, timeZone);
+          const e = parsePicker(end, timeZone);
+          if (!s || !e) return;
+          onSave(s.toISOString(), e.toISOString());
+        }}
+        className="tap min-h-11 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
+      >
+        Save {label} hours
+      </button>
     </div>
   );
 }
@@ -633,6 +811,7 @@ function DayCard({
   tracker,
   onToggle,
   pendingCalendar,
+  eventTypes,
 }: {
   event: HourEvent;
   day: EventDay;
@@ -643,17 +822,30 @@ function DayCard({
   tracker: ReturnType<typeof useTonyHours>;
   onToggle: () => void;
   pendingCalendar: boolean;
+  eventTypes: DayBillingChoice[];
 }) {
   const phase = dayPhase(day);
   const nowMs = now.getTime();
-  const dayMoneyKey = `${day.startedAt ?? ""}:${day.endedAt ?? ""}:${Number(day.flyIn)}:${Number(day.flyOut)}:${Number(day.show)}:${Number(day.prep)}:${Number(day.loadOut)}:${day.invoiceRate ?? ""}:${day.labelsAt ?? ""}:${day.workType ?? ""}:${day.payer ?? ""}:${rates.dayRate}:${rates.travelRate}:${rates.under10Rate ?? ""}:${rates.over14Rate ?? ""}`;
+  const dayChoices = dayBillingChoices(day);
+  const primaryChoice = dayPrimaryChoice(day);
+  const extraChoices = dayChoices.filter((choice) => choice !== primaryChoice);
+  const dayMoneyKey = `${day.startedAt ?? ""}:${day.endedAt ?? ""}:${Number(day.flyIn)}:${Number(day.flyOut)}:${Number(day.show)}:${Number(day.prep)}:${Number(day.loadOut)}:${day.invoiceRate ?? ""}:${day.labelsAt ?? ""}:${day.workType ?? ""}:${day.payer ?? ""}:${(day.billingChoices ?? []).join(",")}:${JSON.stringify(day.extraClocks ?? [])}:${rates.dayRate}:${rates.travelRate}:${rates.under10Rate ?? ""}:${rates.over14Rate ?? ""}`;
   const hours = useMemo(
+    () => dayCombinedSplit(day, now, timeZone),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dayMoneyKey, nowMs, timeZone, day],
+  );
+  const primaryHours = useMemo(
     () => daySplit(day, now, timeZone),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dayMoneyKey, nowMs, timeZone, day],
   );
-  const dayEarnings = useMemo(
-    () => estimateDayEarnings(day, rates, { now, timeZone }),
+  const dayChoiceMoney = useMemo(
+    () =>
+      dayChoices.map((choice) => ({
+        choice,
+        ...estimateDayChoiceEarnings(day, choice, rates, { now, timeZone }),
+      })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dayMoneyKey, nowMs, timeZone, day, rates],
   );
@@ -760,19 +952,22 @@ function DayCard({
                 Load out
               </span>
             ) : null}
-            {dayBillingChoice(day) === "virtual" ? (
-              <span className="rounded-md bg-[var(--night)]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--night)]">
-                {VIRTUAL_DAY_LABEL}
+            {dayChoices.map((choice) => (
+              <span
+                key={choice}
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
+                  choice === "virtual"
+                    ? "bg-[var(--night)]/15 text-[var(--night)]"
+                    : "bg-[var(--day)]/15 text-[var(--day)]"
+                }`}
+              >
+                {choice === "virtual"
+                  ? VIRTUAL_DAY_LABEL
+                  : choice === "onsite-x"
+                    ? ONSITE_X_LABEL
+                    : ONSITE_T_LABEL}
               </span>
-            ) : dayBillingChoice(day) === "onsite-x" ? (
-              <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--day)]">
-                {ONSITE_X_LABEL}
-              </span>
-            ) : (
-              <span className="rounded-md bg-[var(--day)]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--day)]">
-                {ONSITE_T_LABEL}
-              </span>
-            )}
+            ))}
           </div>
           <p className="mt-0.5 text-xs text-[var(--muted)]">
             {day.calendarDate
@@ -785,24 +980,26 @@ function DayCard({
             {hours.overtimeMs > 0
               ? ` · OT ${formatDuration(hours.overtimeMs)}`
               : ""}
-            {hours.totalMs > 0 || dayEarnings > 0 ? (
-              <>
-                {" · "}
-                <span
-                  className={`font-semibold ${
-                    countingSystemForDay(day) === "acolad-virtual"
-                      ? "text-[var(--night)]"
-                      : "text-[var(--day)]"
-                  }`}
-                >
-                  {countingSystemForDay(day) === "acolad-onsite"
-                    ? `${ONSITE_X_LABEL} ~${formatMoneyShort(dayEarnings)}`
-                    : countingSystemForDay(day) === "tony-onsite"
-                      ? `${ONSITE_T_LABEL} ~${formatMoneyShort(dayEarnings)}`
-                      : `${VIRTUAL_DAY_LABEL} ~${formatMoneyShort(dayEarnings)}`}
+            {dayChoiceMoney
+              .filter((row) => row.hoursMs > 0 || row.total > 0)
+              .map((row) => (
+                <span key={row.choice}>
+                  {" · "}
+                  <span
+                    className={`font-semibold ${
+                      countingSystemForChoice(row.choice) === "acolad-virtual"
+                        ? "text-[var(--night)]"
+                        : "text-[var(--day)]"
+                    }`}
+                  >
+                    {row.choice === "onsite-x"
+                      ? `${ONSITE_X_LABEL} ~${formatMoneyShort(row.total)}`
+                      : row.choice === "onsite-t"
+                        ? `${ONSITE_T_LABEL} ~${formatMoneyShort(row.total)}`
+                        : `${VIRTUAL_DAY_LABEL} ~${formatMoneyShort(row.total)}`}
+                  </span>
                 </span>
-              </>
-            ) : null}
+              ))}
           </p>
         </div>
         <ChevronDown
@@ -847,44 +1044,54 @@ function DayCard({
             />
           </label>
 
-          <div
-            className="grid grid-cols-3 gap-2"
-            role="radiogroup"
-            aria-label="Day billing"
-          >
-            {DAY_BILLING_CHOICES.map((choice) => {
-              const selected = dayBillingChoice(day) === choice.id;
-              const virtual = choice.id === "virtual";
-              return (
-                <button
-                  key={choice.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() =>
-                    tracker.setDayBilling(
-                      event.id,
-                      day.id,
-                      dayBillingPatch(choice.id),
-                    )
-                  }
-                  className={`tap min-h-11 rounded-xl px-1 text-center text-[12px] font-bold leading-tight sm:text-sm ${
-                    selected
-                      ? virtual
-                        ? "bg-[var(--night)] text-[#1a1200]"
-                        : "bg-[var(--day)] text-[#041018]"
-                      : "border border-[var(--line)] text-[var(--muted)]"
-                  }`}
-                >
-                  {choice.label}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-[11px] leading-snug text-[var(--muted)]">
-            virtual A is the virtual rate. onsite A and T are the two onsite
-            rates.
-          </p>
+          {eventTypes.length > 1 ? (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+                This day
+              </p>
+              <div
+                className="grid grid-cols-1 gap-2"
+                role="group"
+                aria-label="This day type"
+              >
+                {DAY_BILLING_CHOICES.filter((choice) =>
+                  eventTypes.includes(choice.id),
+                ).map((choice) => {
+                  const selected = dayChoices.includes(choice.id);
+                  const virtual = choice.id === "virtual";
+                  return (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        tracker.setDayBillingChoices(
+                          event.id,
+                          day.id,
+                          toggleBillingChoice(dayChoices, choice.id),
+                        )
+                      }
+                      className={`tap flex min-h-11 items-center justify-between rounded-xl px-3 text-sm font-bold ${
+                        selected
+                          ? virtual
+                            ? "bg-[var(--night)] text-[#1a1200]"
+                            : "bg-[var(--day)] text-[#041018]"
+                          : "border border-[var(--line)] text-[var(--muted)]"
+                      }`}
+                    >
+                      <span>{choice.label}</span>
+                      <span className="text-[11px] font-semibold opacity-70">
+                        {selected ? "On" : "Off"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] leading-snug text-[var(--muted)]">
+                Pick every type this day used. Each type keeps its own hours.
+              </p>
+            </div>
+          ) : null}
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <button
@@ -959,11 +1166,39 @@ function DayCard({
           </div>
 
           <HourMeter
-            label="Hours"
-            split={hours}
+            label={
+              extraChoices.length > 0
+                ? `${
+                    primaryChoice === "virtual"
+                      ? VIRTUAL_DAY_LABEL
+                      : primaryChoice === "onsite-x"
+                        ? ONSITE_X_LABEL
+                        : ONSITE_T_LABEL
+                  } hours`
+                : "Hours"
+            }
+            split={extraChoices.length > 0 ? primaryHours : hours}
             live={phase === "running"}
             compact
           />
+
+          {extraChoices.map((choice) => (
+            <ExtraClockFields
+              key={choice}
+              day={day}
+              choice={choice}
+              timeZone={timeZone}
+              onSave={(startedAt, endedAt) =>
+                tracker.setDayExtraClock(
+                  event.id,
+                  day.id,
+                  choice,
+                  startedAt,
+                  endedAt,
+                )
+              }
+            />
+          ))}
 
           {phase === "ready" ? (
             <div className="space-y-2">
@@ -1144,7 +1379,7 @@ function DayCard({
                 className="tap inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--danger)] px-4 text-base font-bold text-white"
               >
                 <Square className="h-4 w-4 fill-current" />
-                Clock out · {formatDuration(hours.totalMs)}
+                Clock out · {formatDuration(primaryHours.totalMs)}
               </button>
               {day.startedAt ? (
                 <p className="text-[11px] text-[var(--muted)]">

@@ -9,8 +9,9 @@
  *   ≤4h → $400 · >4–8h → $800 · beyond 8h → $100/h
  */
 import {
+  dayBillingSlices,
+  dayForSlice,
   daySplit,
-  dayWorkType,
   OVERTIME_AFTER_MS,
   type EventDay,
   type HourEvent,
@@ -190,7 +191,7 @@ export function estimateVirtualDayEarnings(
   return Math.round(weekdayVirtualPay(split) * 100) / 100;
 }
 
-/** Sum of virtual approx across virtual days only. Onsite days are excluded. */
+/** Sum of virtual approx across virtual slices only. Onsite hours are excluded. */
 export function estimateVirtualEventEarnings(
   event: HourEvent,
   opts: { now?: Date; timeZone?: string | null } = {},
@@ -198,8 +199,27 @@ export function estimateVirtualEventEarnings(
   const tz = opts.timeZone ?? event.workplaceTimeZone;
   let total = 0;
   for (const day of event.days || []) {
-    if (dayWorkType(day) !== "virtual") continue;
-    total += estimateVirtualDayEarnings(day, { now: opts.now, timeZone: tz });
+    for (const slice of dayBillingSlices(day)) {
+      if (slice.choice !== "virtual") continue;
+      total += estimateVirtualDayEarnings(dayForSlice(day, slice), {
+        now: opts.now,
+        timeZone: tz,
+      });
+    }
   }
   return { total: Math.round(total * 100) / 100, currency: "USD" };
+}
+
+/** Hours on the virtual slice(s) of this day. */
+export function virtualSliceHoursMs(
+  day: EventDay,
+  opts: { now?: Date; timeZone?: string | null } = {},
+): number {
+  const now = opts.now ?? new Date();
+  let total = 0;
+  for (const slice of dayBillingSlices(day)) {
+    if (slice.choice !== "virtual") continue;
+    total += daySplit(dayForSlice(day, slice), now, opts.timeZone).totalMs;
+  }
+  return total;
 }

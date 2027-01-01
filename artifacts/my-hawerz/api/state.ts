@@ -495,6 +495,90 @@ function labelsMsRaw(day: Record<string, unknown>): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+const BILLING_CHOICES = ["onsite-x", "onsite-t", "virtual"] as const;
+
+function normalizeChoicesRaw(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (item === "virtual" || item === "onsite-x" || item === "onsite-t") {
+      seen.add(item);
+    }
+  }
+  return BILLING_CHOICES.filter((id) => seen.has(id));
+}
+
+function normalizeExtraClocksRaw(
+  raw: unknown,
+): Array<{ choice: string; startedAt: string | null; endedAt: string | null }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{
+    choice: string;
+    startedAt: string | null;
+    endedAt: string | null;
+  }> = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const choice = typeof row.choice === "string" ? row.choice : "";
+    if (
+      (choice !== "virtual" && choice !== "onsite-x" && choice !== "onsite-t") ||
+      seen.has(choice)
+    ) {
+      continue;
+    }
+    seen.add(choice);
+    out.push({
+      choice,
+      startedAt: typeof row.startedAt === "string" ? row.startedAt : null,
+      endedAt: typeof row.endedAt === "string" ? row.endedAt : null,
+    });
+  }
+  return out;
+}
+
+function pickChoicesRaw(
+  preferred: unknown,
+  fallback: unknown,
+  winnerDefined: boolean,
+): string[] | null {
+  if (winnerDefined) {
+    const next = normalizeChoicesRaw(preferred);
+    return next.length > 1 ? next : null;
+  }
+  const first = normalizeChoicesRaw(preferred);
+  if (first.length > 1) return first;
+  const second = normalizeChoicesRaw(fallback);
+  if (second.length > 1) return second;
+  return first.length > 0 ? first : second.length > 0 ? second : null;
+}
+
+function pickExtraClocksRaw(
+  preferred: unknown,
+  fallback: unknown,
+  winnerDefined: boolean,
+): Array<{ choice: string; startedAt: string | null; endedAt: string | null }> | null {
+  if (winnerDefined) {
+    const next = normalizeExtraClocksRaw(preferred);
+    return next.length > 0 ? next : null;
+  }
+  const first = normalizeExtraClocksRaw(preferred);
+  const second = normalizeExtraClocksRaw(fallback);
+  if (first.length === 0) return second.length > 0 ? second : null;
+  if (second.length === 0) return first;
+  const byChoice = new Map(second.map((row) => [row.choice, row]));
+  for (const row of first) {
+    const prev = byChoice.get(row.choice);
+    byChoice.set(row.choice, {
+      choice: row.choice,
+      startedAt: row.startedAt || prev?.startedAt || null,
+      endedAt: row.endedAt || prev?.endedAt || null,
+    });
+  }
+  return [...byChoice.values()];
+}
+
 /**
  * Name + day tags follow newer labelsAt (not clock richness). Keep in sync
  * with src/lib/mergeState.ts pickDayLabels.
@@ -521,6 +605,16 @@ function pickDayLabelsRaw(
         ? src.workType
         : null,
     payer: src.payer === "acolad" || src.payer === "tony" ? src.payer : null,
+    billingChoices: pickChoicesRaw(
+      src.billingChoices,
+      (src === a ? b : a).billingChoices,
+      src.billingChoices !== undefined,
+    ),
+    extraClocks: pickExtraClocksRaw(
+      src.extraClocks,
+      (src === a ? b : a).extraClocks,
+      src.extraClocks !== undefined,
+    ),
   });
   if (am > bm) return from(a, b.name);
   if (bm > am) return from(b, a.name);
@@ -559,6 +653,8 @@ function pickDayLabelsRaw(
         : b.payer === "acolad" || b.payer === "tony"
           ? b.payer
           : null,
+    billingChoices: pickChoicesRaw(a.billingChoices, b.billingChoices, false),
+    extraClocks: pickExtraClocksRaw(a.extraClocks, b.extraClocks, false),
   };
 }
 
@@ -784,6 +880,31 @@ function mergeDayRecords(
  *   sent empty/null clocks (that was wiping Destiny hours on publish/sync).
  * - Within a day id, keep the richer clock (startedAt/endedAt never lose to null).
  */
+function pickEventTypesRaw(
+  prev: Record<string, unknown>,
+  ev: Record<string, unknown>,
+): { eventTypes: string[] | null; eventTypesAt: string | null } {
+  const prevMs = Date.parse(
+    typeof prev.eventTypesAt === "string" ? prev.eventTypesAt : "",
+  );
+  const nextMs = Date.parse(
+    typeof ev.eventTypesAt === "string" ? ev.eventTypesAt : "",
+  );
+  const prevStamp = Number.isFinite(prevMs) ? prevMs : 0;
+  const nextStamp = Number.isFinite(nextMs) ? nextMs : 0;
+  const src = nextStamp > prevStamp ? ev : prevStamp > nextStamp ? prev : ev;
+  const other = src === ev ? prev : ev;
+  const types = normalizeChoicesRaw(src.eventTypes);
+  const fallback = normalizeChoicesRaw(other.eventTypes);
+  return {
+    eventTypes: types.length > 0 ? types : fallback.length > 0 ? fallback : null,
+    eventTypesAt:
+      (typeof src.eventTypesAt === "string" && src.eventTypesAt) ||
+      (typeof other.eventTypesAt === "string" && other.eventTypesAt) ||
+      null,
+  };
+}
+
 function mergeStateForWrite(
   current: Record<string, unknown>,
   incoming: Record<string, unknown>,
@@ -881,6 +1002,7 @@ function mergeStateForWrite(
         nextMetaMs >= prevMetaMs
           ? ev.metaAt || prev.metaAt || null
           : prev.metaAt || ev.metaAt || null,
+      ...pickEventTypesRaw(prev, ev),
       deletedDayIds,
       days: [...dayById.values()],
     });

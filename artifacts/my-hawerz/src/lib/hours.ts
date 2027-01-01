@@ -63,6 +63,16 @@ export type EventDay = {
   /** Optional flat invoice day rate override (USD). */
   invoiceRate?: number | null;
   /**
+   * Types this day used. Missing → one type from workType/payer so
+   * historical days stay on their old card.
+   */
+  billingChoices?: DayBillingChoice[] | null;
+  /**
+   * Extra clocks for additional types on the same day. The primary
+   * startedAt/endedAt clock stays on the day's original type.
+   */
+  extraClocks?: DayExtraClock[] | null;
+  /**
    * Set when the user clears a finished day. Sync must prefer this over a
    * stale finished copy from the other device (clear was reverting on reload).
    */
@@ -122,6 +132,13 @@ export type HourEvent = {
    * (merge unions days by id otherwise).
    */
   deletedDayIds?: Record<string, string> | null;
+  /**
+   * Event types the user selected. Missing → types inferred from days.
+   * More than one type can be on at once.
+   */
+  eventTypes?: DayBillingChoice[] | null;
+  /** Last event-type edit. Merge prefers the newer stamp. */
+  eventTypesAt?: string | null;
 };
 
 /** True when deleting the day should ask for confirm (hours or tags). */
@@ -137,11 +154,30 @@ export function dayNeedsDeleteConfirm(day: EventDay): boolean {
   if (day.workType === "virtual" || day.payer === "acolad") {
     return true;
   }
+  if (normalizeBillingChoices(day.billingChoices).length > 1) return true;
+  if (normalizeExtraClocks(day.extraClocks).some((row) => row.startedAt)) {
+    return true;
+  }
   return false;
 }
 
 export type DayWorkType = "virtual" | "onsite";
 export type DayPayer = "acolad" | "tony";
+
+/** One extra clock for a second type on the same day. */
+export type DayExtraClock = {
+  choice: DayBillingChoice;
+  startedAt: string | null;
+  endedAt: string | null;
+};
+
+/** Hours for one billing type on a day. Primary uses startedAt/endedAt. */
+export type DayBillingSlice = {
+  choice: DayBillingChoice;
+  startedAt: string | null;
+  endedAt: string | null;
+  primary: boolean;
+};
 
 /** Untagged / historical days stay onsite. */
 export function dayWorkType(
@@ -159,31 +195,73 @@ export function dayInvoicePayer(
 }
 
 export function dayBillsToPayer(
-  day: Pick<EventDay, "workType" | "payer">,
+  day: Pick<EventDay, "workType" | "payer" | "billingChoices">,
   payer: DayPayer,
 ): boolean {
-  return dayInvoicePayer(day) === payer;
+  return dayBillingChoices(day).some(
+    (choice) => payerForChoice(choice) === payer,
+  );
 }
 
 /** Visible day-chooser names. Invoice clients and Sheet tabs stay Acolad / Tony Robbins. */
 export const VIRTUAL_DAY_LABEL = "virtual A";
 export const ONSITE_X_DAY_LABEL = "onsite A";
-export const ONSITE_T_DAY_LABEL = "T";
+export const ONSITE_T_DAY_LABEL = "onsite T";
 
-/** One billing choice per day: virtual A, onsite A, or T. */
+/** Billing choice: virtual A, onsite A, or onsite T. */
 export type DayBillingChoice = "virtual" | "onsite-x" | "onsite-t";
 
 export const DAY_BILLING_CHOICES: ReadonlyArray<{
   id: DayBillingChoice;
   label: string;
 }> = [
-  { id: "virtual", label: VIRTUAL_DAY_LABEL },
   { id: "onsite-x", label: ONSITE_X_DAY_LABEL },
   { id: "onsite-t", label: ONSITE_T_DAY_LABEL },
+  { id: "virtual", label: VIRTUAL_DAY_LABEL },
 ];
 
+const BILLING_CHOICE_ORDER: readonly DayBillingChoice[] = [
+  "onsite-x",
+  "onsite-t",
+  "virtual",
+];
+
+export function isDayBillingChoice(value: unknown): value is DayBillingChoice {
+  return value === "virtual" || value === "onsite-x" || value === "onsite-t";
+}
+
+/** Unique choices in onsite A, onsite T, virtual A order. */
+export function normalizeBillingChoices(
+  raw: unknown,
+): DayBillingChoice[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<DayBillingChoice>();
+  for (const item of raw) {
+    if (isDayBillingChoice(item)) seen.add(item);
+  }
+  return BILLING_CHOICE_ORDER.filter((id) => seen.has(id));
+}
+
+export function normalizeExtraClocks(raw: unknown): DayExtraClock[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DayExtraClock[] = [];
+  const seen = new Set<DayBillingChoice>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (!isDayBillingChoice(row.choice) || seen.has(row.choice)) continue;
+    seen.add(row.choice);
+    out.push({
+      choice: row.choice,
+      startedAt: typeof row.startedAt === "string" ? row.startedAt : null,
+      endedAt: typeof row.endedAt === "string" ? row.endedAt : null,
+    });
+  }
+  return out;
+}
+
 /**
- * Current day choice. Virtual wins. Untagged onsite days are T
+ * Current day choice. Virtual wins. Untagged onsite days are onsite T
  * so historical Robbins invoices stay unchanged.
  */
 export function dayBillingChoice(
@@ -201,6 +279,159 @@ export function dayBillingPatch(choice: DayBillingChoice): {
   if (choice === "virtual") return { workType: "virtual", payer: "acolad" };
   if (choice === "onsite-x") return { workType: "onsite", payer: "acolad" };
   return { workType: "onsite", payer: "tony" };
+}
+
+export function payerForChoice(choice: DayBillingChoice): DayPayer {
+  return choice === "onsite-t" ? "tony" : "acolad";
+}
+
+/**
+ * Types this day used. Historical days without billingChoices stay on
+ * their single workType/payer card.
+ */
+export function dayBillingChoices(
+  day: Pick<EventDay, "workType" | "payer" | "billingChoices">,
+): DayBillingChoice[] {
+  const saved = normalizeBillingChoices(day.billingChoices);
+  if (saved.length > 0) return saved;
+  return [dayBillingChoice(day)];
+}
+
+/** Primary clock type: original workType/payer if still selected. */
+export function dayPrimaryChoice(
+  day: Pick<EventDay, "workType" | "payer" | "billingChoices">,
+): DayBillingChoice {
+  const choices = dayBillingChoices(day);
+  const historical = dayBillingChoice(day);
+  return choices.includes(historical) ? historical : choices[0]!;
+}
+
+/**
+ * One slice per selected type. The primary clock stays on startedAt/endedAt.
+ * Extra types use extraClocks so the same hours are never billed twice.
+ */
+export function dayBillingSlices(
+  day: Pick<
+    EventDay,
+    | "workType"
+    | "payer"
+    | "billingChoices"
+    | "extraClocks"
+    | "startedAt"
+    | "endedAt"
+  >,
+): DayBillingSlice[] {
+  const choices = dayBillingChoices(day);
+  const primary = dayPrimaryChoice(day);
+  const extras = normalizeExtraClocks(day.extraClocks);
+  return choices.map((choice) => {
+    if (choice === primary) {
+      return {
+        choice,
+        startedAt: day.startedAt ?? null,
+        endedAt: day.endedAt ?? null,
+        primary: true,
+      };
+    }
+    const extra = extras.find((row) => row.choice === choice);
+    return {
+      choice,
+      startedAt: extra?.startedAt ?? null,
+      endedAt: extra?.endedAt ?? null,
+      primary: false,
+    };
+  });
+}
+
+/** Day view for one slice so rate cards keep their existing math. */
+export function dayForSlice(
+  day: EventDay,
+  slice: DayBillingSlice,
+): EventDay {
+  return {
+    ...day,
+    ...dayBillingPatch(slice.choice),
+    startedAt: slice.startedAt,
+    endedAt: slice.endedAt,
+    billingChoices: [slice.choice],
+    extraClocks: null,
+    invoiceRate: slice.primary ? day.invoiceRate : null,
+  };
+}
+
+export function dayHasBillingChoice(
+  day: Pick<EventDay, "workType" | "payer" | "billingChoices">,
+  choice: DayBillingChoice,
+): boolean {
+  return dayBillingChoices(day).includes(choice);
+}
+
+/** Patch that records a day's selected types without moving saved hours. */
+export function dayChoicesPatch(
+  day: EventDay,
+  choices: DayBillingChoice[],
+): Pick<EventDay, "workType" | "payer" | "billingChoices" | "extraClocks"> {
+  const next = normalizeBillingChoices(choices);
+  const selected = next.length > 0 ? next : [dayBillingChoice(day)];
+  const historical = dayBillingChoice(day);
+  const primary = selected.includes(historical) ? historical : selected[0]!;
+  const extras = normalizeExtraClocks(day.extraClocks).filter((row) =>
+    selected.includes(row.choice) && row.choice !== primary,
+  );
+  for (const choice of selected) {
+    if (choice === primary) continue;
+    if (!extras.some((row) => row.choice === choice)) {
+      extras.push({ choice, startedAt: null, endedAt: null });
+    }
+  }
+  return {
+    ...dayBillingPatch(primary),
+    billingChoices: selected.length === 1 ? null : selected,
+    extraClocks: extras.length > 0 ? extras : null,
+  };
+}
+
+/**
+ * Event types shown in the chooser. Saved selection wins; otherwise
+ * infer from days so old events keep their cards.
+ */
+export function eventBillingChoices(
+  event: Pick<HourEvent, "eventTypes" | "days">,
+): DayBillingChoice[] {
+  const saved = normalizeBillingChoices(event.eventTypes);
+  if (saved.length > 0) return saved;
+  const inferred = new Set<DayBillingChoice>();
+  for (const day of event.days ?? []) {
+    for (const choice of dayBillingChoices(day)) inferred.add(choice);
+  }
+  const ordered = BILLING_CHOICE_ORDER.filter((id) => inferred.has(id));
+  return ordered.length > 0 ? ordered : ["onsite-t"];
+}
+
+/** Toggle one event type. The last remaining type stays on. */
+export function toggleBillingChoice(
+  current: DayBillingChoice[],
+  id: DayBillingChoice,
+): DayBillingChoice[] {
+  const selected = normalizeBillingChoices(current);
+  if (selected.includes(id)) {
+    const next = selected.filter((choice) => choice !== id);
+    return next.length > 0 ? next : selected;
+  }
+  return normalizeBillingChoices([...selected, id]);
+}
+
+/** True when any day still has a clock on this type. */
+export function eventTypeHasClockedHours(
+  event: Pick<HourEvent, "days">,
+  choice: DayBillingChoice,
+): boolean {
+  for (const day of event.days ?? []) {
+    for (const slice of dayBillingSlices(day)) {
+      if (slice.choice === choice && slice.startedAt) return true;
+    }
+  }
+  return false;
 }
 
 export function dayPhase(day: EventDay): "ready" | "running" | "finished" {
@@ -524,6 +755,14 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
       partial.payer === "acolad" || partial.payer === "tony"
         ? partial.payer
         : null,
+    billingChoices: (() => {
+      const choices = normalizeBillingChoices(partial.billingChoices);
+      return choices.length > 1 ? choices : null;
+    })(),
+    extraClocks: (() => {
+      const clocks = normalizeExtraClocks(partial.extraClocks);
+      return clocks.length > 0 ? clocks : null;
+    })(),
   };
 }
 
@@ -802,6 +1041,18 @@ export function daySplit(
   return splitHours(start, end, timeZone);
 }
 
+/** Combined hours across every type clock on this day. */
+export function dayCombinedSplit(
+  day: EventDay,
+  now = new Date(),
+  timeZone?: string | null,
+): HourSplit {
+  return dayBillingSlices(day).reduce(
+    (acc, slice) => addSplits(acc, daySplit(dayForSlice(day, slice), now, timeZone)),
+    emptySplit(),
+  );
+}
+
 export function eventSplit(
   event: HourEvent,
   now = new Date(),
@@ -810,7 +1061,7 @@ export function eventSplit(
   const days = event.days ?? [];
   if (days.length === 0) return emptySplit();
   return days.reduce(
-    (acc, d) => addSplits(acc, daySplit(d, now, timeZone)),
+    (acc, d) => addSplits(acc, dayCombinedSplit(d, now, timeZone)),
     emptySplit(),
   );
 }

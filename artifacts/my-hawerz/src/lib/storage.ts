@@ -1,5 +1,12 @@
 import type { Workplace } from "./geo";
-import { makeDays, newDayId, type EventDay, type HourEvent } from "./hours";
+import {
+  makeDays,
+  newDayId,
+  normalizeBillingChoices,
+  normalizeExtraClocks,
+  type EventDay,
+  type HourEvent,
+} from "./hours";
 import {
   DEFAULT_INVOICE_FROM,
   attachLegacyRobbinsWebhook,
@@ -492,6 +499,14 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
               ? d.workType
               : null,
           payer: d.payer === "acolad" || d.payer === "tony" ? d.payer : null,
+          billingChoices: (() => {
+            const choices = normalizeBillingChoices(d.billingChoices);
+            return choices.length > 1 ? choices : null;
+          })(),
+          extraClocks: (() => {
+            const clocks = normalizeExtraClocks(d.extraClocks);
+            return clocks.length > 0 ? clocks : null;
+          })(),
         }),
       )
     : [];
@@ -547,6 +562,11 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
       : [],
     metaAt: typeof raw.metaAt === "string" ? raw.metaAt : null,
     deletedDayIds,
+    eventTypes: (() => {
+      const types = normalizeBillingChoices(raw.eventTypes);
+      return types.length > 0 ? types : null;
+    })(),
+    eventTypesAt: typeof raw.eventTypesAt === "string" ? raw.eventTypesAt : null,
   };
 }
 

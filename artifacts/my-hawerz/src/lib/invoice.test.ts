@@ -346,6 +346,67 @@ describe("split payer invoices", () => {
     assert.equal(doc.sheetTabName, "January 2027 Tony Robbins");
   });
 
+  it("same-day virtual and onsite T hours bill on separate invoices", async () => {
+    const { dayChoicesPatch } = await import("./hours.ts");
+    const { estimateVirtualDayEarnings } = await import("./virtualRates.ts");
+    const base = {
+      id: "mix",
+      name: "Day 1 · Jan 12",
+      calendarDate: "2027-01-12",
+      workType: "onsite" as const,
+      payer: "tony" as const,
+      startedAt: "2027-01-12T14:00:00.000Z",
+      endedAt: "2027-01-12T20:00:00.000Z",
+      source: "manual" as const,
+    };
+    const mixed = {
+      ...base,
+      ...dayChoicesPatch(base, ["onsite-t", "virtual"]),
+      extraClocks: [
+        {
+          choice: "virtual" as const,
+          startedAt: "2027-01-12T21:00:00.000Z",
+          endedAt: "2027-01-13T01:00:00.000Z",
+        },
+      ],
+    };
+    const event = {
+      id: "ev_mix",
+      name: "Mixed day",
+      workplaceName: "Remote",
+      workplaceTimeZone: "America/New_York",
+      days: [mixed],
+    };
+    const now = new Date("2027-01-16T12:00:00.000Z");
+    const virtualPay = estimateVirtualDayEarnings(
+      {
+        ...mixed,
+        workType: "virtual",
+        payer: "acolad",
+        startedAt: "2027-01-12T21:00:00.000Z",
+        endedAt: "2027-01-13T01:00:00.000Z",
+        billingChoices: ["virtual"],
+        extraClocks: null,
+      },
+      { timeZone: "America/New_York" },
+    );
+    const tony = buildInvoiceDoc(
+      event,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Tony Robbins" },
+      { now, timeZone: "America/New_York", payer: "tony" },
+    );
+    const aco = buildInvoiceDoc(
+      event,
+      ROBBINS_RATES,
+      { accountInfo: "", clientLabel: "Acolad" },
+      { now, timeZone: "America/New_York", payer: "acolad" },
+    );
+    assert.equal(tony.grandTotal, 450);
+    assert.equal(aco.grandTotal, virtualPay);
+    assert.equal(tony.lines.some((l) => /Virtual/.test(l.description)), false);
+  });
+
   it("sheet tab names differ per payer", async () => {
     const { buildSheetTabName } = await import("./invoice.ts");
     const event = splitPayerEvent();
