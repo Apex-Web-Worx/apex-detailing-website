@@ -6,6 +6,7 @@ import {
   text,
   timestamp,
   index,
+  uniqueIndex,
   jsonb,
 } from "drizzle-orm/pg-core";
 
@@ -24,6 +25,7 @@ export const invoiceClientsTable = pgTable("invoice_clients", {
   email: text("email").notNull().default(""),
   notes: text("notes").notNull().default(""),
   sheetsWebhook: text("sheets_webhook").notNull().default(""),
+  nextNumber: integer("next_number").notNull().default(20),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -75,7 +77,7 @@ export const invoicesTable = pgTable(
     clientId: integer("client_id")
       .notNull()
       .references(() => invoiceClientsTable.id, { onDelete: "cascade" }),
-    invoiceNo: integer("invoice_no").notNull().unique(),
+    invoiceNo: integer("invoice_no").notNull(),
     invoiceDate: text("invoice_date").notNull(),
     sheetTabName: text("sheet_tab_name").notNull().default(""),
     sheetUrl: text("sheet_url"),
@@ -86,7 +88,10 @@ export const invoicesTable = pgTable(
     xlsx: bytea("xlsx").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("invoices_client_id_idx").on(table.clientId)],
+  (table) => [
+    index("invoices_client_id_idx").on(table.clientId),
+    uniqueIndex("invoices_client_invoice_no_uidx").on(table.clientId, table.invoiceNo),
+  ],
 );
 
 /** Website-owned invoice logos (Apex, Cerakote, Pro Team). */

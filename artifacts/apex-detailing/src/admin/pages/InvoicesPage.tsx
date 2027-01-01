@@ -12,6 +12,7 @@ type Client = {
   email: string;
   notes: string;
   sheetsWebhook: string;
+  nextNumber: number;
 };
 
 type DraftLine = {
@@ -86,7 +87,6 @@ function InvoiceClientList({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [webhook, setWebhook] = useState("");
-  const [nextNumber, setNextNumber] = useState("20");
   const [showNew, setShowNew] = useState(false);
 
   const load = useCallback(async () => {
@@ -97,7 +97,6 @@ function InvoiceClientList({ token }: { token: string }) {
     setClients(rows);
     setSettings(cfg);
     setWebhook(cfg.sheetsWebhook || "");
-    setNextNumber(String(cfg.nextNumber || 20));
     if (rows.length === 0) setShowNew(true);
   }, [token]);
 
@@ -146,27 +145,6 @@ function InvoiceClientList({ token }: { token: string }) {
     }
   };
 
-  const saveNextNumber = async () => {
-    const value = Math.floor(Number(nextNumber));
-    if (!Number.isFinite(value) || value < 1) {
-      setError("Invoice number must be 1 or higher.");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await adminJson("/api/admin/invoice-settings", token, {
-        method: "PATCH",
-        body: JSON.stringify({ nextNumber: value }),
-      });
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save invoice number");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const saveWebhook = async () => {
     setBusy(true);
     setError(null);
@@ -198,28 +176,6 @@ function InvoiceClientList({ token }: { token: string }) {
           </p>
         </div>
       </div>
-
-      <AdminCard hover={false} className="p-4 space-y-3">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">Next invoice number</p>
-        <div className="flex flex-col min-[380px]:flex-row gap-2">
-          <input
-            className={`${fieldClass} min-h-12`}
-            inputMode="numeric"
-            value={nextNumber}
-            onChange={(e) => setNextNumber(e.target.value.replace(/[^\d]/g, ""))}
-            aria-label="Next invoice number"
-          />
-          <PrimaryButton
-            type="button"
-            className="w-full min-[380px]:w-auto min-h-12 shrink-0"
-            disabled={busy || !nextNumber}
-            onClick={() => void saveNextNumber()}
-          >
-            Save number
-          </PrimaryButton>
-        </div>
-        <p className="text-xs text-[#9CA3AF]">The next invoice will use this number, then count up.</p>
-      </AdminCard>
 
       <div className="flex flex-col sm:flex-row gap-2">
         <input
@@ -309,6 +265,7 @@ function InvoiceClientList({ token }: { token: string }) {
                     <p className="text-sm text-[#9CA3AF] truncate">
                       {[c.phone, c.email].filter(Boolean).join(" · ") || "Open to add charges"}
                     </p>
+                    <p className="text-xs text-[#9CA3AF] mt-1">Next invoice #{c.nextNumber || 20}</p>
                     {c.sheetsWebhook ? (
                       <p className="text-xs text-[#23B9FF] mt-1">Own Google Sheet webhook</p>
                     ) : null}
@@ -368,7 +325,7 @@ function InvoiceClientList({ token }: { token: string }) {
             Save webhook
           </GhostButton>
           {settings ? (
-            <p className="text-xs text-[#9CA3AF]">Next invoice no. {settings.nextNumber}</p>
+            <p className="text-xs text-[#9CA3AF]">Each client keeps its own invoice number.</p>
           ) : null}
         </div>
       </details>
@@ -396,18 +353,15 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   const [note, setNote] = useState<string | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState("Invoice preview");
-  const [nextNumber, setNextNumber] = useState<number | null>(null);
+  const [nextNumber, setNextNumber] = useState("20");
 
   const load = useCallback(async () => {
-    const [data, cfg] = await Promise.all([
-      adminJson<{
-        client: Client;
-        lines: DraftLine[];
-        invoices: InvoiceRow[];
-      }>(`/api/admin/invoice-clients/${clientId}`, token),
-      adminJson<Settings>("/api/admin/invoice-settings", token),
-    ]);
-    setNextNumber(cfg.nextNumber);
+    const data = await adminJson<{
+      client: Client;
+      lines: DraftLine[];
+      invoices: InvoiceRow[];
+    }>(`/api/admin/invoice-clients/${clientId}`, token);
+    setNextNumber(String(data.client.nextNumber || 20));
     setClient(data.client);
     setEditLabel(data.client.label);
     setEditBillTo(data.client.billTo);
@@ -423,6 +377,28 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
   }, [load]);
 
   const draftTotal = lines.reduce((n, l) => n + l.rateCents, 0);
+
+  const saveNextNumber = async () => {
+    const value = Math.floor(Number(nextNumber));
+    if (!Number.isFinite(value) || value < 1) {
+      setError("Invoice number must be 1 or higher.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await adminJson(`/api/admin/invoice-clients/${clientId}`, token, {
+        method: "PATCH",
+        body: JSON.stringify({ nextNumber: value }),
+      });
+      setNote(`Next invoice number saved as ${value}.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save invoice number");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const saveClient = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -627,6 +603,28 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
         <h2 className="text-xl sm:text-2xl font-bold break-words">{client.label}</h2>
         <p className="text-sm text-[#9CA3AF] whitespace-pre-wrap mt-1">{client.billTo}</p>
       </div>
+
+      <AdminCard hover={false} className="p-4 space-y-3">
+        <p className="text-xs font-bold uppercase tracking-wider text-[#9CA3AF]">Next invoice number</p>
+        <div className="flex flex-col min-[380px]:flex-row gap-2">
+          <input
+            className={`${fieldClass} min-h-12`}
+            inputMode="numeric"
+            value={nextNumber}
+            onChange={(e) => setNextNumber(e.target.value.replace(/[^\d]/g, ""))}
+            aria-label="Next invoice number"
+          />
+          <PrimaryButton
+            type="button"
+            className="w-full min-[380px]:w-auto min-h-12 shrink-0"
+            disabled={busy || !nextNumber}
+            onClick={() => void saveNextNumber()}
+          >
+            Save number
+          </PrimaryButton>
+        </div>
+        <p className="text-xs text-[#9CA3AF]">This client’s next invoice uses this number, then counts up.</p>
+      </AdminCard>
 
       <AdminCard hover={false} className="p-4 space-y-3">
         <div className="flex items-center justify-between gap-3">
@@ -845,7 +843,7 @@ function ClientInvoiceDetail({ token, clientId }: { token: string; clientId: num
             disabled={busy}
             onClick={() => void createInvoice()}
           >
-            Create invoice #{nextNumber ?? ""} · {money(draftTotal)}
+            Create invoice #{nextNumber || ""} · {money(draftTotal)}
           </PrimaryButton>
         </div>
       ) : null}

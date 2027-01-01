@@ -178,6 +178,7 @@ router.post("/admin/invoice-clients", requireAdmin, async (req, res) => {
       email: typeof body.email === "string" ? body.email.trim().slice(0, 160) : "",
       notes: typeof body.notes === "string" ? body.notes.trim().slice(0, 800) : "",
       sheetsWebhook: parseClientWebhook(body.sheetsWebhook),
+      nextNumber: parseNextNumber(body.nextNumber, 20),
     })
     .returning();
   res.status(201).json(created);
@@ -262,6 +263,10 @@ router.patch("/admin/invoice-clients/:id", requireAdmin, async (req, res) => {
         typeof body.sheetsWebhook === "string"
           ? parseClientWebhook(body.sheetsWebhook)
           : existing.sheetsWebhook,
+      nextNumber:
+        body.nextNumber == null
+          ? existing.nextNumber
+          : parseNextNumber(body.nextNumber, existing.nextNumber),
       updatedAt: new Date(),
     })
     .where(eq(invoiceClientsTable.id, id))
@@ -340,8 +345,11 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
   }
 
   const settings = await loadSettings();
-  let invoiceNo = Math.max(1, settings.nextNumber || 20);
-  const usedRows = await db.select({ invoiceNo: invoicesTable.invoiceNo }).from(invoicesTable);
+  let invoiceNo = Math.max(1, client.nextNumber || 20);
+  const usedRows = await db
+    .select({ invoiceNo: invoicesTable.invoiceNo })
+    .from(invoicesTable)
+    .where(eq(invoicesTable.clientId, clientId));
   const used = new Set(usedRows.map((row) => row.invoiceNo));
   while (used.has(invoiceNo)) invoiceNo += 1;
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -371,7 +379,7 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
   const logos = await loadStoredInvoiceLogos();
   const xlsx = buildInvoiceXlsx(xlsxFromSnapshot(snapshot), logos);
 
-  const filename = `apex-invoice-${invoiceNo}-${client.label
+  const filename = `apex-invoice-${client.id}-${invoiceNo}-${client.label
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
@@ -396,12 +404,9 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
     .where(eq(invoiceDraftLinesTable.clientId, clientId));
 
   await db
-    .insert(invoiceSettingsTable)
-    .values({ id: 1, nextNumber: invoiceNo + 1 })
-    .onConflictDoUpdate({
-      target: invoiceSettingsTable.id,
-      set: { nextNumber: invoiceNo + 1, updatedAt: new Date() },
-    });
+    .update(invoiceClientsTable)
+    .set({ nextNumber: invoiceNo + 1, updatedAt: new Date() })
+    .where(eq(invoiceClientsTable.id, clientId));
 
   const sheet = await pushInvoiceToSheet(
     created.id,
@@ -622,6 +627,12 @@ function clientWebhookError(raw: unknown): string | null {
 
 function parseClientWebhook(raw: unknown): string {
   return typeof raw === "string" ? raw.trim() : "";
+}
+
+function parseNextNumber(raw: unknown, fallback: number): number {
+  const value = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+  if (!Number.isFinite(value) || value < 1) return fallback;
+  return Math.floor(value);
 }
 
 async function deleteInvoiceSheetTab(

@@ -129,6 +129,7 @@ export async function ensureInvoiceTables(): Promise<void> {
       email text NOT NULL DEFAULT '',
       notes text NOT NULL DEFAULT '',
       sheets_webhook text NOT NULL DEFAULT '',
+      next_number integer NOT NULL DEFAULT 20,
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now()
     )
@@ -136,6 +137,18 @@ export async function ensureInvoiceTables(): Promise<void> {
   await pool.query(`
     ALTER TABLE invoice_clients
       ADD COLUMN IF NOT EXISTS sheets_webhook text NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE invoice_clients
+      ADD COLUMN IF NOT EXISTS next_number integer NOT NULL DEFAULT 20
+  `);
+  await pool.query(`
+    UPDATE invoice_clients c
+    SET next_number = GREATEST(
+      c.next_number,
+      20,
+      COALESCE((SELECT MAX(i.invoice_no) + 1 FROM invoices i WHERE i.client_id = c.id), 20)
+    )
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS invoice_draft_lines (
@@ -157,7 +170,7 @@ export async function ensureInvoiceTables(): Promise<void> {
     CREATE TABLE IF NOT EXISTS invoices (
       id serial PRIMARY KEY,
       client_id integer NOT NULL REFERENCES invoice_clients(id) ON DELETE CASCADE,
-      invoice_no integer NOT NULL UNIQUE,
+      invoice_no integer NOT NULL,
       invoice_date text NOT NULL,
       sheet_tab_name text NOT NULL DEFAULT '',
       sheet_url text,
@@ -176,6 +189,16 @@ export async function ensureInvoiceTables(): Promise<void> {
   await pool.query(`
     ALTER TABLE invoices
       ADD COLUMN IF NOT EXISTS sheet_webhook text NOT NULL DEFAULT ''
+  `);
+  await pool.query(`
+    ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_invoice_no_unique
+  `);
+  await pool.query(`
+    ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_invoice_no_key
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS invoices_client_invoice_no_uidx
+      ON invoices (client_id, invoice_no)
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS invoice_settings (
