@@ -72,7 +72,11 @@ function clientRecordWebhook(client: Record<string, unknown>): string {
     : "";
 }
 
-/** Union invoice clients by id; keep any non-empty per-client Sheets webhook. */
+function clientRecordSheetsUrl(client: Record<string, unknown>): string {
+  return typeof client.sheetsUrl === "string" ? client.sheetsUrl.trim() : "";
+}
+
+/** Union invoice clients by id; keep any non-empty per-client Sheets webhook and workbook URL. */
 export function mergeInvoiceClientWebhooks(
   winner: unknown,
   loser: unknown,
@@ -93,6 +97,10 @@ export function mergeInvoiceClientWebhooks(
     const hook = clientRecordWebhook(client) || (prev ? clientRecordWebhook(prev) : "");
     if (hook) merged.sheetsWebhook = hook;
     else delete merged.sheetsWebhook;
+    const sheetsUrl =
+      clientRecordSheetsUrl(client) || (prev ? clientRecordSheetsUrl(prev) : "");
+    if (sheetsUrl) merged.sheetsUrl = sheetsUrl;
+    else delete merged.sheetsUrl;
     map.set(id, merged);
   }
   return [...map.values()];

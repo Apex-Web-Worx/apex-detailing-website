@@ -25,6 +25,11 @@ export type InvoiceClient = {
    * Empty on Tony Robbins falls back to settings.invoiceSheetsWebhook.
    */
   sheetsWebhook?: string;
+  /**
+   * Google Sheets workbook URL the user can open from the app.
+   * Separate from the webhook — the /exec URL cannot be turned into a sheet link.
+   */
+  sheetsUrl?: string;
 };
 
 /** Stable built-in client from Michail’s Robbins Research invoice template. */
@@ -79,6 +84,36 @@ export function normalizeRateSchedule(
 
 export function normalizeSheetsWebhook(raw: unknown): string {
   return typeof raw === "string" ? raw.trim() : "";
+}
+
+/**
+ * Keep a pasted Google Sheets URL when it is a real workbook link.
+ * Accepts docs.google.com/spreadsheets/d/<id>/… (edit, gid, usp, /u/N/).
+ * Rejects webhooks, Docs, Drive, and any non-Sheets URL.
+ */
+export function normalizeSpreadsheetUrl(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  let trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^docs\.google\.com\//i.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return "";
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+  if (parsed.hostname.toLowerCase() !== "docs.google.com") return "";
+  if (
+    !/^\/spreadsheets(?:\/u\/\d+)?\/d\/(?:e\/)?[A-Za-z0-9_-]+(?:\/|$)/.test(
+      parsed.pathname,
+    )
+  ) {
+    return "";
+  }
+  return trimmed;
 }
 
 export function isRobbinsInvoiceClient(
@@ -140,6 +175,32 @@ export function withClientSheetsWebhook(
   });
 }
 
+export function spreadsheetUrlForClient(
+  client: Pick<InvoiceClient, "sheetsUrl"> | null | undefined,
+): string {
+  return normalizeSpreadsheetUrl(client?.sheetsUrl);
+}
+
+export function withClientSheetsUrl(
+  clients: InvoiceClient[],
+  clientId: string,
+  url: string,
+): InvoiceClient[] {
+  const id = clientId.trim();
+  const trimmed = typeof url === "string" ? url.trim() : "";
+  const nextUrl = trimmed ? normalizeSpreadsheetUrl(trimmed) : "";
+  // Invalid paste must not wipe a previously saved workbook link.
+  if (trimmed && !nextUrl) return clients;
+  return clients.map((c) => {
+    if (c.id !== id) return c;
+    if (!nextUrl) {
+      const { sheetsUrl: _drop, ...rest } = c;
+      return rest;
+    }
+    return { ...c, sheetsUrl: nextUrl };
+  });
+}
+
 /** Robbins (and any Tony Robbins label) always keep the template rates. */
 export function withClientRates(client: InvoiceClient): InvoiceClient {
   const isRobbins = isRobbinsInvoiceClient(client);
@@ -147,11 +208,14 @@ export function withClientRates(client: InvoiceClient): InvoiceClient {
     normalizeRateSchedule(client.rates) ||
     (isRobbins ? { ...ROBBINS_RATE_SCHEDULE } : undefined);
   const sheetsWebhook = normalizeSheetsWebhook(client.sheetsWebhook);
+  const sheetsUrl = normalizeSpreadsheetUrl(client.sheetsUrl);
   const next: InvoiceClient = rates
     ? { ...client, rates }
     : { ...client, rates: undefined };
   if (sheetsWebhook) next.sheetsWebhook = sheetsWebhook;
   else delete next.sheetsWebhook;
+  if (sheetsUrl) next.sheetsUrl = sheetsUrl;
+  else delete next.sheetsUrl;
   return next;
 }
 
@@ -227,12 +291,14 @@ export function normalizeInvoiceClient(raw: unknown): InvoiceClient | null {
   const billTo = typeof o.billTo === "string" ? o.billTo.trim() : "";
   if (!id || !label) return null;
   const sheetsWebhook = normalizeSheetsWebhook(o.sheetsWebhook);
+  const sheetsUrl = normalizeSpreadsheetUrl(o.sheetsUrl);
   return withClientRates({
     id,
     label,
     billTo,
     rates: normalizeRateSchedule(o.rates),
     ...(sheetsWebhook ? { sheetsWebhook } : {}),
+    ...(sheetsUrl ? { sheetsUrl } : {}),
   });
 }
 
@@ -330,6 +396,9 @@ export function mergeInvoiceClients(
     const sheetsWebhook = preferLocal
       ? localHook || cloudHook
       : cloudHook || localHook;
+    const localUrl = normalizeSpreadsheetUrl(c.sheetsUrl);
+    const cloudUrl = normalizeSpreadsheetUrl(prev.sheetsUrl);
+    const sheetsUrl = preferLocal ? localUrl || cloudUrl : cloudUrl || localUrl;
     map.set(c.id, {
       ...merged,
       rates:
@@ -337,6 +406,7 @@ export function mergeInvoiceClients(
         normalizeRateSchedule(prev.rates) ||
         merged.rates,
       ...(sheetsWebhook ? { sheetsWebhook } : {}),
+      ...(sheetsUrl ? { sheetsUrl } : {}),
     });
   }
   return [...map.values()]
@@ -344,6 +414,9 @@ export function mergeInvoiceClients(
       const next = withClientRates(c);
       if (!normalizeSheetsWebhook(next.sheetsWebhook)) {
         delete next.sheetsWebhook;
+      }
+      if (!normalizeSpreadsheetUrl(next.sheetsUrl)) {
+        delete next.sheetsUrl;
       }
       return next;
     })
@@ -358,6 +431,7 @@ export function upsertInvoiceClient(
     billTo: string;
     rates?: InvoiceRateSchedule;
     sheetsWebhook?: string;
+    sheetsUrl?: string;
   },
 ): { clients: InvoiceClient[]; client: InvoiceClient } {
   const label = patch.label.trim();
@@ -371,6 +445,13 @@ export function upsertInvoiceClient(
     patch.sheetsWebhook !== undefined
       ? normalizeSheetsWebhook(patch.sheetsWebhook)
       : normalizeSheetsWebhook(existing?.sheetsWebhook);
+  const sheetsUrl =
+    patch.sheetsUrl !== undefined
+      ? patch.sheetsUrl.trim() === ""
+        ? ""
+        : normalizeSpreadsheetUrl(patch.sheetsUrl) ||
+          normalizeSpreadsheetUrl(existing?.sheetsUrl)
+      : normalizeSpreadsheetUrl(existing?.sheetsUrl);
   const client = withClientRates({
     id,
     label,
@@ -379,6 +460,7 @@ export function upsertInvoiceClient(
       normalizeRateSchedule(patch.rates) ||
       normalizeRateSchedule(existing?.rates),
     ...(sheetsWebhook ? { sheetsWebhook } : {}),
+    ...(sheetsUrl ? { sheetsUrl } : {}),
   });
   const without = clients.filter((c) => c.id !== id);
   // Also replace by same label (case-insensitive) so Save updates Tony Robbins.
