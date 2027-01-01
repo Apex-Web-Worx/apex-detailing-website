@@ -74,7 +74,7 @@ export function formatInvoiceHtml(
     .brand { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
     .brand img.apex { width: 84px; height: 98px; object-fit: contain; }
     .certs { display: flex; gap: 12px; align-items: center; margin-left: auto; }
-    .certs img { height: 64px; width: auto; object-fit: contain; background: #000; }
+    .certs img { height: 64px; width: auto; object-fit: contain; background: transparent; }
     .brand .name { font-size: 18px; font-weight: 700; }
     .brand .tag { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: #666; }
     .top { display: flex; justify-content: space-between; gap: 24px; }

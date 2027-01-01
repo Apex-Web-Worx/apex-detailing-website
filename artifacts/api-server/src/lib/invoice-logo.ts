@@ -34,7 +34,11 @@ function readFirst(relPaths: string[]): Buffer | null {
 function readLogoFiles(): InvoiceXlsxLogos {
   return {
     apex: readFirst(["logo-nav.png"]) ?? undefined,
-    cerakote: readFirst(["cerakote/cerakote-wordmark-orange.png"]) ?? undefined,
+    cerakote:
+      readFirst([
+        "cerakote/cerakote-wordmark-invoice.png",
+        "cerakote/cerakote-wordmark-orange.png",
+      ]) ?? undefined,
     proTeam: readFirst(["cerakote/cerakote-proteam-badge.png"]) ?? undefined,
   };
 }
@@ -93,7 +97,10 @@ export function loadInvoiceLogoPng(): Buffer {
 }
 
 export function loadCerakoteLogoPng(): Buffer {
-  const buf = readFirst(["cerakote/cerakote-wordmark-orange.png"]);
+  const buf = readFirst([
+    "cerakote/cerakote-wordmark-invoice.png",
+    "cerakote/cerakote-wordmark-orange.png",
+  ]);
   if (!buf) throw new Error("Cerakote logo file is missing");
   return buf;
 }
