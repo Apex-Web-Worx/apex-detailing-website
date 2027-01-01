@@ -4,6 +4,7 @@ import {
   ensureBlockedDatesContactColumns,
   ensureBookingPhotosTable,
   ensurePickupWorkflow,
+  ensureInvoiceTables,
 } from "./lib/ensure-schema";
 import { seedNotificationDefaults } from "./lib/pickup-workflow";
 import { runSeed } from "./seed";
@@ -36,6 +37,10 @@ ensurePickupWorkflow()
   .then(() => seedNotificationDefaults())
   .then(() => console.log("[schema] pickup workflow ready"))
   .catch((err) => console.error("[schema] pickup workflow ensure failed (continuing):", err));
+
+ensureInvoiceTables()
+  .then(() => console.log("[schema] invoice tables ready"))
+  .catch((err) => console.error("[schema] invoice tables ensure failed (continuing):", err));
 
 // Auto-seed on startup. The seed is idempotent (upsert by slug + deactivate
 // missing), so re-running on every boot costs ~14 small queries and ensures

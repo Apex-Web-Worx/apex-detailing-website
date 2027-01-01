@@ -14,6 +14,7 @@ import DashboardHome from "./pages/DashboardHome";
 import AppointmentsPage from "./pages/AppointmentsPage";
 import CalendarPage from "./pages/CalendarPage";
 import CustomersPage from "./pages/CustomersPage";
+import InvoicesPage from "./pages/InvoicesPage";
 import VehiclesPage from "./pages/VehiclesPage";
 import ServicesPage from "./pages/ServicesPage";
 import CommunicationsPage from "./pages/CommunicationsPage";
@@ -62,6 +63,8 @@ function AdminSection() {
       return <CalendarPage />;
     case "customers":
       return <CustomersPage />;
+    case "invoices":
+      return <InvoicesPage />;
     case "vehicles":
       return <VehiclesPage />;
     case "services":

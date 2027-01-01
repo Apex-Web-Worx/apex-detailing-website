@@ -118,3 +118,71 @@ export async function ensurePickupWorkflow(): Promise<void> {
       ON appointment_events (booking_id)
   `);
 }
+
+export async function ensureInvoiceTables(): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS invoice_clients (
+      id serial PRIMARY KEY,
+      label text NOT NULL,
+      bill_to text NOT NULL DEFAULT '',
+      phone text NOT NULL DEFAULT '',
+      email text NOT NULL DEFAULT '',
+      notes text NOT NULL DEFAULT '',
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS invoice_draft_lines (
+      id serial PRIMARY KEY,
+      client_id integer NOT NULL REFERENCES invoice_clients(id) ON DELETE CASCADE,
+      date_label text NOT NULL DEFAULT '',
+      description text NOT NULL,
+      hours_label text NOT NULL DEFAULT '',
+      rate_cents integer NOT NULL,
+      sort_order integer NOT NULL DEFAULT 0,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS invoice_draft_lines_client_id_idx
+      ON invoice_draft_lines (client_id)
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS invoices (
+      id serial PRIMARY KEY,
+      client_id integer NOT NULL REFERENCES invoice_clients(id) ON DELETE CASCADE,
+      invoice_no integer NOT NULL UNIQUE,
+      invoice_date text NOT NULL,
+      sheet_tab_name text NOT NULL DEFAULT '',
+      sheet_url text,
+      grand_total_cents integer NOT NULL,
+      snapshot jsonb NOT NULL,
+      filename text NOT NULL,
+      xlsx bytea NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS invoices_client_id_idx
+      ON invoices (client_id)
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS invoice_settings (
+      id integer PRIMARY KEY DEFAULT 1,
+      from_name text NOT NULL DEFAULT 'Michail Gurov',
+      from_address text NOT NULL DEFAULT '1114 E Lakota st, Nixa, MO 65714',
+      phone text NOT NULL DEFAULT '(417) 527-6165',
+      tax_id text NOT NULL DEFAULT '84-4805066',
+      account_info text NOT NULL DEFAULT 'BANK AGCU 286582740 : 1900023943007, Michail Gurov',
+      sheets_webhook text NOT NULL DEFAULT '',
+      next_number integer NOT NULL DEFAULT 1,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await pool.query(`
+    INSERT INTO invoice_settings (id)
+    VALUES (1)
+    ON CONFLICT (id) DO NOTHING
+  `);
+}
