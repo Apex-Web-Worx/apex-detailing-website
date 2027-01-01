@@ -11,6 +11,7 @@
 import {
   daySplit,
   dayWorkType,
+  isLegacyDestinyAccountingEvent,
   OVERTIME_AFTER_MS,
   type EventDay,
   type HourEvent,
@@ -199,6 +200,25 @@ export function estimateVirtualEventEarnings(
   let total = 0;
   for (const day of event.days || []) {
     if (dayWorkType(day) !== "virtual") continue;
+    total += estimateVirtualDayEarnings(day, { now: opts.now, timeZone: tz });
+  }
+  return { total: Math.round(total * 100) / 100, currency: "USD" };
+}
+
+/**
+ * Virtual approx shown for an event. Date with Destiny keeps the older
+ * sum across every clocked day; other events count virtual days only.
+ */
+export function estimateVirtualApproxForEvent(
+  event: HourEvent,
+  opts: { now?: Date; timeZone?: string | null } = {},
+): { total: number; currency: string } {
+  if (!isLegacyDestinyAccountingEvent(event)) {
+    return estimateVirtualEventEarnings(event, opts);
+  }
+  const tz = opts.timeZone ?? event.workplaceTimeZone;
+  let total = 0;
+  for (const day of event.days || []) {
     total += estimateVirtualDayEarnings(day, { now: opts.now, timeZone: tz });
   }
   return { total: Math.round(total * 100) / 100, currency: "USD" };

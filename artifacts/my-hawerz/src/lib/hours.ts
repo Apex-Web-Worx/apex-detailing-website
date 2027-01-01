@@ -165,6 +165,25 @@ export function dayBillsToPayer(
   return dayInvoicePayer(day) === payer;
 }
 
+/** Demo seed dropped once any real event exists. */
+export const DESTINY_DEMO_EVENT_ID = "ev_destiny";
+/** Real Date with Destiny event id from the user's live tracker. */
+export const DESTINY_EVENT_ID = "ev_mx9ctb97_mxqe27";
+
+/**
+ * Date with Destiny keeps the pre-split dollar accounting:
+ * combined Approx earnings, and Virtual approx on every clocked
+ * non-travel day. Other events keep virtual A / onsite A / T.
+ */
+export function isLegacyDestinyAccountingEvent(
+  event: Pick<HourEvent, "id" | "name"> | null | undefined,
+): boolean {
+  if (!event) return false;
+  if (event.id === DESTINY_DEMO_EVENT_ID) return false;
+  if (event.id === DESTINY_EVENT_ID) return true;
+  return /destiny/i.test(String(event.name || ""));
+}
+
 /** Visible day-chooser names. Invoice clients and Sheet tabs stay Acolad / Tony Robbins. */
 export const VIRTUAL_DAY_LABEL = "virtual A";
 export const ONSITE_X_DAY_LABEL = "onsite A";

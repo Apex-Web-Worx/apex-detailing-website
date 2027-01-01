@@ -16,9 +16,11 @@ import {
   dayNeedsDeleteConfirm,
   dayPhase,
   daySplit,
+  dayWorkType,
   eventSplit,
   formatDuration,
   formatLocalDate,
+  isLegacyDestinyAccountingEvent,
   parseLocalDate,
   VIRTUAL_DAY_LABEL,
   workplaceForEvent,
@@ -29,6 +31,7 @@ import {
   countingSystemForDay,
   estimateAcoladOnsiteEventEarnings,
   estimateDayEarnings,
+  estimateEventEarnings,
   estimateTonyOnsiteEventEarnings,
   formatMoneyShort,
   invoiceRatesFromSettings,
@@ -44,7 +47,10 @@ import {
   toZonedInputValue,
   zonedWallTimeToUtc,
 } from "@/lib/tz";
-import { estimateVirtualEventEarnings } from "@/lib/virtualRates";
+import {
+  estimateVirtualApproxForEvent,
+  estimateVirtualDayEarnings,
+} from "@/lib/virtualRates";
 
 function defaultRangeStart(): string {
   return formatLocalDate(new Date());
@@ -134,10 +140,17 @@ export function EventClockPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- earningsKey covers day fields
     [earningsKey, nowMs, workTz, event],
   );
+  const destinyLegacy = isLegacyDestinyAccountingEvent(event);
   const approxEarnings = useMemo(
-    () => estimateTonyOnsiteEventEarnings(event, rates, { now, timeZone: workTz }),
+    () =>
+      destinyLegacy
+        ? estimateEventEarnings(event, rates, { now, timeZone: workTz })
+        : estimateTonyOnsiteEventEarnings(event, rates, {
+            now,
+            timeZone: workTz,
+          }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [earningsKey, nowMs, workTz, rates, event],
+    [earningsKey, nowMs, workTz, rates, event, destinyLegacy],
   );
   const acoladOnsiteApprox = useMemo(
     () => estimateAcoladOnsiteEventEarnings(event, { now, timeZone: workTz }),
@@ -145,12 +158,14 @@ export function EventClockPage({
     [earningsKey, nowMs, workTz, event],
   );
   const virtualApprox = useMemo(
-    () => estimateVirtualEventEarnings(event, { now, timeZone: workTz }),
+    () => estimateVirtualApproxForEvent(event, { now, timeZone: workTz }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [earningsKey, nowMs, workTz, event],
   );
-  const showApprox = approxEarnings.total > 0;
-  const showAcoladOnsite = acoladOnsiteApprox.total > 0;
+  const showApprox = destinyLegacy
+    ? eventHours.totalMs > 0
+    : approxEarnings.total > 0;
+  const showAcoladOnsite = !destinyLegacy && acoladOnsiteApprox.total > 0;
   const showVirtual = virtualApprox.total > 0;
 
   // Accordion open state is LOCAL only — syncing it via activeDayId made
@@ -306,7 +321,7 @@ export function EventClockPage({
                     )}
                   </p>
                   <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
-                    {ONSITE_T_LABEL}
+                    {destinyLegacy ? "Approx earnings" : ONSITE_T_LABEL}
                   </p>
                 </div>
               ) : null}
@@ -332,7 +347,7 @@ export function EventClockPage({
                     )}
                   </p>
                   <p className="mt-0.5 text-[10px] tracking-wide text-[var(--muted)]">
-                    {VIRTUAL_DAY_LABEL}
+                    {destinyLegacy ? "Virtual approx" : VIRTUAL_DAY_LABEL}
                   </p>
                 </div>
               ) : null}
@@ -652,10 +667,16 @@ function DayCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dayMoneyKey, nowMs, timeZone, day],
   );
+  const destinyLegacy = isLegacyDestinyAccountingEvent(event);
   const dayEarnings = useMemo(
-    () => estimateDayEarnings(day, rates, { now, timeZone }),
+    () => estimateDayEarnings(day, rates, { now, timeZone, event }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dayMoneyKey, nowMs, timeZone, day, rates],
+    [dayMoneyKey, nowMs, timeZone, day, rates, event],
+  );
+  const virtualDayEarnings = useMemo(
+    () => estimateVirtualDayEarnings(day, { now, timeZone }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dayMoneyKey, nowMs, timeZone, day],
   );
   const past = isPastCalendarDay(day, now);
   const defaults = useMemo(
@@ -785,7 +806,26 @@ function DayCard({
             {hours.overtimeMs > 0
               ? ` · OT ${formatDuration(hours.overtimeMs)}`
               : ""}
-            {hours.totalMs > 0 || dayEarnings > 0 ? (
+            {destinyLegacy ? (
+              <>
+                {hours.totalMs > 0 ? (
+                  <>
+                    {" · "}
+                    <span className="font-semibold text-[var(--day)]">
+                      ~{formatMoneyShort(dayEarnings)}
+                    </span>
+                  </>
+                ) : null}
+                {dayWorkType(day) === "virtual" && virtualDayEarnings > 0 ? (
+                  <>
+                    {" · "}
+                    <span className="font-semibold text-[var(--night)]">
+                      virt ~{formatMoneyShort(virtualDayEarnings)}
+                    </span>
+                  </>
+                ) : null}
+              </>
+            ) : hours.totalMs > 0 || dayEarnings > 0 ? (
               <>
                 {" · "}
                 <span
