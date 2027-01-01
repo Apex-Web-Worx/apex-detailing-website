@@ -484,7 +484,7 @@ describe("counting surfaces use the same Acolad onsite amount", () => {
       now,
       timeZone: TZ,
     });
-    assert.equal(tonyHeader.total, 450 + 400);
+    assert.equal(tonyHeader.total, 450);
     assert.equal(acoladOnsiteHeader.total, 500);
     assert.equal(
       virtualHeader.total,

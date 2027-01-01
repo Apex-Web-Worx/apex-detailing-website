@@ -19,7 +19,10 @@ import {
   type EventDay,
   type HourEvent,
 } from "./hours";
-import { estimateVirtualDayEarnings } from "./virtualRates";
+import {
+  estimateVirtualDayEarnings,
+  estimateVirtualSliceEarnings,
+} from "./virtualRates";
 import {
   DEFAULT_INVOICE_LOGO_STYLE,
   invoiceLogoAssets,
@@ -260,8 +263,35 @@ export function estimateEventEarnings(
 }
 
 /**
- * Tony Robbins approx: onsite days billed to Tony (including untagged),
- * plus event expenses. Acolad virtual and Acolad onsite days are excluded.
+ * Sum of one billing type's daily rate-card amounts.
+ * Expenses and the $400 project management line stay on the invoice.
+ */
+export function estimateEventChoiceEarnings(
+  event: HourEvent,
+  choice: DayBillingChoice,
+  rates: InvoiceRates,
+  opts: {
+    now?: Date;
+    timeZone?: string | null;
+  } = {},
+): { total: number; currency: string } {
+  const tz = opts.timeZone ?? event.workplaceTimeZone;
+  let total = 0;
+  for (const day of event.days || []) {
+    total += estimateDayChoiceEarnings(day, choice, rates, {
+      now: opts.now,
+      timeZone: tz,
+    }).total;
+  }
+  return {
+    total: Math.round(total * 100) / 100,
+    currency: rates.currency || "USD",
+  };
+}
+
+/**
+ * Tony Robbins approx: sum of onsite T daily rates.
+ * Invoice expenses and the $400 project management line are excluded.
  */
 export function estimateTonyOnsiteEventEarnings(
   event: HourEvent,
@@ -271,18 +301,7 @@ export function estimateTonyOnsiteEventEarnings(
     timeZone?: string | null;
   } = {},
 ): { total: number; currency: string } {
-  const doc = buildInvoiceDoc(
-    event,
-    rates,
-    { accountInfo: "" },
-    {
-      now: opts.now,
-      timeZone: opts.timeZone ?? event.workplaceTimeZone,
-      expenses: event.invoiceExpenses ?? undefined,
-      payer: "tony",
-    },
-  );
-  return { total: doc.grandTotal, currency: doc.currency };
+  return estimateEventChoiceEarnings(event, "onsite-t", rates, opts);
 }
 
 /**
@@ -296,18 +315,12 @@ export function estimateAcoladOnsiteEventEarnings(
     timeZone?: string | null;
   } = {},
 ): { total: number; currency: string } {
-  const tz = opts.timeZone ?? event.workplaceTimeZone;
-  let total = 0;
-  for (const day of event.days || []) {
-    for (const slice of dayBillingSlices(day)) {
-      if (slice.choice !== "onsite-x") continue;
-      total += estimateAcoladOnsiteDayEarnings(dayForSlice(day, slice), {
-        now: opts.now,
-        timeZone: tz,
-      });
-    }
-  }
-  return { total: Math.round(total * 100) / 100, currency: "USD" };
+  return estimateEventChoiceEarnings(
+    event,
+    "onsite-x",
+    { dayRate: 0, travelRate: 0, currency: "USD" },
+    opts,
+  );
 }
 
 /**
@@ -438,10 +451,7 @@ function estimateSliceEarnings(
   const now = opts.now ?? new Date();
   const card = countingSystemForChoice(choice);
   if (card === "acolad-virtual") {
-    if (typeof view.invoiceRate === "number" && view.invoiceRate >= 0) {
-      return view.startedAt ? view.invoiceRate : 0;
-    }
-    return estimateVirtualDayEarnings(view, { now, timeZone: opts.timeZone });
+    return estimateVirtualSliceEarnings(view, { now, timeZone: opts.timeZone });
   }
   if (card === "acolad-onsite") {
     return estimateAcoladOnsiteDayEarnings(view, {
@@ -593,12 +603,10 @@ export function buildInvoiceDoc(
       ? row.day.id
       : `${row.day.id}_${row.slice.choice}`;
     if (card === "acolad-virtual") {
-      const virtualPay =
-        typeof day.invoiceRate === "number" && day.invoiceRate >= 0
-          ? day.startedAt
-            ? day.invoiceRate
-            : 0
-          : estimateVirtualDayEarnings(day, { now, timeZone: tz });
+      const virtualPay = estimateVirtualSliceEarnings(day, {
+        now,
+        timeZone: tz,
+      });
       if (virtualPay <= 0) continue;
       lines.push({
         id: `work_${lineId}`,
