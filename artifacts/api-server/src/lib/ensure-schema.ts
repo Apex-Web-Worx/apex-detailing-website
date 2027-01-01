@@ -186,14 +186,19 @@ export async function ensureInvoiceTables(): Promise<void> {
       tax_id text NOT NULL DEFAULT '84-4805066',
       account_info text NOT NULL DEFAULT 'BANK AGCU 286582740 : 1900023943007, Michail Gurov',
       sheets_webhook text NOT NULL DEFAULT '',
-      next_number integer NOT NULL DEFAULT 1,
+      next_number integer NOT NULL DEFAULT 20,
       updated_at timestamptz NOT NULL DEFAULT now()
     )
   `);
   await pool.query(`
-    INSERT INTO invoice_settings (id)
-    VALUES (1)
+    INSERT INTO invoice_settings (id, next_number)
+    VALUES (1, 20)
     ON CONFLICT (id) DO NOTHING
+  `);
+  await pool.query(`
+    UPDATE invoice_settings
+    SET next_number = 20
+    WHERE id = 1 AND next_number < 20
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS site_assets (

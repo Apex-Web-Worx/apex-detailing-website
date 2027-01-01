@@ -108,6 +108,6 @@ export const invoiceSettingsTable = pgTable("invoice_settings", {
     .notNull()
     .default("BANK AGCU 286582740 : 1900023943007, Michail Gurov"),
   sheetsWebhook: text("sheets_webhook").notNull().default(""),
-  nextNumber: integer("next_number").notNull().default(1),
+  nextNumber: integer("next_number").notNull().default(20),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

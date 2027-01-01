@@ -92,7 +92,7 @@ async function loadSettings() {
       taxId: "84-4805066",
       accountInfo: "BANK AGCU 286582740 : 1900023943007, Michail Gurov",
       sheetsWebhook: "",
-      nextNumber: 1,
+      nextNumber: 20,
       updatedAt: new Date(),
     }
   );
@@ -129,8 +129,14 @@ router.patch("/admin/invoice-settings", requireAdmin, async (req, res) => {
     }
     patch.sheetsWebhook = url;
   }
-  if (typeof body.nextNumber === "number" && body.nextNumber >= 1) {
-    patch.nextNumber = Math.floor(body.nextNumber);
+  const nextNumberRaw =
+    typeof body.nextNumber === "number"
+      ? body.nextNumber
+      : typeof body.nextNumber === "string"
+        ? Number(body.nextNumber)
+        : NaN;
+  if (Number.isFinite(nextNumberRaw) && nextNumberRaw >= 1) {
+    patch.nextNumber = Math.floor(nextNumberRaw);
   }
   await db
     .insert(invoiceSettingsTable)
@@ -334,7 +340,10 @@ router.post("/admin/invoice-clients/:id/invoices", requireAdmin, async (req, res
   }
 
   const settings = await loadSettings();
-  const invoiceNo = Math.max(1, settings.nextNumber || 1);
+  let invoiceNo = Math.max(1, settings.nextNumber || 20);
+  const usedRows = await db.select({ invoiceNo: invoicesTable.invoiceNo }).from(invoicesTable);
+  const used = new Set(usedRows.map((row) => row.invoiceNo));
+  while (used.has(invoiceNo)) invoiceNo += 1;
   const body = (req.body ?? {}) as Record<string, unknown>;
   const invoiceDate = normalizeInvoiceDate(body.invoiceDate) || todayInvoiceDate();
   const tab = sheetTabName(client.label, invoiceDate, invoiceNo);
