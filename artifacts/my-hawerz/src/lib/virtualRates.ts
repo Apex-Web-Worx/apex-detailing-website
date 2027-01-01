@@ -191,6 +191,20 @@ export function estimateVirtualDayEarnings(
   return Math.round(weekdayVirtualPay(split) * 100) / 100;
 }
 
+/**
+ * Virtual day $ matching the day row: a saved invoiceRate wins when the
+ * virtual slice has a clock; otherwise the virtual rate card.
+ */
+export function estimateVirtualSliceEarnings(
+  day: EventDay,
+  opts: { now?: Date; timeZone?: string | null } = {},
+): number {
+  if (typeof day.invoiceRate === "number" && day.invoiceRate >= 0) {
+    return day.startedAt ? day.invoiceRate : 0;
+  }
+  return estimateVirtualDayEarnings(day, opts);
+}
+
 /** Sum of virtual approx across virtual slices only. Onsite hours are excluded. */
 export function estimateVirtualEventEarnings(
   event: HourEvent,
@@ -201,7 +215,7 @@ export function estimateVirtualEventEarnings(
   for (const day of event.days || []) {
     for (const slice of dayBillingSlices(day)) {
       if (slice.choice !== "virtual") continue;
-      total += estimateVirtualDayEarnings(dayForSlice(day, slice), {
+      total += estimateVirtualSliceEarnings(dayForSlice(day, slice), {
         now: opts.now,
         timeZone: tz,
       });
