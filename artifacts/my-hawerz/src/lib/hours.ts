@@ -372,28 +372,71 @@ export function dayHasBillingChoice(
   return dayBillingChoices(day).includes(choice);
 }
 
-/** Patch that records a day's selected types without moving saved hours. */
+function dayHasClockedHours(day: Pick<EventDay, "startedAt" | "extraClocks">): boolean {
+  if (day.startedAt) return true;
+  return normalizeExtraClocks(day.extraClocks).some((row) => Boolean(row.startedAt));
+}
+
+/**
+ * Patch that records a day's selected types. Clocked hours stay stored
+ * even when a type is turned off. If the old primary type is removed and
+ * the new primary already has its own clock, that clock becomes the day
+ * clock so counts follow the remaining type.
+ */
 export function dayChoicesPatch(
   day: EventDay,
   choices: DayBillingChoice[],
-): Pick<EventDay, "workType" | "payer" | "billingChoices" | "extraClocks"> {
+): Pick<
+  EventDay,
+  "workType" | "payer" | "billingChoices" | "extraClocks" | "startedAt" | "endedAt"
+> {
   const next = normalizeBillingChoices(choices);
   const selected = next.length > 0 ? next : [dayBillingChoice(day)];
   const historical = dayBillingChoice(day);
   const primary = selected.includes(historical) ? historical : selected[0]!;
-  const extras = normalizeExtraClocks(day.extraClocks).filter((row) =>
-    selected.includes(row.choice) && row.choice !== primary,
+  const extras = normalizeExtraClocks(day.extraClocks);
+  let startedAt = day.startedAt ?? null;
+  let endedAt = day.endedAt ?? null;
+  // Turning a type off must not erase hours already clocked on that type.
+  if (primary !== historical && (day.startedAt || day.endedAt)) {
+    const idx = extras.findIndex((row) => row.choice === historical);
+    const clock = {
+      choice: historical,
+      startedAt: day.startedAt ?? null,
+      endedAt: day.endedAt ?? null,
+    };
+    if (idx >= 0) {
+      extras[idx] = {
+        ...extras[idx]!,
+        startedAt: extras[idx]!.startedAt || clock.startedAt,
+        endedAt: extras[idx]!.endedAt || clock.endedAt,
+      };
+    } else {
+      extras.push(clock);
+    }
+    const incoming = extras.find((row) => row.choice === primary);
+    if (incoming?.startedAt) {
+      startedAt = incoming.startedAt;
+      endedAt = incoming.endedAt ?? null;
+    }
+  }
+  const kept = extras.filter(
+    (row) =>
+      row.choice !== primary &&
+      (selected.includes(row.choice) || Boolean(row.startedAt)),
   );
   for (const choice of selected) {
     if (choice === primary) continue;
-    if (!extras.some((row) => row.choice === choice)) {
-      extras.push({ choice, startedAt: null, endedAt: null });
+    if (!kept.some((row) => row.choice === choice)) {
+      kept.push({ choice, startedAt: null, endedAt: null });
     }
   }
   return {
     ...dayBillingPatch(primary),
     billingChoices: selected.length === 1 ? null : selected,
-    extraClocks: extras.length > 0 ? extras : null,
+    extraClocks: kept.length > 0 ? kept : null,
+    startedAt,
+    endedAt,
   };
 }
 
@@ -427,17 +470,39 @@ export function toggleBillingChoice(
   return normalizeBillingChoices([...selected, id]);
 }
 
-/** True when any day still has a clock on this type. */
-export function eventTypeHasClockedHours(
+/**
+ * Apply a new event-type selection to every day, including finished days
+ * that already have hours. Turning a type off drops it from the days and
+ * the counts; clocked hours stay stored. A day that used only the type
+ * that was turned off moves onto a remaining selected type.
+ * Turning a type on does not auto-select it on clocked days; those days
+ * can pick it in the day chooser.
+ */
+export function applyEventTypes(
   event: Pick<HourEvent, "days">,
-  choice: DayBillingChoice,
-): boolean {
-  for (const day of event.days ?? []) {
-    for (const slice of dayBillingSlices(day)) {
-      if (slice.choice === choice && slice.startedAt) return true;
+  types: DayBillingChoice[],
+  stamp: string,
+): { eventTypes: DayBillingChoice[]; days: EventDay[] } | null {
+  const nextTypes = normalizeBillingChoices(types);
+  if (nextTypes.length === 0) return null;
+  const days = (event.days ?? []).map((day) => {
+    const current = dayBillingChoices(day);
+    let next = current.filter((choice) => nextTypes.includes(choice));
+    if (next.length === 0) next = [nextTypes[0]!];
+    else if (!dayHasClockedHours(day) && nextTypes.length === 1) {
+      next = [...nextTypes];
     }
-  }
-  return false;
+    const unchanged =
+      next.length === current.length &&
+      next.every((choice) => current.includes(choice));
+    if (unchanged) return day;
+    return {
+      ...day,
+      ...dayChoicesPatch(day, next),
+      labelsAt: stamp,
+    };
+  });
+  return { eventTypes: nextTypes, days };
 }
 
 export function dayPhase(day: EventDay): "ready" | "running" | "finished" {

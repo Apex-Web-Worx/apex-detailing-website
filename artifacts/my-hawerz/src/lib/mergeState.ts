@@ -267,17 +267,17 @@ function applySameStartStop(live: EventDay, stopped: EventDay): EventDay {
 
 /**
  * Two finished copies of the same clock-in.
- * Explicit Edit (`picked`) wins so Save & update calendar sticks. Otherwise
- * keep the *earlier* clock-out — a phone reopen that re-pushes an inflated
- * 18h manual stop must not beat the first 16h30 calendar day.
+ * Explicit Edit (`picked`) wins so Save sticks even before a calendar rewrite.
+ * Otherwise keep the *earlier* clock-out — a phone reopen that re-pushes an
+ * inflated 18h manual stop must not beat the first 16h30 calendar day.
  */
 function preferFinishedSameStart(a: EventDay, b: EventDay): EventDay {
   const aSync = Date.parse(a.calendarSyncedAt || "") || 0;
   const bSync = Date.parse(b.calendarSyncedAt || "") || 0;
   const aPicked = a.source === "picked";
   const bPicked = b.source === "picked";
-  if (aPicked && !bPicked && aSync > 0) return a;
-  if (bPicked && !aPicked && bSync > 0) return b;
+  if (aPicked && !bPicked) return a;
+  if (bPicked && !aPicked) return b;
   if (aPicked && bPicked && aSync !== bSync) return aSync > bSync ? a : b;
 
   const aEnd = Date.parse(a.endedAt || "") || 0;
@@ -321,6 +321,47 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
       return applySameStartStop(b, a);
     }
     return withDayLabels({ ...b, endedAt: null }, a);
+  }
+
+  if (aPhase === "finished" && bPhase === "finished") {
+    const aPicked = a.source === "picked";
+    const bPicked = b.source === "picked";
+    if (!sameStart && aPicked !== bPicked) {
+      const chosen = aPicked ? a : b;
+      const other = chosen === a ? b : a;
+      return withDayLabels(
+        {
+          ...other,
+          ...chosen,
+          startedAt: chosen.startedAt,
+          endedAt: chosen.endedAt,
+          calendarSyncedAt:
+            chosen.calendarSyncedAt || other.calendarSyncedAt || null,
+          source: chosen.source || other.source,
+        },
+        other,
+      );
+    }
+    if (!sameStart && aPicked && bPicked) {
+      const aSync = Date.parse(a.calendarSyncedAt || "") || 0;
+      const bSync = Date.parse(b.calendarSyncedAt || "") || 0;
+      if (aSync !== bSync) {
+        const chosen = aSync > bSync ? a : b;
+        const other = chosen === a ? b : a;
+        return withDayLabels(
+          {
+            ...other,
+            ...chosen,
+            startedAt: chosen.startedAt,
+            endedAt: chosen.endedAt,
+            calendarSyncedAt:
+              chosen.calendarSyncedAt || other.calendarSyncedAt || null,
+            source: chosen.source || other.source,
+          },
+          other,
+        );
+      }
+    }
   }
 
   if (aPhase === "finished" && bPhase === "finished" && sameStart) {

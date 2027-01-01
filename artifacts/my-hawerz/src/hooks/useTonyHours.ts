@@ -18,12 +18,11 @@ import {
 import {
   anyDayRunning,
   autoStopDeadlineMs,
-  dayBillingChoice,
+  applyEventTypes,
   dayChoicesPatch,
   dayPhase,
   dueHourAlerts,
   eventBillingChoices,
-  eventTypeHasClockedHours,
   eventPhase,
   liveClockTarget,
   makeDays,
@@ -859,45 +858,17 @@ export function useTonyHours() {
       const prev = stateRef.current;
       const event = prev.events.find((e) => e.id === eventId);
       if (!event) return;
-      const requested = normalizeBillingChoices(types);
-      const locked = eventBillingChoices(event).filter((choice) =>
-        eventTypeHasClockedHours(event, choice),
-      );
-      const nextTypes = normalizeBillingChoices([...requested, ...locked]);
-      if (nextTypes.length === 0) return;
       const stamp = new Date().toISOString();
-      const days = event.days.map((day) => {
-        const clocked = Boolean(
-          day.startedAt ||
-            normalizeExtraClocks(day.extraClocks).some((row) => row.startedAt),
-        );
-        if (nextTypes.length === 1 && !clocked) {
-          return {
-            ...day,
-            ...dayChoicesPatch(day, nextTypes),
-            labelsAt: stamp,
-          };
-        }
-        if (nextTypes.length > 1 && !clocked) {
-          const current = dayBillingChoice(day);
-          if (!nextTypes.includes(current)) {
-            return {
-              ...day,
-              ...dayChoicesPatch(day, [nextTypes[0]!]),
-              labelsAt: stamp,
-            };
-          }
-        }
-        return day;
-      });
+      const applied = applyEventTypes(event, types, stamp);
+      if (!applied) return;
       const next = {
         ...prev,
         events: prev.events.map((e) =>
           e.id === eventId
             ? {
                 ...e,
-                days,
-                eventTypes: nextTypes,
+                days: applied.days,
+                eventTypes: applied.eventTypes,
                 eventTypesAt: stamp,
               }
             : e,
@@ -2315,6 +2286,8 @@ export function useTonyHours() {
         scheduledStartAt: null,
         scheduledEndAt: null,
         source: "picked",
+        // Stamp so a later sync prefers this edit over the stale finished copy.
+        calendarSyncedAt: new Date().toISOString(),
       };
 
       // Cancel old calendar artifact using previous times/UID.
@@ -2340,12 +2313,15 @@ export function useTonyHours() {
         downloadIcs(event, synced);
       }
 
-      setState({
+      const next = {
         ...prev,
         events: prev.events.map((e) =>
           e.id === eventId ? patchDay(e, dayId, synced) : e,
         ),
-      });
+      };
+      stateRef.current = next;
+      setState(next);
+      void flushCloudNow();
       setPendingCalendar(
         !opened && prev.settings.autoAddToCalendar
           ? { eventId, dayId }
@@ -2361,7 +2337,7 @@ export function useTonyHours() {
             : "Hours updated",
       );
     },
-    [],
+    [flushCloudNow],
   );
 
   /** Wipe finished hours so the day can be clocked again; cancel prior calendar .ics. */
