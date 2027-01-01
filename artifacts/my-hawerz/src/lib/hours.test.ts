@@ -793,6 +793,66 @@ describe("mergeAppStates telegram chat id", () => {
     assert.equal(merged.settings.invoiceDayRate, 900);
     assert.equal(merged.settings.telegramChatId, "555111");
   });
+
+  it("newer settingsAt without a spreadsheet URL keeps the other side's link", async () => {
+    const { mergeAppStates } = await import("./mergeState");
+    const example =
+      "https://docs.google.com/spreadsheets/d/1MuhmLSUMfhmfRYLvO26XtZE1MhDDU7geHW-jw0Cr0YU/edit#gid=1353351758";
+    const baseSettings = {
+      workplace: { name: "Tony", address: "", lat: 0, lng: 0, radiusMeters: 120, timeZone: "" },
+      geoTrackingEnabled: true,
+      autoAddToCalendar: true,
+      autoDownloadIcs: false,
+      autoStopMaxHours: 12,
+      autoStopAtEndOfDay: true,
+      hourAlertThresholds: [10, 14],
+      browserNotifications: true,
+      telegramAlertsEnabled: true,
+      telegramBotToken: "",
+      telegramChatId: "",
+      cloudSyncKey: "",
+      invoiceDayRate: 650,
+    };
+    const local = {
+      settings: {
+        ...baseSettings,
+        invoiceClients: [
+          {
+            id: "cli_acolad",
+            label: "Acolad",
+            billTo: "Acolad",
+            sheetsUrl: example,
+          },
+        ],
+        settingsAt: "2026-12-08T10:00:00.000Z",
+      },
+      events: [],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const cloud = {
+      settings: {
+        ...baseSettings,
+        invoiceDayRate: 900,
+        invoiceClients: [
+          { id: "cli_acolad", label: "Acolad", billTo: "Acolad" },
+        ],
+        settingsAt: "2026-12-08T18:00:00.000Z",
+      },
+      events: [],
+      activeEventId: null,
+      activeDayId: null,
+      deletedEventIds: {},
+    };
+    const merged = mergeAppStates(local as any, cloud as any);
+    assert.equal(merged.settings.invoiceDayRate, 900);
+    assert.equal(
+      merged.settings.invoiceClients.find((c) => c.id === "cli_acolad")
+        ?.sheetsUrl,
+      example,
+    );
+  });
 });
 
 describe("server mergeSettingsByAt telegram chat id", () => {
@@ -863,6 +923,40 @@ describe("server mergeSettingsByAt telegram chat id", () => {
     assert.equal(
       clients.find((c) => c.id === "cli_acolad")?.sheetsWebhook,
       "https://script.google.com/macros/s/acolad/exec",
+    );
+  });
+
+  it("does not wipe a per-client spreadsheet URL when newer settings blank it", async () => {
+    const { mergeSettingsByAt } = await import("../../api/settingsMerge");
+    const example =
+      "https://docs.google.com/spreadsheets/d/1MuhmLSUMfhmfRYLvO26XtZE1MhDDU7geHW-jw0Cr0YU/edit#gid=1353351758";
+    const cur = {
+      invoiceClients: [
+        {
+          id: "cli_acolad",
+          label: "Acolad",
+          billTo: "Acolad",
+          sheetsUrl: example,
+        },
+      ],
+      settingsAt: "2026-12-08T10:00:00.000Z",
+    };
+    const incoming = {
+      invoiceDayRate: 900,
+      invoiceClients: [
+        { id: "cli_acolad", label: "Acolad", billTo: "Acolad" },
+      ],
+      settingsAt: "2026-12-08T18:00:00.000Z",
+    };
+    const merged = mergeSettingsByAt(cur, incoming);
+    assert.equal(merged.invoiceDayRate, 900);
+    const clients = merged.invoiceClients as Array<{
+      id: string;
+      sheetsUrl?: string;
+    }>;
+    assert.equal(
+      clients.find((c) => c.id === "cli_acolad")?.sheetsUrl,
+      example,
     );
   });
 });

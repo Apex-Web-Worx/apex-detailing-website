@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import type { AppSettings } from "@/lib/storage";
 import { cursorAuthorizeUrl } from "@/lib/cloudSync";
+import { SpreadsheetLinkField } from "@/components/SpreadsheetLinkField";
 import {
   invoiceFromNeedsSeed,
   isRobbinsInvoiceClient,
   removeInvoiceClient,
   sheetsWebhookForClient,
+  spreadsheetUrlForClient,
   upsertInvoiceClient,
+  withClientSheetsUrl,
   withClientSheetsWebhook,
   withDefaultInvoiceFrom,
 } from "@/lib/invoiceClients";
@@ -390,37 +393,54 @@ export function SettingsPanel({
           <p className="text-[11px] leading-snug text-[var(--muted)]">
             Paste a separate Apps Script /exec URL for each client. Acolad
             needs its own workbook webhook. Tony Robbins keeps the previous
-            webhook until you paste a new URL.
+            webhook until you paste a new URL. Save each workbook’s Google
+            Sheets link so you can open it from here.
           </p>
           {(settings.invoiceClients || []).map((client) => (
-            <label key={client.id} className="block space-y-1 text-xs">
-              <span className="text-[var(--muted)]">
-                {client.label} webhook
-              </span>
-              <input
-                type="url"
-                value={sheetsWebhookForClient(
-                  client,
-                  settings.invoiceSheetsWebhook,
-                )}
-                onChange={(e) => {
-                  const url = e.target.value.trim();
+            <div key={client.id} className="space-y-2">
+              <label className="block space-y-1 text-xs">
+                <span className="text-[var(--muted)]">
+                  {client.label} webhook
+                </span>
+                <input
+                  type="url"
+                  value={sheetsWebhookForClient(
+                    client,
+                    settings.invoiceSheetsWebhook,
+                  )}
+                  onChange={(e) => {
+                    const url = e.target.value.trim();
+                    onChange({
+                      invoiceClients: withClientSheetsWebhook(
+                        settings.invoiceClients || [],
+                        client.id,
+                        url,
+                      ),
+                      ...(isRobbinsInvoiceClient(client)
+                        ? { invoiceSheetsWebhook: url }
+                        : {}),
+                    });
+                  }}
+                  placeholder="https://script.google.com/macros/s/…/exec"
+                  aria-label={`${client.label} Google Sheets webhook`}
+                  className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+                />
+              </label>
+              <SpreadsheetLinkField
+                clientId={client.id}
+                clientLabel={client.label}
+                savedUrl={spreadsheetUrlForClient(client)}
+                onSave={(url) =>
                   onChange({
-                    invoiceClients: withClientSheetsWebhook(
+                    invoiceClients: withClientSheetsUrl(
                       settings.invoiceClients || [],
                       client.id,
                       url,
                     ),
-                    ...(isRobbinsInvoiceClient(client)
-                      ? { invoiceSheetsWebhook: url }
-                      : {}),
-                  });
-                }}
-                placeholder="https://script.google.com/macros/s/…/exec"
-                aria-label={`${client.label} Google Sheets webhook`}
-                className="tap min-h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 text-sm"
+                  })
+                }
               />
-            </label>
+            </div>
           ))}
           <span className="block text-[10px] leading-snug text-[var(--muted)]">
             In each invoice spreadsheet: Extensions → Apps Script → paste

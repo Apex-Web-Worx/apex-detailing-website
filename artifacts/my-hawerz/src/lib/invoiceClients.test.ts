@@ -13,8 +13,11 @@ import {
   ROBBINS_RATE_SCHEDULE,
   seedClientsFromLegacy,
   sheetsWebhookForClient,
+  normalizeSpreadsheetUrl,
+  spreadsheetUrlForClient,
   upsertInvoiceClient,
   invoiceFromNeedsSeed,
+  withClientSheetsUrl,
   withClientSheetsWebhook,
   withDefaultInvoiceFrom,
 } from "./invoiceClients.ts";
@@ -139,6 +142,106 @@ describe("invoiceClients", () => {
       merged.find((c) => c.id === ACOLAD_CLIENT_ID)?.sheetsWebhook,
       "https://script.google.com/macros/s/acolad/exec",
     );
+  });
+
+  it("accepts common Google Sheets workbook URLs and rejects others", () => {
+    const example =
+      "https://docs.google.com/spreadsheets/d/1MuhmLSUMfhmfRYLvO26XtZE1MhDDU7geHW-jw0Cr0YU/edit#gid=1353351758";
+    assert.equal(normalizeSpreadsheetUrl(example), example);
+    assert.equal(
+      normalizeSpreadsheetUrl(
+        "https://docs.google.com/spreadsheets/d/1MuhmLSUMfhmfRYLvO26XtZE1MhDDU7geHW-jw0Cr0YU/edit?usp=sharing",
+      ),
+      "https://docs.google.com/spreadsheets/d/1MuhmLSUMfhmfRYLvO26XtZE1MhDDU7geHW-jw0Cr0YU/edit?usp=sharing",
+    );
+    assert.equal(
+      normalizeSpreadsheetUrl(
+        "https://docs.google.com/spreadsheets/u/0/d/abcDEF123_-xyz/edit",
+      ),
+      "https://docs.google.com/spreadsheets/u/0/d/abcDEF123_-xyz/edit",
+    );
+    assert.equal(
+      normalizeSpreadsheetUrl(
+        "docs.google.com/spreadsheets/d/abcDEF123_-xyz/edit",
+      ),
+      "https://docs.google.com/spreadsheets/d/abcDEF123_-xyz/edit",
+    );
+    assert.equal(
+      normalizeSpreadsheetUrl(
+        "https://script.google.com/macros/s/abc123/exec",
+      ),
+      "",
+    );
+    assert.equal(
+      normalizeSpreadsheetUrl("https://docs.google.com/document/d/abc/edit"),
+      "",
+    );
+    assert.equal(normalizeSpreadsheetUrl("https://example.com/sheet"), "");
+    assert.equal(normalizeSpreadsheetUrl("not a url"), "");
+  });
+
+  it("keeps a saved spreadsheet URL when the other device sends a blank", () => {
+    const example =
+      "https://docs.google.com/spreadsheets/d/1MuhmLSUMfhmfRYLvO26XtZE1MhDDU7geHW-jw0Cr0YU/edit#gid=1353351758";
+    const local = normalizeInvoiceClients([
+      {
+        id: ACOLAD_CLIENT_ID,
+        label: "Acolad",
+        billTo: "Acolad",
+        sheetsUrl: example,
+      },
+    ]);
+    const cloud = normalizeInvoiceClients([
+      { id: ACOLAD_CLIENT_ID, label: "Acolad", billTo: "Acolad billing" },
+    ]);
+    const merged = mergeInvoiceClients(local, cloud);
+    assert.equal(
+      merged.find((c) => c.id === ACOLAD_CLIENT_ID)?.sheetsUrl,
+      example,
+    );
+  });
+
+  it("saves a spreadsheet URL on one client without changing the other", () => {
+    const example =
+      "https://docs.google.com/spreadsheets/d/1MuhmLSUMfhmfRYLvO26XtZE1MhDDU7geHW-jw0Cr0YU/edit#gid=1353351758";
+    const next = withClientSheetsUrl(
+      [ACOLAD_INVOICE_CLIENT, ROBBINS_INVOICE_CLIENT],
+      ACOLAD_CLIENT_ID,
+      example,
+    );
+    assert.equal(
+      spreadsheetUrlForClient(next.find((c) => c.id === ACOLAD_CLIENT_ID)),
+      example,
+    );
+    assert.equal(
+      spreadsheetUrlForClient(next.find((c) => c.id === ROBBINS_CLIENT_ID)),
+      "",
+    );
+    const kept = withClientSheetsUrl(
+      next,
+      ACOLAD_CLIENT_ID,
+      "https://script.google.com/macros/s/abc/exec",
+    );
+    assert.equal(
+      spreadsheetUrlForClient(kept.find((c) => c.id === ACOLAD_CLIENT_ID)),
+      example,
+    );
+  });
+
+  it("keeps a saved spreadsheet URL when saving the client name", () => {
+    const example =
+      "https://docs.google.com/spreadsheets/d/1MuhmLSUMfhmfRYLvO26XtZE1MhDDU7geHW-jw0Cr0YU/edit#gid=1353351758";
+    const seeded = withClientSheetsUrl(
+      [ACOLAD_INVOICE_CLIENT],
+      ACOLAD_CLIENT_ID,
+      example,
+    );
+    const { client } = upsertInvoiceClient(seeded, {
+      id: ACOLAD_CLIENT_ID,
+      label: "Acolad",
+      billTo: "Acolad updated",
+    });
+    assert.equal(client.sheetsUrl, example);
   });
 
   it("saves a webhook on one client without changing the other", () => {

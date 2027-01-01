@@ -28,12 +28,18 @@ import {
   isRobbinsInvoiceClient,
   removeInvoiceClient,
   sheetsWebhookForClient,
+  spreadsheetUrlForClient,
   upsertInvoiceClient,
+  withClientSheetsUrl,
   withClientSheetsWebhook,
   withDefaultInvoiceFrom,
   type InvoiceClient,
   type InvoiceRateSchedule,
 } from "@/lib/invoiceClients";
+import {
+  OpenSpreadsheetLink,
+  SpreadsheetLinkField,
+} from "@/components/SpreadsheetLinkField";
 import type { DayPayer } from "@/lib/hours";
 import {
   invoiceLogoAssets,
@@ -204,6 +210,7 @@ export function EventInvoice({
     webhookClient,
     settings.invoiceSheetsWebhook,
   );
+  const resolvedSheetUrl = spreadsheetUrlForClient(webhookClient);
 
   // Keep webhook aligned with the selected payer / vault. Missing this left
   // the field sticky-empty after cloud pull so Add tab stayed disabled forever.
@@ -893,6 +900,26 @@ export function EventInvoice({
         </span>
       </label>
 
+      <SpreadsheetLinkField
+        clientId={webhookClient.id}
+        clientLabel={webhookClient.label}
+        savedUrl={resolvedSheetUrl}
+        compact
+        showOpenLink={false}
+        onSave={(url) => {
+          const withExisting = clients.some((c) => c.id === webhookClient.id)
+            ? clients
+            : [...clients, webhookClient];
+          const nextClients = withClientSheetsUrl(
+            withClientSheetsWebhook(withExisting, webhookClient.id, webhook),
+            webhookClient.id,
+            url,
+          );
+          setClients(nextClients);
+          onChangeSettings({ invoiceClients: nextClients });
+        }}
+      />
+
       {doc.lines.length === 0 ? (
         <p className="rounded-xl border border-dashed border-[var(--line)] px-3 py-4 text-sm text-[var(--muted)]">
           Log hours or mark fly-in / fly-out days, then this table fills like
@@ -1076,6 +1103,13 @@ export function EventInvoice({
           above (or Settings → {webhookClient.label} webhook), then tap Add tab
           to Google Sheet.
         </p>
+      ) : null}
+
+      {resolvedSheetUrl ? (
+        <OpenSpreadsheetLink
+          href={resolvedSheetUrl}
+          label={webhookClient.label}
+        />
       ) : null}
 
       <div className="flex flex-wrap gap-2">
