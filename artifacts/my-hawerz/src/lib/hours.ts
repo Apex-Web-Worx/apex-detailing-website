@@ -313,8 +313,9 @@ export function dayPrimaryChoice(
 }
 
 /**
- * One slice per selected type. The primary clock stays on startedAt/endedAt.
- * Extra types use extraClocks so the same hours are never billed twice.
+ * One billed slice: the day's active type on the main clock.
+ * Leftover extra clocks are ignored so the same hours are never billed twice
+ * and a stale extra clock cannot inflate virtual A.
  */
 export function dayBillingSlices(
   day: Pick<
@@ -327,26 +328,15 @@ export function dayBillingSlices(
     | "endedAt"
   >,
 ): DayBillingSlice[] {
-  const choices = dayBillingChoices(day);
   const primary = dayPrimaryChoice(day);
-  const extras = normalizeExtraClocks(day.extraClocks);
-  return choices.map((choice) => {
-    if (choice === primary) {
-      return {
-        choice,
-        startedAt: day.startedAt ?? null,
-        endedAt: day.endedAt ?? null,
-        primary: true,
-      };
-    }
-    const extra = extras.find((row) => row.choice === choice);
-    return {
-      choice,
-      startedAt: extra?.startedAt ?? null,
-      endedAt: extra?.endedAt ?? null,
-      primary: false,
-    };
-  });
+  return [
+    {
+      choice: primary,
+      startedAt: day.startedAt ?? null,
+      endedAt: day.endedAt ?? null,
+      primary: true,
+    },
+  ];
 }
 
 /** Day view for one slice so rate cards keep their existing math. */
@@ -372,7 +362,10 @@ export function dayHasBillingChoice(
   return dayBillingChoices(day).includes(choice);
 }
 
-/** Patch that records a day's selected types without moving saved hours. */
+/**
+ * Patch that sets the day's billed type. The main clock stays put so
+ * tapping virtual A / onsite A / onsite T recounts those hours on that card.
+ */
 export function dayChoicesPatch(
   day: EventDay,
   choices: DayBillingChoice[],
@@ -380,20 +373,16 @@ export function dayChoicesPatch(
   const next = normalizeBillingChoices(choices);
   const selected = next.length > 0 ? next : [dayBillingChoice(day)];
   const historical = dayBillingChoice(day);
-  const primary = selected.includes(historical) ? historical : selected[0]!;
-  const extras = normalizeExtraClocks(day.extraClocks).filter((row) =>
-    selected.includes(row.choice) && row.choice !== primary,
-  );
-  for (const choice of selected) {
-    if (choice === primary) continue;
-    if (!extras.some((row) => row.choice === choice)) {
-      extras.push({ choice, startedAt: null, endedAt: null });
-    }
-  }
+  const primary =
+    selected.length === 1
+      ? selected[0]!
+      : selected.includes(historical)
+        ? historical
+        : selected[0]!;
   return {
     ...dayBillingPatch(primary),
-    billingChoices: selected.length === 1 ? null : selected,
-    extraClocks: extras.length > 0 ? extras : null,
+    billingChoices: null,
+    extraClocks: day.extraClocks ?? null,
   };
 }
 

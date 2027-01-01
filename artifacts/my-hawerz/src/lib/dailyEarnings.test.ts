@@ -218,7 +218,7 @@ describe("daily virtual and onsite earnings", () => {
     assert.equal(estimateVirtualEventEarnings(event, opts).total, 600);
   });
 
-  it("a mixed day bills each type on its own clock only", () => {
+  it("a leftover extra virtual clock does not inflate virtual A", () => {
     const mixed = day({
       id: "mixed",
       calendarDate: "2027-01-13",
@@ -239,12 +239,144 @@ describe("daily virtual and onsite earnings", () => {
     const virtual = estimateDayChoiceEarnings(mixed, "virtual", RATES, opts);
     assert.equal(tony.total, 450);
     assert.equal(tony.hoursMs, 6 * 3_600_000);
-    assert.equal(virtual.total, 200);
-    assert.equal(virtual.hoursMs, 4 * 3_600_000);
+    assert.equal(virtual.total, 0);
+    assert.equal(virtual.hoursMs, 0);
     assert.equal(
       estimateTonyOnsiteEventEarnings(mixedEvent, RATES, opts).total,
       450,
     );
-    assert.equal(estimateVirtualEventEarnings(mixedEvent, opts).total, 200);
+    assert.equal(estimateVirtualEventEarnings(mixedEvent, opts).total, 0);
+  });
+
+  it("onsite T fly-out ignores leftover virtual hours and keeps cards separate", () => {
+    const shot = day({
+      id: "shot",
+      calendarDate: "2027-02-06",
+      payer: "tony",
+      flyOut: true,
+      loadOut: true,
+      billingChoices: ["onsite-t", "virtual"],
+      extraClocks: [
+        {
+          choice: "virtual",
+          startedAt: "2027-02-06T15:00:00.000Z",
+          endedAt: "2027-02-07T20:00:00.000Z",
+        },
+      ],
+    });
+    const shotEvent = eventWith([shot]);
+    const tony = estimateDayChoiceEarnings(shot, "onsite-t", RATES, opts);
+    const virtual = estimateDayChoiceEarnings(shot, "virtual", RATES, opts);
+    assert.equal(tony.total, 225);
+    assert.equal(tony.hoursMs, 0);
+    assert.equal(virtual.total, 0);
+    assert.equal(virtual.hoursMs, 0);
+    assert.equal(
+      estimateTonyOnsiteEventEarnings(shotEvent, RATES, opts).total,
+      225,
+    );
+    assert.equal(estimateVirtualEventEarnings(shotEvent, opts).total, 0);
+  });
+
+  it("tapping a type recounts the same clock on that type's card only", async () => {
+    const { dayChoicesPatch } = await import("./hours.ts");
+    const clocked = day({
+      id: "switch",
+      calendarDate: "2027-01-13",
+      payer: "tony",
+      startedAt: "2027-01-13T14:00:00.000Z",
+      endedAt: "2027-01-13T20:00:00.000Z",
+    });
+    const asVirtual = { ...clocked, ...dayChoicesPatch(clocked, ["virtual"]) };
+    const asAcolad = { ...clocked, ...dayChoicesPatch(clocked, ["onsite-x"]) };
+    const asTony = { ...clocked, ...dayChoicesPatch(clocked, ["onsite-t"]) };
+    assert.equal(
+      estimateDayChoiceEarnings(asVirtual, "virtual", RATES, opts).total,
+      400,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(asVirtual, "onsite-t", RATES, opts).total,
+      0,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(asAcolad, "onsite-x", RATES, opts).total,
+      500,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(asTony, "onsite-t", RATES, opts).total,
+      450,
+    );
+    assert.equal(estimateVirtualDayEarnings(asTony, opts), 0);
+    assert.equal(
+      estimateVirtualEventEarnings(eventWith([asVirtual]), opts).total,
+      400,
+    );
+  });
+
+  it("primary onsite T hours are not also billed as virtual A", () => {
+    const mixed = day({
+      id: "no-double",
+      calendarDate: "2027-01-13",
+      payer: "tony",
+      billingChoices: ["onsite-t", "virtual"],
+      startedAt: "2027-01-13T14:00:00.000Z",
+      endedAt: "2027-01-13T20:00:00.000Z",
+      extraClocks: [{ choice: "virtual", startedAt: null, endedAt: null }],
+    });
+    assert.equal(
+      estimateDayChoiceEarnings(mixed, "onsite-t", RATES, opts).total,
+      450,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(mixed, "virtual", RATES, opts).total,
+      0,
+    );
+    assert.equal(estimateVirtualDayEarnings(mixed, opts), 0);
+  });
+
+  it("virtual fly out, load out, and prep stay $0 while show still counts", () => {
+    const base = {
+      calendarDate: "2027-01-04",
+      workType: "virtual" as const,
+      payer: "acolad" as const,
+      startedAt: "2027-01-04T14:00:00.000Z",
+      endedAt: "2027-01-04T20:00:00.000Z",
+    };
+    assert.equal(
+      estimateDayChoiceEarnings(
+        day({ id: "v-out", ...base, flyOut: true }),
+        "virtual",
+        RATES,
+        opts,
+      ).total,
+      0,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(
+        day({ id: "v-load", ...base, loadOut: true }),
+        "virtual",
+        RATES,
+        opts,
+      ).total,
+      0,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(
+        day({ id: "v-prep", ...base, prep: true }),
+        "virtual",
+        RATES,
+        opts,
+      ).total,
+      0,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(
+        day({ id: "v-show", ...base, show: true }),
+        "virtual",
+        RATES,
+        opts,
+      ).total,
+      400,
+    );
   });
 });

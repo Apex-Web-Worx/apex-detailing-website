@@ -11,8 +11,6 @@ import { distanceMeters } from "@/lib/geo";
 import {
   autoStopDeadlineMs,
   DAY_BILLING_CHOICES,
-  dayBillingChoices,
-  dayCombinedSplit,
   dayNeedsDeleteConfirm,
   dayPhase,
   dayPrimaryChoice,
@@ -22,7 +20,6 @@ import {
   formatDuration,
   formatLocalDate,
   parseLocalDate,
-  toggleBillingChoice,
   VIRTUAL_DAY_LABEL,
   workplaceForEvent,
   type DayBillingChoice,
@@ -30,7 +27,6 @@ import {
   type HourEvent,
 } from "@/lib/hours";
 import {
-  countingSystemForChoice,
   estimateAcoladOnsiteEventEarnings,
   estimateDayChoiceEarnings,
   estimateTonyOnsiteEventEarnings,
@@ -96,6 +92,16 @@ function phaseLabel(phase: ReturnType<typeof dayPhase>): string {
   return "Done";
 }
 
+function choiceLabel(choice: DayBillingChoice): string {
+  if (choice === "virtual") return VIRTUAL_DAY_LABEL;
+  if (choice === "onsite-x") return ONSITE_X_LABEL;
+  return ONSITE_T_LABEL;
+}
+
+function choiceMoneyClass(choice: DayBillingChoice): string {
+  return choice === "virtual" ? "text-[var(--night)]" : "text-[var(--day)]";
+}
+
 export function EventClockPage({
   event,
   tracker,
@@ -155,47 +161,21 @@ export function EventClockPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [earningsKey, nowMs, workTz, event],
   );
-  const typeHours = useMemo(() => {
-    const hours: Record<DayBillingChoice, number> = {
-      "onsite-x": 0,
-      "onsite-t": 0,
-      virtual: 0,
-    };
-    for (const day of event.days) {
-      for (const choice of dayBillingChoices(day)) {
-        hours[choice] += estimateDayChoiceEarnings(day, choice, rates, {
-          now,
-          timeZone: workTz,
-        }).hoursMs;
-      }
-    }
-    return hours;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [earningsKey, nowMs, workTz, rates, event]);
-  const typeCards = selectedTypes
-    .map((choice) => {
-      const amount =
-        choice === "onsite-t"
-          ? approxEarnings.total
-          : choice === "onsite-x"
-            ? acoladOnsiteApprox.total
-            : virtualApprox.total;
-      const currency =
-        choice === "onsite-t"
-          ? approxEarnings.currency
-          : choice === "onsite-x"
-            ? acoladOnsiteApprox.currency
-            : virtualApprox.currency;
-      const hoursMs = typeHours[choice];
-      const label =
-        choice === "onsite-x"
-          ? ONSITE_X_LABEL
-          : choice === "onsite-t"
-            ? ONSITE_T_LABEL
-            : VIRTUAL_DAY_LABEL;
-      return { choice, amount, currency, hoursMs, label };
-    })
-    .filter((card) => card.hoursMs > 0 || card.amount > 0);
+  const typeCards = selectedTypes.map((choice) => {
+    const amount =
+      choice === "onsite-t"
+        ? approxEarnings.total
+        : choice === "onsite-x"
+          ? acoladOnsiteApprox.total
+          : virtualApprox.total;
+    const currency =
+      choice === "onsite-t"
+        ? approxEarnings.currency
+        : choice === "onsite-x"
+          ? acoladOnsiteApprox.currency
+          : virtualApprox.currency;
+    return { choice, amount, currency, label: choiceLabel(choice) };
+  });
 
   // Accordion open state is LOCAL only — syncing it via activeDayId made
   // phone + desktop fight (close on one side → reopen on the other).
@@ -342,13 +322,9 @@ export function EventClockPage({
                 </p>
               </div>
               {typeCards.map((card) => (
-                <div key={card.choice}>
+                <div key={card.choice} className="min-w-[4.5rem] text-right">
                   <p
-                    className={`font-mono-num text-lg font-semibold leading-none ${
-                      card.choice === "virtual"
-                        ? "text-[var(--night)]"
-                        : "text-[var(--day)]"
-                    }`}
+                    className={`font-mono-num text-lg font-semibold leading-none ${choiceMoneyClass(card.choice)}`}
                   >
                     {formatMoneyShort(card.amount, card.currency)}
                   </p>
@@ -495,7 +471,12 @@ export function EventClockPage({
                       : "text-[var(--muted)]"
                   }`}
                 >
-                  {selected ? "On" : "Off"}
+                  {selected
+                    ? formatMoneyShort(
+                        typeCards.find((card) => card.choice === choice.id)
+                          ?.amount ?? 0,
+                      )
+                    : "Off"}
                 </span>
               </button>
             );
@@ -580,90 +561,6 @@ export function EventClockPage({
           </div>
         ) : null}
       </section>
-    </div>
-  );
-}
-
-function ExtraClockFields({
-  day,
-  choice,
-  timeZone,
-  onSave,
-}: {
-  day: EventDay;
-  choice: DayBillingChoice;
-  timeZone?: string | null;
-  onSave: (startedAt: string | null, endedAt: string | null) => void;
-}) {
-  const tz = effectiveTimeZone(timeZone);
-  const extra = (day.extraClocks ?? []).find((row) => row.choice === choice);
-  const defaults = defaultsForDay(day, timeZone);
-  const [start, setStart] = useState(
-    extra?.startedAt
-      ? toZonedInputValue(new Date(extra.startedAt), tz)
-      : defaults.start,
-  );
-  const [end, setEnd] = useState(
-    extra?.endedAt ? toZonedInputValue(new Date(extra.endedAt), tz) : defaults.end,
-  );
-  useEffect(() => {
-    setStart(
-      extra?.startedAt
-        ? toZonedInputValue(new Date(extra.startedAt), tz)
-        : defaults.start,
-    );
-    setEnd(
-      extra?.endedAt
-        ? toZonedInputValue(new Date(extra.endedAt), tz)
-        : defaults.end,
-    );
-  }, [extra?.startedAt, extra?.endedAt, defaults.start, defaults.end, tz]);
-  const label =
-    choice === "virtual"
-      ? VIRTUAL_DAY_LABEL
-      : choice === "onsite-x"
-        ? ONSITE_X_LABEL
-        : ONSITE_T_LABEL;
-  return (
-    <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg-0)]/40 p-3">
-      <p className="text-sm font-semibold">{label} time</p>
-      <p className="text-[11px] leading-snug text-[var(--muted)]">
-        These hours stay on {label} only. The other type keeps the main clock.
-      </p>
-      <label className="block space-y-1">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-          Clock in
-        </span>
-        <input
-          type="datetime-local"
-          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-          value={start}
-          onChange={(e) => setStart(e.target.value)}
-        />
-      </label>
-      <label className="block space-y-1">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-          Clock out
-        </span>
-        <input
-          type="datetime-local"
-          className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-          value={end}
-          onChange={(e) => setEnd(e.target.value)}
-        />
-      </label>
-      <button
-        type="button"
-        onClick={() => {
-          const s = parsePicker(start, timeZone);
-          const e = parsePicker(end, timeZone);
-          if (!s || !e) return;
-          onSave(s.toISOString(), e.toISOString());
-        }}
-        className="tap min-h-11 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
-      >
-        Save {label} hours
-      </button>
     </div>
   );
 }
@@ -804,15 +701,8 @@ function DayCard({
 }) {
   const phase = dayPhase(day);
   const nowMs = now.getTime();
-  const dayChoices = dayBillingChoices(day);
-  const primaryChoice = dayPrimaryChoice(day);
-  const extraChoices = dayChoices.filter((choice) => choice !== primaryChoice);
+  const dayChoices = [dayPrimaryChoice(day)];
   const dayMoneyKey = `${day.startedAt ?? ""}:${day.endedAt ?? ""}:${Number(day.flyIn)}:${Number(day.flyOut)}:${Number(day.show)}:${Number(day.prep)}:${Number(day.loadOut)}:${day.invoiceRate ?? ""}:${day.labelsAt ?? ""}:${day.workType ?? ""}:${day.payer ?? ""}:${(day.billingChoices ?? []).join(",")}:${JSON.stringify(day.extraClocks ?? [])}:${rates.dayRate}:${rates.travelRate}:${rates.under10Rate ?? ""}:${rates.over14Rate ?? ""}`;
-  const hours = useMemo(
-    () => dayCombinedSplit(day, now, timeZone),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dayMoneyKey, nowMs, timeZone, day],
-  );
   const primaryHours = useMemo(
     () => daySplit(day, now, timeZone),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -939,11 +829,7 @@ function DayCard({
                     : "bg-[var(--day)]/15 text-[var(--day)]"
                 }`}
               >
-                {choice === "virtual"
-                  ? VIRTUAL_DAY_LABEL
-                  : choice === "onsite-x"
-                    ? ONSITE_X_LABEL
-                    : ONSITE_T_LABEL}
+                {choiceLabel(choice)}
               </span>
             ))}
           </div>
@@ -954,31 +840,23 @@ function DayCard({
                   { weekday: "short", month: "short", day: "numeric" },
                 )
               : "No date"}
-            {phase !== "ready" ? ` · ${formatDuration(hours.totalMs)}` : ""}
-            {hours.overtimeMs > 0
-              ? ` · OT ${formatDuration(hours.overtimeMs)}`
+            {phase !== "ready" ? ` · ${formatDuration(primaryHours.totalMs)}` : ""}
+            {primaryHours.overtimeMs > 0
+              ? ` · OT ${formatDuration(primaryHours.overtimeMs)}`
               : ""}
-            {dayChoiceMoney
-              .filter((row) => row.hoursMs > 0 || row.total > 0)
-              .map((row) => (
-                <span key={row.choice}>
-                  {" · "}
-                  <span
-                    className={`font-semibold ${
-                      countingSystemForChoice(row.choice) === "acolad-virtual"
-                        ? "text-[var(--night)]"
-                        : "text-[var(--day)]"
-                    }`}
-                  >
-                    {row.choice === "onsite-x"
-                      ? `${ONSITE_X_LABEL} ~${formatMoneyShort(row.total)}`
-                      : row.choice === "onsite-t"
-                        ? `${ONSITE_T_LABEL} ~${formatMoneyShort(row.total)}`
-                        : `${VIRTUAL_DAY_LABEL} ~${formatMoneyShort(row.total)}`}
-                  </span>
+          </p>
+          {dayChoiceMoney.length > 0 ? (
+            <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
+              {dayChoiceMoney.map((row) => (
+                <span
+                  key={row.choice}
+                  className={`font-semibold ${choiceMoneyClass(row.choice)}`}
+                >
+                  {choiceLabel(row.choice)} {formatMoneyShort(row.total)}
                 </span>
               ))}
-          </p>
+            </p>
+          ) : null}
         </div>
         <ChevronDown
           className={`h-4 w-4 shrink-0 text-[var(--muted)] transition ${
@@ -1043,11 +921,9 @@ function DayCard({
                       type="button"
                       aria-pressed={selected}
                       onClick={() =>
-                        tracker.setDayBillingChoices(
-                          event.id,
-                          day.id,
-                          toggleBillingChoice(dayChoices, choice.id),
-                        )
+                        tracker.setDayBillingChoices(event.id, day.id, [
+                          choice.id,
+                        ])
                       }
                       className={`tap flex min-h-11 items-center justify-between rounded-xl px-3 text-sm font-bold ${
                         selected
@@ -1058,18 +934,34 @@ function DayCard({
                       }`}
                     >
                       <span>{choice.label}</span>
-                      <span className="text-[11px] font-semibold opacity-70">
-                        {selected ? "On" : "Off"}
+                      <span className="text-[11px] font-semibold opacity-80">
+                        {selected
+                          ? formatMoneyShort(
+                              dayChoiceMoney.find((row) => row.choice === choice.id)
+                                ?.total ?? 0,
+                            )
+                          : "Off"}
                       </span>
                     </button>
                   );
                 })}
               </div>
               <p className="text-[11px] leading-snug text-[var(--muted)]">
-                Pick every type this day used. Each type keeps its own hours.
+                Tap a type to count this day’s hours on that rate card.
               </p>
             </div>
-          ) : null}
+          ) : (
+            <div className="flex items-center justify-between rounded-xl border border-[var(--line)] px-3 py-2.5">
+              <span className="text-sm font-semibold">
+                {choiceLabel(dayChoices[0] ?? "onsite-t")}
+              </span>
+              <span
+                className={`font-mono-num text-sm font-semibold ${choiceMoneyClass(dayChoices[0] ?? "onsite-t")}`}
+              >
+                {formatMoneyShort(dayChoiceMoney[0]?.total ?? 0)}
+              </span>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <button
@@ -1144,39 +1036,11 @@ function DayCard({
           </div>
 
           <HourMeter
-            label={
-              extraChoices.length > 0
-                ? `${
-                    primaryChoice === "virtual"
-                      ? VIRTUAL_DAY_LABEL
-                      : primaryChoice === "onsite-x"
-                        ? ONSITE_X_LABEL
-                        : ONSITE_T_LABEL
-                  } hours`
-                : "Hours"
-            }
-            split={extraChoices.length > 0 ? primaryHours : hours}
+            label="Hours"
+            split={primaryHours}
             live={phase === "running"}
             compact
           />
-
-          {extraChoices.map((choice) => (
-            <ExtraClockFields
-              key={choice}
-              day={day}
-              choice={choice}
-              timeZone={timeZone}
-              onSave={(startedAt, endedAt) =>
-                tracker.setDayExtraClock(
-                  event.id,
-                  day.id,
-                  choice,
-                  startedAt,
-                  endedAt,
-                )
-              }
-            />
-          ))}
 
           {phase === "ready" ? (
             <div className="space-y-2">
@@ -1479,15 +1343,15 @@ function DayCard({
             <div className="space-y-2">
               {phase === "finished" ? (
                 <p className="text-sm text-[var(--muted)]">
-                  {formatDuration(hours.totalMs)} · day{" "}
-                  {formatDuration(hours.dayMs)} · night{" "}
-                  {formatDuration(hours.nightMs)}
-                  {hours.overtimeMs > 0 ? (
+                  {formatDuration(primaryHours.totalMs)} · day{" "}
+                  {formatDuration(primaryHours.dayMs)} · night{" "}
+                  {formatDuration(primaryHours.nightMs)}
+                  {primaryHours.overtimeMs > 0 ? (
                     <>
                       {" "}
                       ·{" "}
                       <span className="font-semibold text-[var(--ot)]">
-                        OT {formatDuration(hours.overtimeMs)}
+                        OT {formatDuration(primaryHours.overtimeMs)}
                       </span>{" "}
                       <span className="text-[10px]">(after 8h)</span>
                     </>

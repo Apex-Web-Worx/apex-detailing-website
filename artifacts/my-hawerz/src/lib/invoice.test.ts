@@ -354,7 +354,7 @@ describe("split payer invoices", () => {
     assert.equal(doc.sheetTabName, "January 2027 Tony Robbins");
   });
 
-  it("same-day virtual and onsite T hours bill on separate invoices", async () => {
+  it("switching a clocked day to virtual A bills the virtual card only", async () => {
     const { dayChoicesPatch } = await import("./hours.ts");
     const { estimateVirtualDayEarnings } = await import("./virtualRates.ts");
     const base = {
@@ -367,37 +367,21 @@ describe("split payer invoices", () => {
       endedAt: "2027-01-12T20:00:00.000Z",
       source: "manual" as const,
     };
-    const mixed = {
+    const virtualDay = {
       ...base,
-      ...dayChoicesPatch(base, ["onsite-t", "virtual"]),
-      extraClocks: [
-        {
-          choice: "virtual" as const,
-          startedAt: "2027-01-12T21:00:00.000Z",
-          endedAt: "2027-01-13T01:00:00.000Z",
-        },
-      ],
+      ...dayChoicesPatch(base, ["virtual"]),
     };
     const event = {
       id: "ev_mix",
       name: "Mixed day",
       workplaceName: "Remote",
       workplaceTimeZone: "America/New_York",
-      days: [mixed],
+      days: [virtualDay],
     };
     const now = new Date("2027-01-16T12:00:00.000Z");
-    const virtualPay = estimateVirtualDayEarnings(
-      {
-        ...mixed,
-        workType: "virtual",
-        payer: "acolad",
-        startedAt: "2027-01-12T21:00:00.000Z",
-        endedAt: "2027-01-13T01:00:00.000Z",
-        billingChoices: ["virtual"],
-        extraClocks: null,
-      },
-      { timeZone: "America/New_York" },
-    );
+    const virtualPay = estimateVirtualDayEarnings(virtualDay, {
+      timeZone: "America/New_York",
+    });
     const tony = buildInvoiceDoc(
       event,
       ROBBINS_RATES,
@@ -410,12 +394,9 @@ describe("split payer invoices", () => {
       { accountInfo: "", clientLabel: "Acolad" },
       { now, timeZone: "America/New_York", payer: "acolad" },
     );
-    assert.equal(tony.grandTotal, 450 + 400);
-    assert.equal(aco.grandTotal, virtualPay);
-    assert.equal(
-      aco.lines.some((l) => l.description === "Project management"),
-      false,
-    );
+    assert.equal(virtualPay, 400);
+    assert.equal(tony.lines.filter((l) => l.kind !== "expense").length, 0);
+    assert.equal(aco.grandTotal, virtualPay + 400);
     assert.equal(tony.lines.some((l) => /Virtual/.test(l.description)), false);
   });
 
