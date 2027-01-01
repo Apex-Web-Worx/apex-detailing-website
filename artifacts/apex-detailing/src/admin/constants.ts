@@ -9,6 +9,7 @@ import {
   Settings,
   MessageSquare,
   Star,
+  Receipt,
 } from "lucide-react";
 
 export const TOKEN_KEY = "apex_admin_token";
@@ -22,6 +23,7 @@ export type AdminSection =
   | "appointments"
   | "calendar"
   | "customers"
+  | "invoices"
   | "vehicles"
   | "services"
   | "payments"
@@ -42,6 +44,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/admin/appointments", section: "appointments", label: "Appointments", icon: CalendarClock },
   { href: "/admin/calendar", section: "calendar", label: "Calendar", icon: CalendarDays },
   { href: "/admin/customers", section: "customers", label: "Customers", icon: Users },
+  { href: "/admin/invoices", section: "invoices", label: "Invoices", icon: Receipt },
   { href: "/admin/vehicles", section: "vehicles", label: "Vehicles", icon: Car },
   { href: "/admin/services", section: "services", label: "Services", icon: Sparkles },
   { href: "/admin/messages", section: "messages", label: "Communications", icon: MessageSquare },
@@ -54,6 +57,7 @@ export const PAGE_TITLES: Record<AdminSection, string> = {
   appointments: "Appointments",
   calendar: "Calendar",
   customers: "Customers",
+  invoices: "Invoices",
   vehicles: "Vehicles",
   services: "Services",
   payments: "Payments",
