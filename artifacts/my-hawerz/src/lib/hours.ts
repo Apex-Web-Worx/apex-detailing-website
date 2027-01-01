@@ -165,6 +165,44 @@ export function dayBillsToPayer(
   return dayInvoicePayer(day) === payer;
 }
 
+/** Visible day-chooser names. Invoice clients and Sheet tabs stay Acolad / Tony Robbins. */
+export const VIRTUAL_DAY_LABEL = "Virtual";
+export const ONSITE_X_DAY_LABEL = "onsite - X";
+export const ONSITE_T_DAY_LABEL = "onsite - T";
+
+/** One billing choice per day: Virtual, onsite - X, or onsite - T. */
+export type DayBillingChoice = "virtual" | "onsite-x" | "onsite-t";
+
+export const DAY_BILLING_CHOICES: ReadonlyArray<{
+  id: DayBillingChoice;
+  label: string;
+}> = [
+  { id: "virtual", label: VIRTUAL_DAY_LABEL },
+  { id: "onsite-x", label: ONSITE_X_DAY_LABEL },
+  { id: "onsite-t", label: ONSITE_T_DAY_LABEL },
+];
+
+/**
+ * Current day choice. Virtual wins. Untagged onsite days are onsite - T
+ * so historical Robbins invoices stay unchanged.
+ */
+export function dayBillingChoice(
+  day: Pick<EventDay, "workType" | "payer">,
+): DayBillingChoice {
+  if (dayWorkType(day) === "virtual") return "virtual";
+  return dayInvoicePayer(day) === "acolad" ? "onsite-x" : "onsite-t";
+}
+
+/** Tags written when the user taps one of the three day choices. */
+export function dayBillingPatch(choice: DayBillingChoice): {
+  workType: DayWorkType;
+  payer: DayPayer;
+} {
+  if (choice === "virtual") return { workType: "virtual", payer: "acolad" };
+  if (choice === "onsite-x") return { workType: "onsite", payer: "acolad" };
+  return { workType: "onsite", payer: "tony" };
+}
+
 export function dayPhase(day: EventDay): "ready" | "running" | "finished" {
   if (!day.startedAt) return "ready";
   if (!day.endedAt) return "running";
