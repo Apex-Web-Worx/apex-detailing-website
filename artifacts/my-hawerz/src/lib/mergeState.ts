@@ -299,6 +299,26 @@ function preferDay(a: EventDay, b: EventDay): EventDay {
   const clearB = preferUserClear(b, a);
   if (clearB) return clearB;
 
+  // A later start/end save beats a stale copy, including when the start
+  // time changed. Live clocks still win below unless this is a real stop.
+  if (aPhase !== "running" && bPhase !== "running") {
+    const aClock = Date.parse(a.clocksAt || "") || 0;
+    const bClock = Date.parse(b.clocksAt || "") || 0;
+    if (aClock !== bClock) {
+      const winner = aClock > bClock ? a : b;
+      const other = winner === a ? b : a;
+      return withDayLabels(
+        {
+          ...other,
+          ...winner,
+          billingChoices: choicesFromWinner(winner, other),
+          extraClocks: clocksFromWinner(winner, other),
+        },
+        other,
+      );
+    }
+  }
+
   // Live wins over finished on the same day id, unless it is the *same*
   // clock-in that was explicitly Clocked out on the other device.
   // (Requiring sameStart before was letting a stale DONE on PC beat a new
