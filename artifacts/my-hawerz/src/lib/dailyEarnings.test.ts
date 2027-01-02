@@ -316,7 +316,7 @@ describe("daily virtual and onsite earnings", () => {
     );
   });
 
-  it("primary onsite T hours are not also billed as virtual A", () => {
+  it("a mixed day with no extra saved hours bills each type from the day's start and end", () => {
     const mixed = day({
       id: "no-double",
       calendarDate: "2027-01-13",
@@ -332,12 +332,12 @@ describe("daily virtual and onsite earnings", () => {
     );
     assert.equal(
       estimateDayChoiceEarnings(mixed, "virtual", RATES, opts).total,
-      0,
+      400,
     );
     assert.equal(estimateVirtualDayEarnings(mixed, opts), 0);
   });
 
-  it("a saved mixed day keeps both types and does not copy the main clock onto virtual", async () => {
+  it("a saved mixed day keeps both types and counts each card from the day's times", async () => {
     const { normalizeStatePayload } = await import("./storage.ts");
     const loaded = normalizeStatePayload({
       events: [
@@ -376,12 +376,12 @@ describe("daily virtual and onsite earnings", () => {
     );
     assert.equal(
       estimateDayChoiceEarnings(day, "virtual", RATES, opts).total,
-      0,
+      400,
     );
     assert.equal(
       estimateTonyOnsiteEventEarnings(event, RATES, opts).total +
         estimateVirtualEventEarnings(event, opts).total,
-      450,
+      850,
     );
     const { eventBillingChoices } = await import("./hours.ts");
     assert.deepEqual(eventBillingChoices(event), ["onsite-t", "virtual"]);

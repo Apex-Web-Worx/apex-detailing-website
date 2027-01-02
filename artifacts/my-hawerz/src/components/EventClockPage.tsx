@@ -737,9 +737,7 @@ function DayCard({
   );
   const [pickedStart, setPickedStart] = useState(defaults.start);
   const [pickedEnd, setPickedEnd] = useState(defaults.end);
-  const [showTimes, setShowTimes] = useState(past);
-  const [editing, setEditing] = useState(false);
-  const [editingLiveStart, setEditingLiveStart] = useState(false);
+  const [showTimes, setShowTimes] = useState(false);
   // Local draft so typing does not spam the vault mid-keystroke.
   const [draftName, setDraftName] = useState(day.name);
   const nameFocusedRef = useRef(false);
@@ -750,28 +748,23 @@ function DayCard({
   }, [day.id, day.name, day.labelsAt]);
 
   useEffect(() => {
-    if (phase === "finished" && day.startedAt && day.endedAt) {
+    if (day.startedAt) {
       setPickedStart(toZonedInputValue(new Date(day.startedAt), tz));
-      setPickedEnd(toZonedInputValue(new Date(day.endedAt), tz));
-    } else if (phase === "running" && day.startedAt) {
-      setPickedStart(toZonedInputValue(new Date(day.startedAt), tz));
-      if (day.scheduledEndAt) {
-        setPickedEnd(toZonedInputValue(new Date(day.scheduledEndAt), tz));
-      } else {
-        setPickedEnd(defaults.end);
-      }
     } else {
       setPickedStart(defaults.start);
-      setPickedEnd(defaults.end);
     }
-    if (past && phase === "ready") setShowTimes(true);
-    if (phase !== "finished") setEditing(false);
-    if (phase !== "running") setEditingLiveStart(false);
+    if (day.endedAt) {
+      setPickedEnd(toZonedInputValue(new Date(day.endedAt), tz));
+    } else if (day.scheduledEndAt) {
+      setPickedEnd(toZonedInputValue(new Date(day.scheduledEndAt), tz));
+    } else if (!day.startedAt) {
+      setPickedEnd(defaults.end);
+    } else {
+      setPickedEnd("");
+    }
   }, [
     defaults.start,
     defaults.end,
-    past,
-    phase,
     day.startedAt,
     day.endedAt,
     day.scheduledEndAt,
@@ -970,8 +963,9 @@ function DayCard({
                 })}
               </div>
               <p className="text-[11px] leading-snug text-[var(--muted)]">
-                Tap every type this day used. The main clock stays on the first
-                type. Another type uses its own saved hours.
+                Tap every type this day used. Each type counts from this day’s
+                start and end on its own rate card, unless that type has its
+                own saved hours.
               </p>
             </div>
           ) : (
@@ -1066,149 +1060,152 @@ function DayCard({
             compact
           />
 
+          <div className="space-y-3 rounded-xl border border-[var(--day)]/35 bg-[var(--day)]/8 p-3">
+            <p className="text-sm font-semibold">Start and end time</p>
+            <p className="text-xs text-[var(--muted)]">
+              Set or correct times even if this day is today, the clock is
+              live, or the day already ended. Saving counts hours and earnings
+              for every selected type.
+            </p>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                Start time
+              </span>
+              <input
+                type="datetime-local"
+                aria-label="Start time"
+                className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+                value={pickedStart}
+                onChange={(e) => setPickedStart(e.target.value)}
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                End time
+              </span>
+              <input
+                type="datetime-local"
+                aria-label="End time"
+                className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
+                value={pickedEnd}
+                onChange={(e) => setPickedEnd(e.target.value)}
+              />
+            </label>
+            {(() => {
+              const s = parsePicker(pickedStart, timeZone);
+              const e = parsePicker(pickedEnd, timeZone);
+              if (s && e && e.getTime() <= s.getTime()) {
+                return (
+                  <p className="text-[11px] leading-snug text-[var(--day)]">
+                    End is earlier than start — Save will count it as overnight
+                    (next morning).
+                  </p>
+                );
+              }
+              return null;
+            })()}
+            <button
+              type="button"
+              onClick={() => {
+                const start = parsePicker(pickedStart, timeZone);
+                if (!start) return;
+                if (!pickedEnd.trim()) {
+                  if (phase === "running") {
+                    tracker.adjustRunningStart(
+                      event.id,
+                      day.id,
+                      start.toISOString(),
+                    );
+                  }
+                  return;
+                }
+                const end = parsePicker(pickedEnd, timeZone);
+                if (!end) return;
+                tracker.saveDayTimes(
+                  event.id,
+                  day.id,
+                  start.toISOString(),
+                  end.toISOString(),
+                );
+              }}
+              className="tap min-h-12 w-full rounded-xl bg-[var(--day)] text-base font-bold text-[#041018]"
+            >
+              Save times
+            </button>
+          </div>
+
           {phase === "ready" ? (
             <div className="space-y-2">
-              {past ? (
-                <div className="space-y-3 rounded-xl border border-[var(--night)]/35 bg-[var(--night)]/8 p-3">
-                  <p className="text-sm font-semibold text-[var(--night)]">
-                    This day already passed — enter hours
+              {day.scheduledStartAt || day.scheduledEndAt ? (
+                <div className="rounded-xl border border-[var(--live)]/35 bg-[var(--live)]/10 px-3 py-3 text-sm">
+                  <p className="font-semibold text-[var(--live)]">
+                    Auto schedule armed
                   </p>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock in
-                    </span>
-                    <input
-                      type="datetime-local"
-                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-                      value={pickedStart}
-                      onChange={(e) => setPickedStart(e.target.value)}
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock out
-                    </span>
-                    <input
-                      type="datetime-local"
-                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-                      value={pickedEnd}
-                      onChange={(e) => setPickedEnd(e.target.value)}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const start = parsePicker(pickedStart, timeZone);
-                      const end = parsePicker(pickedEnd, timeZone);
-                      if (!start || !end) return;
-                      tracker.logManualHours(
-                        event.id,
-                        day.id,
-                        start.toISOString(),
-                        end.toISOString(),
-                      );
-                    }}
-                    className="tap min-h-12 w-full rounded-xl bg-[var(--night)] text-base font-bold text-[#1a1200]"
-                  >
-                    Count hours & add to calendar
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {day.scheduledStartAt || day.scheduledEndAt ? (
-                    <div className="rounded-xl border border-[var(--live)]/35 bg-[var(--live)]/10 px-3 py-3 text-sm">
-                      <p className="font-semibold text-[var(--live)]">
-                        Auto schedule armed
-                      </p>
-                      {day.scheduledStartAt ? (
-                        <p className="mt-1 text-[var(--muted)]">
-                          Starts{" "}
-                          {formatZonedDateTime(
-                            new Date(day.scheduledStartAt),
-                            tz,
-                          )}
-                        </p>
-                      ) : null}
-                      {day.scheduledEndAt ? (
-                        <p className="text-[var(--muted)]">
-                          Ends{" "}
-                          {formatZonedDateTime(
-                            new Date(day.scheduledEndAt),
-                            tz,
-                          )}
-                        </p>
-                      ) : null}
-                      <p className="mt-1 text-[11px] text-[var(--muted)]">
-                        Live clocks keep counting while you’re away. Auto
-                        start/end apply as soon as you reopen the site.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          tracker.clearScheduledShift(event.id, day.id)
-                        }
-                        className="tap mt-2 text-xs font-semibold text-[var(--danger)]"
-                      >
-                        Clear schedule
-                      </button>
-                    </div>
+                  {day.scheduledStartAt ? (
+                    <p className="mt-1 text-[var(--muted)]">
+                      Starts{" "}
+                      {formatZonedDateTime(
+                        new Date(day.scheduledStartAt),
+                        tz,
+                      )}
+                    </p>
                   ) : null}
-
+                  {day.scheduledEndAt ? (
+                    <p className="text-[var(--muted)]">
+                      Ends{" "}
+                      {formatZonedDateTime(
+                        new Date(day.scheduledEndAt),
+                        tz,
+                      )}
+                    </p>
+                  ) : null}
+                  <p className="mt-1 text-[11px] text-[var(--muted)]">
+                    Live clocks keep counting while you’re away. Auto
+                    start/end apply as soon as you reopen the site.
+                  </p>
                   <button
                     type="button"
                     onClick={() =>
-                      tracker.startClock(event.id, day.id, {
-                        source: "manual",
-                        scheduledEndAt: day.scheduledEndAt ?? null,
-                      })
+                      tracker.clearScheduledShift(event.id, day.id)
                     }
-                    className="tap inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--live)] px-4 text-base font-bold text-[#062416]"
+                    className="tap mt-2 text-xs font-semibold text-[var(--danger)]"
                   >
-                    <Play className="h-5 w-5 fill-current" />
-                    Clock in now
+                    Clear schedule
                   </button>
+                </div>
+              ) : null}
 
-                  <button
-                    type="button"
-                    onClick={() => setShowTimes((v) => !v)}
-                    className="tap w-full rounded-xl border border-[var(--line)] py-2.5 text-sm font-semibold text-[var(--muted)]"
-                  >
-                    {showTimes
-                      ? "Hide schedule"
-                      : "Schedule auto start / end…"}
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                onClick={() =>
+                  tracker.startClock(event.id, day.id, {
+                    source: "manual",
+                    scheduledEndAt: day.scheduledEndAt ?? null,
+                  })
+                }
+                className="tap inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--live)] px-4 text-base font-bold text-[#062416]"
+              >
+                <Play className="h-5 w-5 fill-current" />
+                Clock in now
+              </button>
 
-              {!past && showTimes ? (
+              <button
+                type="button"
+                onClick={() => setShowTimes((v) => !v)}
+                className="tap w-full rounded-xl border border-[var(--line)] py-2.5 text-sm font-semibold text-[var(--muted)]"
+              >
+                {showTimes
+                  ? "Hide schedule"
+                  : "Schedule auto start / end…"}
+              </button>
+
+              {showTimes ? (
                 <div className="space-y-3 rounded-xl border border-[var(--line)] p-3">
                   <p className="text-xs text-[var(--muted)]">
-                    Set this day’s clock-in time, then arm it. When that time
+                    Arm auto start with the start time above. When that time
                     hits (or when you reopen after), the day starts
-                    automatically. Clock out is optional.
+                    automatically. End time is optional.
                   </p>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock in (auto start)
-                    </span>
-                    <input
-                      type="datetime-local"
-                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-                      value={pickedStart}
-                      onChange={(e) => setPickedStart(e.target.value)}
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock out (optional auto end)
-                    </span>
-                    <input
-                      type="datetime-local"
-                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-                      value={pickedEnd}
-                      onChange={(e) => setPickedEnd(e.target.value)}
-                    />
-                  </label>
                   <button
                     type="button"
                     onClick={() => {
@@ -1283,83 +1280,6 @@ function DayCard({
                 })()
               )}
 
-              {editingLiveStart ? (
-                <div className="space-y-3 rounded-xl border border-[var(--day)]/35 bg-[var(--day)]/8 p-3">
-                  <p className="text-sm font-semibold">Edit clock-in</p>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock in
-                    </span>
-                    <input
-                      type="datetime-local"
-                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-                      value={pickedStart}
-                      onChange={(e) => setPickedStart(e.target.value)}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const start = parsePicker(pickedStart, timeZone);
-                      if (!start) return;
-                      tracker.adjustRunningStart(
-                        event.id,
-                        day.id,
-                        start.toISOString(),
-                      );
-                      setEditingLiveStart(false);
-                    }}
-                    className="tap min-h-12 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
-                  >
-                    Save start time
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingLiveStart(false)}
-                    className="tap min-h-10 w-full rounded-xl border border-[var(--line)] text-sm font-semibold text-[var(--muted)]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setEditingLiveStart(true)}
-                  className="tap min-h-11 w-full rounded-xl border border-[var(--line)] text-sm font-semibold"
-                >
-                  Edit start time
-                </button>
-              )}
-
-              <details className="rounded-xl border border-[var(--line)] px-3 py-2">
-                <summary className="tap cursor-pointer py-1 text-sm font-semibold text-[var(--muted)]">
-                  Set end time…
-                </summary>
-                <div className="mt-2 space-y-2 pb-1">
-                  <input
-                    type="datetime-local"
-                    className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-                    value={pickedEnd}
-                    onChange={(e) => setPickedEnd(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = parsePicker(pickedEnd, timeZone);
-                      if (d) {
-                        tracker.scheduleEnd(
-                          event.id,
-                          day.id,
-                          d.toISOString(),
-                        );
-                      }
-                    }}
-                    className="tap min-h-11 w-full rounded-xl border border-[var(--night)]/50 text-sm font-semibold text-[var(--night)]"
-                  >
-                    Use this end time
-                  </button>
-                </div>
-              </details>
             </div>
           ) : null}
 
@@ -1383,136 +1303,54 @@ function DayCard({
                 </p>
               ) : null}
 
-              {phase === "finished" && editing ? (
-                <div className="space-y-3 rounded-xl border border-[var(--day)]/35 bg-[var(--day)]/8 p-3">
-                  <p className="text-sm font-semibold">Edit hours</p>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock in
-                    </span>
-                    <input
-                      type="datetime-local"
-                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-                      value={pickedStart}
-                      onChange={(e) => setPickedStart(e.target.value)}
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      Clock out
-                    </span>
-                    <input
-                      type="datetime-local"
-                      className="tap w-full rounded-xl border border-[var(--line)] bg-[var(--bg-0)] px-3 py-3 text-base outline-none focus:ring-2 focus:ring-[var(--day)]"
-                      value={pickedEnd}
-                      onChange={(e) => setPickedEnd(e.target.value)}
-                    />
-                  </label>
-                  {(() => {
-                    const s = parsePicker(pickedStart, timeZone);
-                    const e = parsePicker(pickedEnd, timeZone);
-                    if (s && e && e.getTime() <= s.getTime()) {
-                      return (
-                        <p className="text-[11px] leading-snug text-[var(--day)]">
-                          Clock out is earlier than clock in — Save will count
-                          it as overnight (next morning).
-                        </p>
-                      );
-                    }
-                    return null;
-                  })()}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const start = parsePicker(pickedStart, timeZone);
-                      const end = parsePicker(pickedEnd, timeZone);
-                      if (!start || !end) return;
-                      tracker.updateFinishedHours(
-                        event.id,
-                        day.id,
-                        start.toISOString(),
-                        end.toISOString(),
-                      );
-                      setEditing(false);
-                    }}
-                    className="tap min-h-12 w-full rounded-xl bg-[var(--day)] text-sm font-bold text-[#041018]"
-                  >
-                    Save & update calendar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditing(false)}
-                    className="tap min-h-10 w-full rounded-xl border border-[var(--line)] text-sm font-semibold text-[var(--muted)]"
-                  >
-                    Cancel
-                  </button>
-                </div>
+              {phase === "finished" && day.startedAt ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    tracker.resumeClock(event.id, day.id)
+                  }
+                  className="tap inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--live)] px-4 text-base font-bold text-[#062416]"
+                >
+                  <Play className="h-5 w-5 fill-current" />
+                  Resume timer
+                </button>
               ) : null}
-
-              {!editing ? (
-                <>
-                  {phase === "finished" && day.startedAt ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        tracker.resumeClock(event.id, day.id)
-                      }
-                      className="tap inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--live)] px-4 text-base font-bold text-[#062416]"
-                    >
-                      <Play className="h-5 w-5 fill-current" />
-                      Resume timer
-                    </button>
-                  ) : null}
-                  {phase === "finished" ? (
-                    <p className="text-[11px] leading-snug text-[var(--muted)]">
-                      Resume keeps counting from the original clock-in past a
-                      planned auto-end until you Clock out.
-                    </p>
-                  ) : null}
-                  <div className="grid grid-cols-2 gap-2">
-                    {phase === "finished" ? (
-                      <button
-                        type="button"
-                        onClick={() => setEditing(true)}
-                        className="tap min-h-11 rounded-xl border border-[var(--line)] text-sm font-semibold"
-                      >
-                        Edit
-                      </button>
-                    ) : (
-                      <span />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        tracker.pushDayToCalendar(event.id, day.id)
-                      }
-                      className="tap min-h-11 rounded-xl bg-[var(--night)] text-sm font-bold text-[#1a1200]"
-                    >
-                      {day.calendarSyncedAt
-                        ? "Update calendar"
-                        : "Add to calendar"}
-                    </button>
-                  </div>
-                  {phase === "finished" ? (
-                    <ClearDayButton
-                      onClear={() =>
-                        tracker.clearFinishedDay(event.id, day.id)
-                      }
-                    />
-                  ) : null}
-                  <p className="text-[11px] leading-snug text-[var(--muted)]">
-                    On phone, tap opens a chooser (Google Calendar link or .ics)
-                    so hawerz stays on screen. Desktop opens Google when that
-                    setting is on.
-                  </p>
-                  {day.source === "auto" ? (
-                    <p className="text-[11px] leading-snug text-[var(--ot)]">
-                      This day was closed by a safety net (max hours or
-                      midnight), not by Clock out. Resume ignores that net until
-                      you Clock out. Use Edit if the end time is wrong.
-                    </p>
-                  ) : null}
-                </>
+              {phase === "finished" ? (
+                <p className="text-[11px] leading-snug text-[var(--muted)]">
+                  Resume keeps counting from the original clock-in past a
+                  planned auto-end until you Clock out.
+                </p>
+              ) : null}
+              <button
+                type="button"
+                onClick={() =>
+                  tracker.pushDayToCalendar(event.id, day.id)
+                }
+                className="tap min-h-11 w-full rounded-xl bg-[var(--night)] text-sm font-bold text-[#1a1200]"
+              >
+                {day.calendarSyncedAt
+                  ? "Update calendar"
+                  : "Add to calendar"}
+              </button>
+              {phase === "finished" ? (
+                <ClearDayButton
+                  onClear={() =>
+                    tracker.clearFinishedDay(event.id, day.id)
+                  }
+                />
+              ) : null}
+              <p className="text-[11px] leading-snug text-[var(--muted)]">
+                On phone, tap opens a chooser (Google Calendar link or .ics)
+                so hawerz stays on screen. Desktop opens Google when that
+                setting is on.
+              </p>
+              {day.source === "auto" ? (
+                <p className="text-[11px] leading-snug text-[var(--ot)]">
+                  This day was closed by a safety net (max hours or
+                  midnight), not by Clock out. Resume ignores that net until
+                  you Clock out. Change the start and end times above if they
+                  are wrong.
+                </p>
               ) : null}
             </div>
           ) : null}

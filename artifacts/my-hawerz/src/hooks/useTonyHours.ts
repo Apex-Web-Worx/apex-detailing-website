@@ -17,6 +17,7 @@ import {
 } from "@/lib/geo";
 import {
   anyDayRunning,
+  applySavedDayTimes,
   autoStopDeadlineMs,
   dayBillingChoice,
   dayBillingChoices,
@@ -1216,8 +1217,11 @@ export function useTonyHours() {
     [flushCloudNow],
   );
 
-  /** Enter a finished shift with start + end (past or any day). Counts + calendar. */
-  const logManualHours = useCallback(
+  /**
+   * Save start and end on any day: today with no times, a live clock, or an
+   * ended/finished day. Hours and each selected type's earnings recount.
+   */
+  const saveDayTimes = useCallback(
     (
       eventId: string,
       dayId: string,
@@ -1228,16 +1232,6 @@ export function useTonyHours() {
       const event = prev.events.find((e) => e.id === eventId);
       const day = event?.days.find((d) => d.id === dayId);
       if (!event || !day) return;
-      if (dayPhase(day) === "finished") {
-        setMessage(
-          "This day already finished — clear it first if you need a redo",
-        );
-        return;
-      }
-      if (dayPhase(day) === "running") {
-        setMessage("Stop the live clock first, or use Clock out");
-        return;
-      }
 
       const start = new Date(startIso);
       let end = new Date(endIso);
@@ -1256,39 +1250,61 @@ export function useTonyHours() {
         return;
       }
 
-      const finished: EventDay = {
-        ...day,
-        startedAt: start.toISOString(),
-        endedAt: end.toISOString(),
-        scheduledStartAt: null,
-        scheduledEndAt: null,
-        source: "picked",
-        alertedHours: [],
-      };
+      const wasFinished = dayPhase(day) === "finished";
+      const previousForCancel: EventDay = { ...day };
+      const finished = applySavedDayTimes(
+        day,
+        start.toISOString(),
+        end.toISOString(),
+      );
+
+      if (wasFinished && previousForCancel.calendarSyncedAt) {
+        downloadCancelIcs(event, previousForCancel);
+        if (!shouldAvoidWindowOpen()) {
+          openGoogleDayView(
+            previousForCancel.calendarDate ||
+              previousForCancel.startedAt?.slice(0, 10),
+          );
+        }
+      }
 
       const { day: synced, opened } = applyCalendarSync(
         event,
         finished,
         prev.settings,
-        { allowPopup: true },
+        { allowPopup: true, replacePrevious: false },
       );
+
+      if (wasFinished && !shouldAvoidWindowOpen()) {
+        downloadIcs(event, synced);
+      }
 
       if (!opened && prev.settings.autoAddToCalendar) {
         setPendingCalendar({ eventId, dayId });
         setMessage(
-          `Logged “${event.name} / ${day.name}” — tap Add to calendar for timed hours`,
+          wasFinished
+            ? `Hours updated for “${event.name} / ${day.name}” — tap Add to calendar for timed hours`
+            : `Logged “${event.name} / ${day.name}” — tap Add to calendar for timed hours`,
         );
       } else if (opened) {
         setPendingCalendar(null);
         setMessage(
-          `Logged “${event.name} / ${day.name}” — calendar updated with timed hours`,
+          wasFinished
+            ? `Hours updated for “${event.name} / ${day.name}” — calendar refreshed`
+            : `Logged “${event.name} / ${day.name}” — calendar updated with timed hours`,
         );
       } else {
         setPendingCalendar(null);
-        setMessage(`Logged “${event.name} / ${day.name}” — hours counted`);
+        setMessage(
+          wasFinished
+            ? rolled.rolledOvernight
+              ? "Hours updated — overnight shift counted into next morning"
+              : `Hours updated for “${event.name} / ${day.name}”`
+            : `Logged “${event.name} / ${day.name}” — hours counted`,
+        );
       }
 
-      setState({
+      const next = {
         ...prev,
         events: prev.events.map((e) =>
           e.id === eventId ? patchDay(e, dayId, synced) : e,
@@ -1299,10 +1315,16 @@ export function useTonyHours() {
             : prev.activeEventId,
         activeDayId:
           prev.activeDayId === dayId ? null : prev.activeDayId,
-      });
+      };
+      stateRef.current = next;
+      setState(next);
+      void flushCloudNow();
     },
-    [],
+    [flushCloudNow],
   );
+
+  /** Enter a finished shift with start + end (past or any day). Counts + calendar. */
+  const logManualHours = saveDayTimes;
 
   /** Change clock-in on a live day (elapsed time recounts from the new start). */
   const adjustRunningStart = useCallback(
@@ -1338,6 +1360,7 @@ export function useTonyHours() {
                 startedAt: start.toISOString(),
                 source: "picked",
                 alertedHours: [],
+                clocksAt: new Date().toISOString(),
               })
             : e,
         ),
@@ -2314,94 +2337,8 @@ export function useTonyHours() {
     setCalendarOffer(null);
   }, []);
 
-  /** Edit a finished day’s clock times, recount, and replace calendar entry. */
-  const updateFinishedHours = useCallback(
-    (
-      eventId: string,
-      dayId: string,
-      startIso: string,
-      endIso: string,
-    ) => {
-      const prev = stateRef.current;
-      const event = prev.events.find((e) => e.id === eventId);
-      const day = event?.days.find((d) => d.id === dayId);
-      if (!event || !day || dayPhase(day) !== "finished") {
-        setMessage("Only finished days can be edited this way");
-        return;
-      }
-      const start = new Date(startIso);
-      let end = new Date(endIso);
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-        setMessage("Pick valid start and end times");
-        return;
-      }
-      const rolled = ensureEndAfterStart(
-        start,
-        end,
-        event.workplaceTimeZone || prev.settings.workplace.timeZone,
-      );
-      end = rolled.end;
-      if (end.getTime() <= start.getTime()) {
-        setMessage("End time must be after start time");
-        return;
-      }
-
-      const previousForCancel: EventDay = { ...day };
-      const updated: EventDay = {
-        ...day,
-        startedAt: start.toISOString(),
-        endedAt: end.toISOString(),
-        scheduledStartAt: null,
-        scheduledEndAt: null,
-        source: "picked",
-      };
-
-      // Cancel old calendar artifact using previous times/UID.
-      if (previousForCancel.calendarSyncedAt) {
-        downloadCancelIcs(event, previousForCancel);
-        // Skip Google day view on mobile — it blanks the installed PWA.
-        if (!shouldAvoidWindowOpen()) {
-          openGoogleDayView(
-            previousForCancel.calendarDate ||
-              previousForCancel.startedAt?.slice(0, 10),
-          );
-        }
-      }
-
-      const { day: synced, opened } = applyCalendarSync(
-        event,
-        updated,
-        prev.settings,
-        { allowPopup: true, replacePrevious: false },
-      );
-      // Always offer ICS replace after edit (skip if mobile path already did).
-      if (!shouldAvoidWindowOpen()) {
-        downloadIcs(event, synced);
-      }
-
-      setState({
-        ...prev,
-        events: prev.events.map((e) =>
-          e.id === eventId ? patchDay(e, dayId, synced) : e,
-        ),
-      });
-      setPendingCalendar(
-        !opened && prev.settings.autoAddToCalendar
-          ? { eventId, dayId }
-          : null,
-      );
-      setMessage(
-        opened || prev.settings.autoAddToCalendar
-          ? rolled.rolledOvernight
-            ? "Hours updated (overnight to next morning) — calendar refreshed"
-            : "Hours updated — previous .ics cancelled; confirm the new timed calendar event (remove any old Google web copy on that day)"
-          : rolled.rolledOvernight
-            ? "Hours updated — overnight shift counted into next morning"
-            : "Hours updated",
-      );
-    },
-    [],
-  );
+  /** Edit a day’s clock times, recount, and replace calendar entry. */
+  const updateFinishedHours = saveDayTimes;
 
   /** Wipe finished hours so the day can be clocked again; cancel prior calendar .ics. */
   const clearFinishedDay = useCallback((eventId: string, dayId: string) => {
@@ -2434,6 +2371,7 @@ export function useTonyHours() {
               alertedHours: [],
               resetAt,
               holdOpen: false,
+              clocksAt: resetAt,
             })
           : e,
       ),
@@ -2608,6 +2546,7 @@ export function useTonyHours() {
     clearScheduledShift,
     clearScheduledEnd,
     logManualHours,
+    saveDayTimes,
     adjustRunningStart,
     updateSettings,
     sendTelegramTest,

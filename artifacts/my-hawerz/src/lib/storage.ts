@@ -510,6 +510,7 @@ function normalizeEvent(raw: Partial<HourEvent> & Record<string, unknown>): Hour
           resetAt: typeof d.resetAt === "string" ? d.resetAt : null,
           labelsAt: typeof d.labelsAt === "string" ? d.labelsAt : null,
           holdOpen: Boolean(d.holdOpen),
+          clocksAt: typeof d.clocksAt === "string" ? d.clocksAt : null,
           workType:
             d.workType === "virtual" || d.workType === "onsite"
               ? d.workType

@@ -2377,7 +2377,7 @@ describe("day billing chooser", () => {
     assert.equal(slices[0]?.choice, "onsite-t");
     assert.equal(slices[0]?.startedAt, day.startedAt);
     assert.equal(slices[1]?.choice, "virtual");
-    assert.equal(slices[1]?.startedAt, null);
+    assert.equal(slices[1]?.startedAt, day.startedAt);
     const asVirtual = { ...day, ...dayChoicesPatch(day, ["virtual"]) };
     assert.equal(dayBillingSlices(asVirtual)[0]?.choice, "virtual");
     assert.equal(asVirtual.startedAt, day.startedAt);

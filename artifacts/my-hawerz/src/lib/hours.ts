@@ -97,6 +97,12 @@ export type EventDay = {
    * explicit Clock out — ignore scheduled end / max-hours / midnight nets.
    */
   holdOpen?: boolean;
+  /**
+   * Last time start/end (or a live clock-in) was saved. Vault merge uses this
+   * so a later time edit beats a stale finished copy, including when the
+   * start time itself changed.
+   */
+  clocksAt?: string | null;
 };
 
 export type HourEvent = {
@@ -314,8 +320,10 @@ export function dayPrimaryChoice(
 
 /**
  * One slice per selected type. The primary clock stays on startedAt/endedAt.
- * Another selected type uses its own saved extra clock, so the same hours
- * are never billed twice. An extra clock with no saved start adds $0.
+ * Another selected type uses its own saved extra clock when that extra clock
+ * has a start, so leftover extra hours are not added on top of the main clock.
+ * When that type has no separate saved hours, it counts from the day's start
+ * and end on its own rate card.
  */
 export function dayBillingSlices(
   day: Pick<
@@ -341,13 +349,45 @@ export function dayBillingSlices(
       };
     }
     const extra = extras.find((row) => row.choice === choice);
+    if (extra?.startedAt) {
+      return {
+        choice,
+        startedAt: extra.startedAt,
+        endedAt: extra.endedAt ?? null,
+        primary: false,
+      };
+    }
     return {
       choice,
-      startedAt: extra?.startedAt ?? null,
-      endedAt: extra?.endedAt ?? null,
+      startedAt: day.startedAt ?? null,
+      endedAt: day.endedAt ?? null,
       primary: false,
     };
   });
+}
+
+/**
+ * Write start and end on a day so hours and earnings recount. Works for a
+ * today day with no times, a live clock, and a finished/ended day.
+ */
+export function applySavedDayTimes(
+  day: EventDay,
+  startIso: string,
+  endIso: string,
+  clocksAt = new Date().toISOString(),
+): EventDay {
+  return {
+    ...day,
+    startedAt: startIso,
+    endedAt: endIso,
+    scheduledStartAt: null,
+    scheduledEndAt: null,
+    holdOpen: false,
+    source: "picked",
+    alertedHours: [],
+    resetAt: null,
+    clocksAt,
+  };
 }
 
 /** Day view for one slice so rate cards keep their existing math. */
@@ -777,6 +817,7 @@ function emptyDay(partial: Partial<EventDay> & { name: string }): EventDay {
     resetAt: partial.resetAt ?? null,
     labelsAt: partial.labelsAt ?? null,
     holdOpen: partial.holdOpen ?? false,
+    clocksAt: partial.clocksAt ?? null,
     workType:
       partial.workType === "virtual" || partial.workType === "onsite"
         ? partial.workType
@@ -1077,6 +1118,7 @@ export function dayCombinedSplit(
   now = new Date(),
   timeZone?: string | null,
 ): HourSplit {
+  const seen = new Set<string>();
   return dayBillingSlices(day).reduce((acc, slice) => {
     // Fly, prep, and load-out days do not count virtual hours. A leftover
     // virtual extra clock on those days must not inflate the hour total.
@@ -1086,6 +1128,10 @@ export function dayCombinedSplit(
     ) {
       return acc;
     }
+    // Two types sharing the day's start and end must not double the hours.
+    const key = `${slice.startedAt ?? ""}|${slice.endedAt ?? ""}`;
+    if (slice.startedAt && seen.has(key)) return acc;
+    if (slice.startedAt) seen.add(key);
     return addSplits(
       acc,
       daySplit(dayForSlice(day, slice), now, timeZone),
