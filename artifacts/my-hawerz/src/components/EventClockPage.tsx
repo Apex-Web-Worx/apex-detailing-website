@@ -970,8 +970,8 @@ function DayCard({
                 })}
               </div>
               <p className="text-[11px] leading-snug text-[var(--muted)]">
-                Tap every type this day used. The main clock stays on the first
-                type. Another type uses its own saved hours.
+                Tap every type this day used. Each selected type counts the
+                day's clock, unless that type has its own saved hours.
               </p>
             </div>
           ) : (
