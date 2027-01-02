@@ -1128,10 +1128,11 @@ export function dayCombinedSplit(
     ) {
       return acc;
     }
-    // Two types sharing the day's start and end must not double the hours.
-    const key = `${slice.startedAt ?? ""}|${slice.endedAt ?? ""}`;
-    if (slice.startedAt && seen.has(key)) return acc;
-    if (slice.startedAt) seen.add(key);
+    if (!slice.startedAt) return acc;
+    // Selected types that share the day's clock must not double the hour total.
+    const key = `${slice.startedAt}\0${slice.endedAt ?? ""}`;
+    if (seen.has(key)) return acc;
+    seen.add(key);
     return addSplits(
       acc,
       daySplit(dayForSlice(day, slice), now, timeZone),

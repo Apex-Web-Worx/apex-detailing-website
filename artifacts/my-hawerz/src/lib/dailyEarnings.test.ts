@@ -316,9 +316,71 @@ describe("daily virtual and onsite earnings", () => {
     );
   });
 
-  it("a mixed day with no extra saved hours bills each type from the day's start and end", () => {
+  it("a weekday SHOW day with virtual A and onsite T and one 9h clock counts onsite T", async () => {
+    const mixed = day({
+      id: "shot-mixed",
+      name: "Day 1 · Jan 13",
+      calendarDate: "2027-01-13",
+      workType: "virtual",
+      payer: "acolad",
+      show: true,
+      billingChoices: ["onsite-t", "virtual"],
+      startedAt: "2027-01-13T14:00:00.000Z",
+      endedAt: "2027-01-13T23:00:00.000Z",
+      extraClocks: [{ choice: "onsite-t", startedAt: null, endedAt: null }],
+    });
+    const mixedEvent = eventWith([mixed]);
+    const tony = estimateDayChoiceEarnings(mixed, "onsite-t", RATES, opts);
+    const virtual = estimateDayChoiceEarnings(mixed, "virtual", RATES, opts);
+    assert.equal(tony.total, 450);
+    assert.equal(tony.hoursMs, 9 * 3_600_000);
+    assert.equal(virtual.total, 475);
+    assert.equal(virtual.hoursMs, 9 * 3_600_000);
+    assert.equal(
+      estimateTonyOnsiteEventEarnings(mixedEvent, RATES, opts).total,
+      450,
+    );
+    assert.equal(estimateVirtualEventEarnings(mixedEvent, opts).total, 475);
+    const { eventSplit } = await import("./hours.ts");
+    assert.equal(
+      eventSplit(mixedEvent, opts.now, opts.timeZone).totalMs,
+      9 * 3_600_000,
+    );
+  });
+
+  it("a leftover extra clock is not billed on top of the main clock", () => {
     const mixed = day({
       id: "no-double",
+      calendarDate: "2027-01-13",
+      payer: "tony",
+      billingChoices: ["onsite-t", "virtual"],
+      startedAt: "2027-01-13T14:00:00.000Z",
+      endedAt: "2027-01-13T20:00:00.000Z",
+      extraClocks: [
+        {
+          choice: "virtual",
+          startedAt: "2027-01-13T14:00:00.000Z",
+          endedAt: "2027-01-14T19:00:00.000Z",
+        },
+      ],
+    });
+    assert.equal(
+      estimateDayChoiceEarnings(mixed, "onsite-t", RATES, opts).total,
+      450,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(mixed, "virtual", RATES, opts).hoursMs,
+      29 * 3_600_000,
+    );
+    assert.notEqual(
+      estimateDayChoiceEarnings(mixed, "onsite-t", RATES, opts).hoursMs,
+      35 * 3_600_000,
+    );
+  });
+
+  it("a mixed day with no extra clock counts both selected types on the day's clock", () => {
+    const mixed = day({
+      id: "shared-clock",
       calendarDate: "2027-01-13",
       payer: "tony",
       billingChoices: ["onsite-t", "virtual"],
@@ -337,7 +399,7 @@ describe("daily virtual and onsite earnings", () => {
     assert.equal(estimateVirtualDayEarnings(mixed, opts), 0);
   });
 
-  it("a saved mixed day keeps both types and counts each card from the day's times", async () => {
+  it("a saved mixed day keeps both types and counts each selected card", async () => {
     const { normalizeStatePayload } = await import("./storage.ts");
     const loaded = normalizeStatePayload({
       events: [
@@ -351,14 +413,15 @@ describe("daily virtual and onsite earnings", () => {
               id: "saved",
               name: "Day 1",
               calendarDate: "2027-01-13",
-              workType: "onsite",
-              payer: "tony",
+              workType: "virtual",
+              payer: "acolad",
+              show: true,
               billingChoices: ["onsite-t", "virtual"],
               startedAt: "2027-01-13T14:00:00.000Z",
-              endedAt: "2027-01-13T20:00:00.000Z",
+              endedAt: "2027-01-13T23:00:00.000Z",
               source: "manual",
               extraClocks: [
-                { choice: "virtual", startedAt: null, endedAt: null },
+                { choice: "onsite-t", startedAt: null, endedAt: null },
               ],
             },
           ],
@@ -369,19 +432,19 @@ describe("daily virtual and onsite earnings", () => {
     const day = event.days[0]!;
     assert.deepEqual(day.billingChoices, ["onsite-t", "virtual"]);
     assert.equal(day.startedAt, "2027-01-13T14:00:00.000Z");
-    assert.equal(day.endedAt, "2027-01-13T20:00:00.000Z");
+    assert.equal(day.endedAt, "2027-01-13T23:00:00.000Z");
     assert.equal(
       estimateDayChoiceEarnings(day, "onsite-t", RATES, opts).total,
       450,
     );
     assert.equal(
       estimateDayChoiceEarnings(day, "virtual", RATES, opts).total,
-      400,
+      475,
     );
     assert.equal(
       estimateTonyOnsiteEventEarnings(event, RATES, opts).total +
         estimateVirtualEventEarnings(event, opts).total,
-      850,
+      925,
     );
     const { eventBillingChoices } = await import("./hours.ts");
     assert.deepEqual(eventBillingChoices(event), ["onsite-t", "virtual"]);
@@ -438,6 +501,29 @@ describe("daily virtual and onsite earnings", () => {
         RATES,
         opts,
       ).total,
+      0,
+    );
+  });
+
+  it("a mixed Show and Fly out day combines onsite T and keeps virtual A at $0", () => {
+    const mixed = day({
+      id: "mix-show-fly",
+      calendarDate: "2027-01-13",
+      workType: "virtual",
+      payer: "acolad",
+      show: true,
+      flyOut: true,
+      billingChoices: ["onsite-t", "virtual"],
+      startedAt: "2027-01-13T14:00:00.000Z",
+      endedAt: "2027-01-13T20:00:00.000Z",
+      extraClocks: [{ choice: "onsite-t", startedAt: null, endedAt: null }],
+    });
+    assert.equal(
+      estimateDayChoiceEarnings(mixed, "onsite-t", RATES, opts).total,
+      675,
+    );
+    assert.equal(
+      estimateDayChoiceEarnings(mixed, "virtual", RATES, opts).total,
       0,
     );
   });
