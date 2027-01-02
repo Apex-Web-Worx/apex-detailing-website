@@ -314,8 +314,9 @@ export function dayPrimaryChoice(
 
 /**
  * One slice per selected type. The primary clock stays on startedAt/endedAt.
- * Another selected type uses its own saved extra clock, so the same hours
- * are never billed twice. An extra clock with no saved start adds $0.
+ * A selected type with its own extra clock start uses those hours only, so a
+ * leftover extra clock is not added on top of the main clock. A selected type
+ * with no extra start still counts the day's clock on its own rate card.
  */
 export function dayBillingSlices(
   day: Pick<
@@ -341,10 +342,18 @@ export function dayBillingSlices(
       };
     }
     const extra = extras.find((row) => row.choice === choice);
+    if (extra?.startedAt) {
+      return {
+        choice,
+        startedAt: extra.startedAt,
+        endedAt: extra.endedAt ?? null,
+        primary: false,
+      };
+    }
     return {
       choice,
-      startedAt: extra?.startedAt ?? null,
-      endedAt: extra?.endedAt ?? null,
+      startedAt: day.startedAt ?? null,
+      endedAt: day.endedAt ?? null,
       primary: false,
     };
   });
@@ -1077,6 +1086,7 @@ export function dayCombinedSplit(
   now = new Date(),
   timeZone?: string | null,
 ): HourSplit {
+  const seen = new Set<string>();
   return dayBillingSlices(day).reduce((acc, slice) => {
     // Fly, prep, and load-out days do not count virtual hours. A leftover
     // virtual extra clock on those days must not inflate the hour total.
@@ -1086,6 +1096,11 @@ export function dayCombinedSplit(
     ) {
       return acc;
     }
+    if (!slice.startedAt) return acc;
+    // Selected types that share the day's clock must not double the hour total.
+    const key = `${slice.startedAt}\0${slice.endedAt ?? ""}`;
+    if (seen.has(key)) return acc;
+    seen.add(key);
     return addSplits(
       acc,
       daySplit(dayForSlice(day, slice), now, timeZone),
